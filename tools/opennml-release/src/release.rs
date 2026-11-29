@@ -97,6 +97,7 @@ impl Release {
             "README.txt".into(),
             "LIESMICH.txt".into(),
             "LICENSE.txt".into(),
+            "CHANGELOG.txt".into(),
             "licenses/COPYING.LGPLv2.1.txt".into(),
             "licenses/CC-BY-SA-4.0.txt".into(),
             "licenses/THIRD-PARTY.txt".into(),
@@ -139,7 +140,8 @@ mod tests {
         assert_eq!(r.version, "1.2.3");
         assert_eq!(r.exe, "opennml-game.exe");
         assert_eq!(r.pdb, "opennml_game.pdb");
-        assert_eq!(r.expected_files().len(), 8);
+        assert_eq!(r.expected_files().len(), 9);
+        assert!(r.expected_files().contains(&"CHANGELOG.txt".to_string()));
 
         let json = metadata(vec![package("opennml-game", true, "OpenNML")]);
         let r = from_metadata(&json).unwrap();
@@ -210,6 +212,7 @@ mod tests {
                 "target/release-files/README.txt",
                 "target/release-files/LIESMICH.txt",
                 "target/release-files/LICENSE.txt",
+                "target/release-files/CHANGELOG.txt",
                 "target/release-files/licenses",
                 pdb.as_str(),
             ]

@@ -24,7 +24,12 @@ enum Command {
     /// Print machine, subsystem and imports of an exe.
     Inspect { exe: PathBuf },
     /// Check an unpacked release folder; every output line is one finding.
-    Check { dir: PathBuf },
+    Check {
+        dir: PathBuf,
+        /// Allow a version line with a build suffix (trial builds).
+        #[arg(long)]
+        allow_dev_version: bool,
+    },
     /// Generate the readme and license files of the release archive.
     Files {
         /// Output folder; it is cleared first. A relative path is relative to the workspace root, like `include` in
@@ -112,9 +117,12 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
             );
             Ok(ExitCode::SUCCESS)
         }
-        Command::Check { dir } => {
+        Command::Check {
+            dir,
+            allow_dev_version,
+        } => {
             let release = release::load()?;
-            let findings = check::check_folder(&dir, &release);
+            let findings = check::check_folder(&dir, &release, allow_dev_version);
             for finding in &findings {
                 println!("{finding}");
             }

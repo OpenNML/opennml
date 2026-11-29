@@ -19,11 +19,12 @@ checksum = "sha256"
 msvc-crt-static = true
 # Do not pick up README, LICENSE or CHANGELOG files on its own: the archive gets the files below
 auto-includes = false
-# Readme and license files from `opennml-release files`, and the PDB of the shipped binary
+# Readme, changelog and license files from `opennml-release files`, and the PDB of the shipped binary
 include = [
     "target/release-files/README.txt",
     "target/release-files/LIESMICH.txt",
     "target/release-files/LICENSE.txt",
+    "target/release-files/CHANGELOG.txt",
     "target/release-files/licenses",
     "target/x86_64-pc-windows-msvc/dist/OpenNML.pdb",
 ]
