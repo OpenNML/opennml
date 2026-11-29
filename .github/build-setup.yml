@@ -1,6 +1,6 @@
 # Steps `dist` runs before the build (`github-build-setup` in dist-workspace.toml).
-# They install the toolchain of rust-toolchain.toml and write the readme and license files
-# the archive includes to target/release-files.
+# They mark the tag run as a release build, install the toolchain of rust-toolchain.toml and write the
+# readme and license files the archive includes to target/release-files.
 - name: Mark the tag run as a release build
   # Only the tag run builds the shipped exe: its version line has no commit suffix (apps/opennml-game/build.rs).
   if: startsWith(github.ref, 'refs/tags/v')

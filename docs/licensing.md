@@ -44,7 +44,8 @@ Exception in the documentation: where a file quotes third-party material (for ex
   together with the note in the README: not an official product, names and trademarks belong to their owners, no
   affiliation with the rights holders.
 - You need your own original installation to play; the repository contains no original data.
-- The program shows its own identifier at the bottom right ("OpenNML v..."; outside a release followed by `+<commit>`, see [releasing.md](releasing.md#version-line)). As in the original, the window title of
+- The program shows its own identifier at the bottom right ("OpenNML v..."; outside a release followed by
+  `+<commit>`, see [releasing.md](releasing.md#version-line)). As in the original, the window title of
   `opennml-game` is "No Man's Land".
 
 ## Dependencies

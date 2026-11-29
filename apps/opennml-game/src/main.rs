@@ -335,7 +335,7 @@ fn report_argument_error(error: &clap::Error) -> ExitCode {
 }
 
 /// Text of the version line: the text of the UI with the source state of the build (`build.rs`, `version_suffix`);
-/// empty in the release build.
+/// the suffix is empty in the release build.
 pub(crate) const GAME_VERSION_TEXT: &str = concat!(
     "OpenNML v",
     env!("CARGO_PKG_VERSION"),

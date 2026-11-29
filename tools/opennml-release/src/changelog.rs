@@ -71,7 +71,10 @@ pub fn has_section(changelog: &str, version: &str) -> bool {
 /// Refuses if the version already has a section.
 pub fn insert(changelog: &str, section: &str, version: &str) -> anyhow::Result<String> {
     if has_section(changelog, version) {
-        bail!("CHANGELOG.md already has a section for v{version}; edit it by hand");
+        bail!(
+            "CHANGELOG.md already has a section for v{version}; edit it by hand \
+             (or set the new version in Cargo.toml first)"
+        );
     }
     let text = changelog.replace("\r\n", "\n");
     let mut offset = 0;
@@ -142,7 +145,10 @@ pub fn last_tag(dir: &Path) -> anyhow::Result<String> {
         .output()
         .context("running git describe")?;
     if !output.status.success() {
-        bail!("no tag `v*` found before HEAD; pass the start of the range with `--since <tag>`");
+        bail!(
+            "no tag `v*` found before HEAD ({}); pass the start of the range with `--since <tag>`",
+            String::from_utf8_lossy(&output.stderr).trim()
+        );
     }
     Ok(String::from_utf8_lossy(&output.stdout).trim().to_string())
 }
