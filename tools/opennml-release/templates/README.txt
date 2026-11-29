@@ -8,6 +8,8 @@ OpenNML is a faithful reimplementation of the real-time strategy game
   Commit:      {commit}
   Source code: https://github.com/OpenNML/opennml
 
+What changed in each version: CHANGELOG.txt
+
 
 Requirements
 ------------
@@ -66,6 +68,20 @@ Settings, profiles, savegames and the log file are stored in
 The log file is logs\OpenNML.log in that folder (the previous run is kept as
 logs\OpenNML.1.log). If the program reports an error or something does not
 work, please attach the log file to your report.
+
+
+Savegames
+---------
+
+From version 1.0.0 on, OpenNML keeps your savegames loadable:
+
+- Every version loads the savegames of all earlier versions with the same
+  major version number: a savegame from 1.0.0 loads in 1.1.0 and in 1.4.2.
+  When you save again, the file is written in the format of the version you
+  play.
+- This starts with 1.0.0-rc.1. Savegames of 0.9.0 do not load; the game says
+  that the saved game is from another version or in another format.
+- An older version cannot load a savegame from a newer version.
 
 
 Removing
