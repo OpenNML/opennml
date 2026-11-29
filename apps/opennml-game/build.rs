@@ -1,10 +1,15 @@
-//! Build ID of `opennml-game`: sets `NML_BUILD_ID` for `net_start::build_id`.
+//! Build ID of `opennml-game`: sets `NML_BUILD_ID` for `net_start::build_id` and `NML_VERSION_SUFFIX` for the version
+//! line (`GAME_VERSION_TEXT`).
 //!
 //! - 12 characters of the commit (`git rev-parse HEAD`);
 //! - with changes in the working tree, followed by `-` and 8 hex characters of FNV-1a 32 over the output of
 //!   `git diff HEAD` (two modified states match only if the difference is the same; new untracked files do not
 //!   count);
 //! - without Git (no program, no repository) [`UNKNOWN_BUILD`].
+//!
+//! The suffix of the version line (`version_suffix`) comes from the same two Git outputs: `+<7 hex of the commit>`,
+//! `.dirty` after it with changes in the working tree, `+unknown` without a readable Git state, nothing in a release
+//! build (`OPENNML_RELEASE=1`).
 //!
 //! `cargo` rebuilds when sources (`crates/`, `apps/`, `Cargo.toml`, `Cargo.lock`) or the state of the repository
 //! (`HEAD`, `index`, `refs`, `packed-refs` in the Git folder and in the common Git folder of a worktree) change. A
@@ -16,6 +21,9 @@
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
+
+#[path = "src/version_suffix.rs"]
+mod version_suffix;
 
 /// ID without Git; must equal `opennml_net::UNKNOWN_BUILD` (Test `net_start::tests::build_id_is_set`).
 const UNKNOWN_BUILD: &str = "unbekannt";
@@ -51,21 +59,24 @@ fn git_path(dir: &Path, args: &[&str]) -> Option<PathBuf> {
     })
 }
 
-fn build_id(dir: &Path) -> String {
-    let Some(head) = git(dir, &["rev-parse", "HEAD"]).and_then(|b| String::from_utf8(b).ok())
-    else {
+/// The commit (`git rev-parse HEAD`) and the difference of the working tree (`git diff HEAD`), each read once.
+/// `None` if one of them cannot be read: the state is not certain, so do not pretend it is clean.
+fn git_state(dir: &Path) -> Option<(String, Vec<u8>)> {
+    let head = String::from_utf8(git(dir, &["rev-parse", "HEAD"])?).ok()?;
+    let diff = git(dir, &["diff", "HEAD"])?;
+    Some((head.trim().to_string(), diff))
+}
+
+fn build_id(state: Option<&(String, Vec<u8>)>) -> String {
+    let Some((head, diff)) = state else {
         return UNKNOWN_BUILD.to_string();
     };
-    let head = head.trim();
     if head.len() < 12 || !head.bytes().all(|b| b.is_ascii_hexdigit()) {
         return UNKNOWN_BUILD.to_string();
     }
     let mut id = head[..12].to_ascii_lowercase();
-    match git(dir, &["diff", "HEAD"]) {
-        Some(diff) if !diff.is_empty() => id.push_str(&format!("-{:08x}", fnv1a32(&diff))),
-        Some(_) => {}
-        // If the difference cannot be read, the state is not certain: do not pretend it is clean.
-        None => return UNKNOWN_BUILD.to_string(),
+    if !diff.is_empty() {
+        id.push_str(&format!("-{:08x}", fnv1a32(diff)));
     }
     id
 }
@@ -123,6 +134,17 @@ fn main() {
             }
         }
     }
-    println!("cargo:rustc-env=NML_BUILD_ID={}", build_id(&manifest));
+    let state = git_state(&manifest);
+    let release = std::env::var("OPENNML_RELEASE").as_deref() == Ok("1");
+    println!("cargo:rerun-if-env-changed=OPENNML_RELEASE");
+    println!("cargo:rustc-env=NML_BUILD_ID={}", build_id(state.as_ref()));
+    println!(
+        "cargo:rustc-env=NML_VERSION_SUFFIX={}",
+        version_suffix::version_suffix(
+            state.as_ref().map(|(head, _)| head.as_str()),
+            state.as_ref().is_some_and(|(_, diff)| !diff.is_empty()),
+            release
+        )
+    );
     embed_icon(&manifest);
 }

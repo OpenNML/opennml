@@ -5,14 +5,18 @@
 //! (`FUN_004287C0`), color `0xC8FFFFFF`, font `TextFont`, in fixed pixels. The host decides when it appears (O-440:
 //! only without a visible world and without video; always on the loading screen).
 //!
-//! **Deviation:** The reimplementation writes its own identifier [`VERSION_TEXT`] instead of `V1.1`.
+//! **Deviation:** The reimplementation writes its own identifier [`VERSION_TEXT`] instead of `V1.1`. The text has no
+//! suffix: `opennml-game` appends the Git state of the build (`apps/opennml-game/build.rs`), the release shows only
+//! the number.
 
 use crate::coords::Screen;
 use crate::draw::DrawCmd;
 use crate::fonts::FontBook;
 use crate::text::{atlas_codes, draw_string, measure};
 
-/// Text of the version line: `OpenNML v` and the version of the workspace (`[workspace.package]` in `Cargo.toml`).
+/// Text of the version line without suffix: `OpenNML v` and the version of the workspace (`[workspace.package]` in
+/// `Cargo.toml`). `opennml-game` appends the Git state of the build (`apps/opennml-game/build.rs`); the release shows
+/// only the number.
 pub const VERSION_TEXT: &str = concat!("OpenNML v", env!("CARGO_PKG_VERSION"));
 
 /// Color of the version line (`0xC8FFFFFF`: white, alpha 200; `FUN_004BFCC0`).

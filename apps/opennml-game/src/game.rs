@@ -83,7 +83,7 @@ use opennml_ui::draw::DrawCmd;
 use opennml_ui::fonts::FontBook;
 use opennml_ui::loading::LoadingScreen;
 use opennml_ui::msg::{DisplayMode, UiEffect};
-use opennml_ui::version_line::{VERSION_TEXT, draw_version_line};
+use opennml_ui::version_line::draw_version_line;
 use serde_json::Value;
 use winit::application::ApplicationHandler;
 use winit::dpi::{PhysicalPosition, PhysicalSize};
@@ -431,7 +431,7 @@ pub fn screenshot(vfs: &Vfs, config: EngineConfig, time_ms: f32, out: &Path) -> 
         now = (now + SCREENSHOT_FRAME_MS).min(end);
     };
     // Without world and video: with the version line.
-    let version = host.version_cmds(screen, false);
+    let version = host.version_cmds(crate::GAME_VERSION_TEXT, screen, false);
     let mut renderer = UiRenderer::new(&device, CAPTURE_FORMAT);
     let img = render_to_image(&device, &queue, size, CAPTURE_FORMAT, |encoder, view| {
         clear(encoder, view);
@@ -583,7 +583,7 @@ impl LoadingPainter<'_> {
             None => Vec::new(),
         };
         // `LoadingScreen_RenderFrame` draws the version line in every frame (`FUN_004BFCC0`).
-        draw_version_line(VERSION_TEXT, ctx.screen, self.fonts, &mut cmds);
+        draw_version_line(crate::GAME_VERSION_TEXT, ctx.screen, self.fonts, &mut cmds);
         let (renderer, assets) = (&mut *self.renderer, &*self.assets);
         if !self.shell.minimized() {
             let outcome = self
@@ -1425,7 +1425,7 @@ impl Game {
         let pointer = host.pointer_draw(self.clock.now_f32(), size);
         // The world only with a running match or a visible menu level (bit `0x1`).
         let world = self.flow.world_shown();
-        let version = host.version_cmds(screen_of(size), world);
+        let version = host.version_cmds(crate::GAME_VERSION_TEXT, screen_of(size), world);
         let (layer, cmds, vfs, session) =
             (&mut host.layer, &self.cmds, &self.vfs, &mut self.session);
         let format = shell.gpu.surface_format();
@@ -1514,7 +1514,7 @@ impl Game {
         let size = gpu.size();
         let format = gpu.surface_format();
         let world = self.flow.world_shown();
-        let version = host.version_cmds(screen_of(size), world);
+        let version = host.version_cmds(crate::GAME_VERSION_TEXT, screen_of(size), world);
         let drawn = pointer
             .then(|| host.pointer_preview(self.clock.now_f32(), size))
             .flatten();

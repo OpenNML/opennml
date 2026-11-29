@@ -19,6 +19,8 @@ mod game;
 mod game_dir;
 mod log_file;
 mod net_start;
+#[cfg(test)]
+mod version_suffix;
 
 use std::ffi::OsString;
 use std::net::SocketAddr;
@@ -332,6 +334,14 @@ fn report_argument_error(error: &clap::Error) -> ExitCode {
     ExitCode::from(2)
 }
 
+/// Text of the version line: the text of the UI with the source state of the build (`build.rs`, `version_suffix`);
+/// empty in the release build.
+pub(crate) const GAME_VERSION_TEXT: &str = concat!(
+    "OpenNML v",
+    env!("CARGO_PKG_VERSION"),
+    env!("NML_VERSION_SUFFIX")
+);
+
 /// Exit code 1: the program stopped on an error. Exit code 101: it stopped on a panic.
 fn main() -> ExitCode {
     let cli = match Cli::try_parse() {
@@ -340,11 +350,7 @@ fn main() -> ExitCode {
     };
     let log = log_file::init();
     install_panic_hook();
-    log::info!(
-        "{} (build {})",
-        opennml_ui::version_line::VERSION_TEXT,
-        net_start::build_id()
-    );
+    log::info!("{} (build {})", GAME_VERSION_TEXT, net_start::build_id());
     let (error, code) = match panic::catch_unwind(AssertUnwindSafe(|| run(&cli, &log))) {
         Ok(Ok(())) => return ExitCode::SUCCESS,
         Ok(Err(error)) => {
@@ -422,6 +428,21 @@ mod tests {
 
     fn parse(args: &[&str]) -> Result<Cli, clap::Error> {
         Cli::try_parse_from(std::iter::once("opennml-game").chain(args.iter().copied()))
+    }
+
+    #[test]
+    fn game_version_text_extends_the_ui_text() {
+        let rest = GAME_VERSION_TEXT
+            .strip_prefix(opennml_ui::version_line::VERSION_TEXT)
+            .expect("starts with the text of the UI");
+        let hex7 =
+            |s: &str| s.len() == 7 && s.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'));
+        let ok = match rest.strip_prefix('+') {
+            None => rest.is_empty(),
+            Some("unknown") => true,
+            Some(meta) => hex7(meta.strip_suffix(".dirty").unwrap_or(meta)),
+        };
+        assert!(ok, "unexpected suffix {rest:?}");
     }
 
     #[test]
