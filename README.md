@@ -11,11 +11,15 @@ and assets are not included.
 
 ## Status
 
-The project is under active development.
+From version 1.0.0 on, OpenNML plays like the original; known deliberate differences are listed in
+[docs/deviations.md](docs/deviations.md).
 
 - **Playable:** single player with custom matches, random maps, computer opponents and all four campaigns;
-  multiplayer on a local network
+  multiplayer on a local network; saving and loading, also of network matches
+- **Not included:** internet play (the original used GameSpy, which no longer exists)
 - **Planned:** improvements beyond the original, such as modding and a map and scenario editor
+
+Savegames stay loadable within a major version, see [Savegames](#savegames).
 
 ## Requirements
 
@@ -33,6 +37,13 @@ start `OpenNML.exe`. `README.txt` in the archive explains the first start and ho
 The game finds the original installation itself (next to the program, in Steam and at the usual locations) and
 otherwise asks for the folder once. With `--game-dir <folder>` or the environment variable `NML_GAME_DIR` you can
 give a location.
+
+What changed in each version: [CHANGELOG.md](CHANGELOG.md)
+
+## Savegames
+
+From 1.0.0 on, every version loads the savegames of all earlier 1.x versions. Details, and what is not covered
+(replays, savegames of 0.9.0), are in [docs/releasing.md](docs/releasing.md#savegames).
 
 ## Programs
 

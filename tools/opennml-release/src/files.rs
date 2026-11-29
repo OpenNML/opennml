@@ -228,6 +228,7 @@ pub fn write_release_files(release: &Release, commit: &str, out: &Path) -> anyho
     let readme = fill_template(README, release, commit)?;
     let liesmich = fill_template(LIESMICH, release, commit)?;
     let license = to_crlf(&read("LICENSE")?);
+    let changelog = to_crlf(&read("CHANGELOG.md")?);
     let lgpl = to_crlf(&format!(
         "This is the license of the video decoder opennml-bink, a port from FFmpeg.\n\n{}",
         read("crates/opennml-bink/COPYING.LGPLv2.1")?
@@ -244,6 +245,7 @@ pub fn write_release_files(release: &Release, commit: &str, out: &Path) -> anyho
     write("README.txt", &readme)?;
     write("LIESMICH.txt", &liesmich)?;
     write("LICENSE.txt", &license)?;
+    write("CHANGELOG.txt", &changelog)?;
     write("licenses/COPYING.LGPLv2.1.txt", &lgpl)?;
     write("licenses/CC-BY-SA-4.0.txt", &cc)?;
     write("licenses/THIRD-PARTY.txt", &third)?;

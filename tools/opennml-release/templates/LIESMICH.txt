@@ -8,6 +8,8 @@ spiels "No Man's Land" (2003) in Rust. Es ist freie Software.
   Commit:      {commit}
   Quelltext:   https://github.com/OpenNML/opennml
 
+Was sich in welcher Version geändert hat: CHANGELOG.txt (auf Englisch)
+
 
 Voraussetzungen
 ---------------
@@ -70,6 +72,21 @@ Die Protokolldatei ist logs\OpenNML.log in diesem Ordner (der vorige Lauf
 bleibt als logs\OpenNML.1.log erhalten). Meldet das Programm einen Fehler
 oder funktioniert etwas nicht, legen Sie Ihrer Meldung bitte die
 Protokolldatei bei.
+
+
+Spielstände
+-----------
+
+Ab Version 1.0.0 bleiben Ihre Spielstände ladbar:
+
+- Jede Version lädt die Spielstände aller früheren Versionen mit derselben
+  Hauptversionsnummer: Ein Spielstand aus 1.0.0 lädt in 1.1.0 und in 1.4.2.
+  Speichern Sie erneut, wird die Datei im Format der Version geschrieben, die
+  Sie spielen.
+- Das gilt ab 1.0.0-rc.1. Spielstände von 0.9.0 laden nicht; das Spiel
+  meldet, der Spielstand sei von einer anderen Version oder in einem anderen
+  Format.
+- Eine ältere Version kann keinen Spielstand einer neueren Version laden.
 
 
 Entfernen

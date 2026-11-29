@@ -66,22 +66,14 @@ fn collect_files(root: &Path, dir: &Path, out: &mut BTreeSet<String>) -> std::io
     Ok(())
 }
 
-fn check_text(name: &str, text: &[u8], release: &Release, findings: &mut Vec<String>) {
+/// Checks that a text file is UTF-8 without BOM and has CRLF line ends only; returns the text when it is UTF-8.
+fn check_encoding<'a>(name: &str, text: &'a [u8], findings: &mut Vec<String>) -> Option<&'a str> {
     let Ok(text) = std::str::from_utf8(text) else {
         findings.push(format!("{name}: not valid UTF-8"));
-        return;
+        return None;
     };
     if text.starts_with('\u{feff}') {
         findings.push(format!("{name}: starts with a UTF-8 BOM, expected none"));
-    }
-    if !text.contains(&release.version) {
-        findings.push(format!(
-            "{name}: does not mention version {}",
-            release.version
-        ));
-    }
-    if !text.contains(&release.exe) {
-        findings.push(format!("{name}: does not mention {}", release.exe));
     }
     let bytes = text.as_bytes();
     let bare_lf = bytes
@@ -95,10 +87,54 @@ fn check_text(name: &str, text: &[u8], release: &Release, findings: &mut Vec<Str
     if bare_lf || bare_cr {
         findings.push(format!("{name}: line endings are not all CRLF"));
     }
+    Some(text)
+}
+
+/// Checks a readme: encoding, and that it names the version and the exe.
+fn check_text(name: &str, text: &[u8], release: &Release, findings: &mut Vec<String>) {
+    let Some(text) = check_encoding(name, text, findings) else {
+        return;
+    };
+    if !text.contains(&release.version) {
+        findings.push(format!(
+            "{name}: does not mention version {}",
+            release.version
+        ));
+    }
+    if !text.contains(&release.exe) {
+        findings.push(format!("{name}: does not mention {}", release.exe));
+    }
+}
+
+/// Checks the version line of the exe: the text `OpenNML v<version>` must be there and, unless
+/// `allow_dev_version` is set, no occurrence may be followed by `+`, the start of the build suffix of a local build.
+///
+/// The line is built with `concat!`, so it lies in `.rdata` without a terminating null; only the next byte is
+/// checked, not the whole line.
+pub fn version_line_problem(exe: &[u8], version: &str, allow_dev_version: bool) -> Option<String> {
+    let needle = format!("OpenNML v{version}").into_bytes();
+    let mut found = false;
+    let mut suffixed = false;
+    for (start, window) in exe.windows(needle.len()).enumerate() {
+        if window == needle.as_slice() {
+            found = true;
+            suffixed |= exe.get(start + needle.len()) == Some(&b'+');
+        }
+    }
+    if !found {
+        return Some(format!(
+            "does not contain the version line OpenNML v{version}"
+        ));
+    }
+    if suffixed && !allow_dev_version {
+        return Some("version line has a build suffix (not a release build)".into());
+    }
+    None
 }
 
 /// Checks the folder against the release; returns one line per finding (empty when fine).
-pub fn check_folder(dir: &Path, release: &Release) -> Vec<String> {
+/// `allow_dev_version` accepts a build suffix on the version line of the exe (trial builds).
+pub fn check_folder(dir: &Path, release: &Release, allow_dev_version: bool) -> Vec<String> {
     let mut findings = Vec::new();
     let mut present = BTreeSet::new();
     if let Err(err) = collect_files(dir, dir, &mut present) {
@@ -120,28 +156,35 @@ pub fn check_folder(dir: &Path, release: &Release) -> Vec<String> {
         let exe = &release.exe;
         match fs::read(dir.join(exe)) {
             Err(err) => findings.push(format!("{exe}: cannot read: {err}")),
-            Ok(bytes) => match read_pe(&bytes) {
-                Err(err) => findings.push(format!("{exe}: {err:#}")),
-                Ok(info) => {
-                    if info.machine != 0x8664 {
-                        findings.push(format!(
-                            "{exe}: machine is {:#06x}, expected 0x8664 (x86-64)",
-                            info.machine
-                        ));
-                    }
-                    if info.subsystem != 2 {
-                        findings.push(format!(
-                            "{exe}: subsystem is {}, expected 2 (Windows GUI)",
-                            info.subsystem
-                        ));
-                    }
-                    findings.extend(
-                        import_problems(&info.imports)
-                            .into_iter()
-                            .map(|f| format!("{exe}: {f}")),
-                    );
+            Ok(bytes) => {
+                if let Some(problem) =
+                    version_line_problem(&bytes, &release.version, allow_dev_version)
+                {
+                    findings.push(format!("{exe}: {problem}"));
                 }
-            },
+                match read_pe(&bytes) {
+                    Err(err) => findings.push(format!("{exe}: {err:#}")),
+                    Ok(info) => {
+                        if info.machine != 0x8664 {
+                            findings.push(format!(
+                                "{exe}: machine is {:#06x}, expected 0x8664 (x86-64)",
+                                info.machine
+                            ));
+                        }
+                        if info.subsystem != 2 {
+                            findings.push(format!(
+                                "{exe}: subsystem is {}, expected 2 (Windows GUI)",
+                                info.subsystem
+                            ));
+                        }
+                        findings.extend(
+                            import_problems(&info.imports)
+                                .into_iter()
+                                .map(|f| format!("{exe}: {f}")),
+                        );
+                    }
+                }
+            }
         }
     }
 
@@ -151,6 +194,19 @@ pub fn check_folder(dir: &Path, release: &Release) -> Vec<String> {
                 Ok(text) => check_text(name, &text, release, &mut findings),
                 Err(err) => findings.push(format!("{name}: cannot read: {err}")),
             }
+        }
+    }
+    let changelog = "CHANGELOG.txt";
+    if present.contains(changelog) {
+        match fs::read(dir.join(changelog)) {
+            Ok(text) => {
+                if let Some(text) = check_encoding(changelog, &text, &mut findings)
+                    && !crate::changelog::has_section(text, &release.version)
+                {
+                    findings.push(format!("{changelog}: no section for v{}", release.version));
+                }
+            }
+            Err(err) => findings.push(format!("{changelog}: cannot read: {err}")),
         }
     }
     findings
@@ -194,13 +250,15 @@ mod tests {
                 fs::copy(std::env::current_exe().unwrap(), path).unwrap();
             } else if name == "README.txt" {
                 fs::write(path, "OpenNML 0.9.0\r\nOpenNML.exe\r\n").unwrap();
+            } else if name == "CHANGELOG.txt" {
+                fs::write(path, "## v0.9.0 - 2026-11-18\r\n").unwrap();
             } else if name != "LIESMICH.txt" {
                 fs::write(path, "x\r\n").unwrap();
             }
         }
         fs::write(dir.path().join("extra.txt"), "x").unwrap();
 
-        let findings = check_folder(dir.path(), &release);
+        let findings = check_folder(dir.path(), &release, true);
         let has = |part: &str| findings.iter().any(|f| f.contains(part));
         assert!(has("LIESMICH.txt: file is missing"), "{findings:?}");
         assert!(has("extra.txt: unexpected file"), "{findings:?}");
@@ -243,5 +301,104 @@ mod tests {
 
         let findings = text_findings("\u{feff}OpenNML 0.9.0 OpenNML.exe\r\n".as_bytes());
         assert!(findings.iter().any(|f| f.contains("BOM")), "{findings:?}");
+    }
+
+    #[test]
+    fn version_line_problem_finds_missing_and_suffixed_lines() {
+        assert_eq!(
+            version_line_problem(b"..OpenNML v1.2.3\x00..", "1.2.3", false),
+            None
+        );
+        let suffixed = b"..OpenNML v1.2.3+3f2a1c9..";
+        let problem = version_line_problem(suffixed, "1.2.3", false).unwrap();
+        assert!(problem.contains("build suffix"), "{problem}");
+        assert_eq!(version_line_problem(suffixed, "1.2.3", true), None);
+        let problem = version_line_problem(b"..OpenNML v1.2.4..", "1.2.3", false).unwrap();
+        assert!(problem.contains("does not contain"), "{problem}");
+        let two = b"OpenNML v1.2.3\x00 and OpenNML v1.2.3+abc";
+        let problem = version_line_problem(two, "1.2.3", false).unwrap();
+        assert!(problem.contains("build suffix"), "{problem}");
+    }
+
+    fn test_release() -> Release {
+        Release {
+            package: "opennml-game".into(),
+            version: "7.7.7".into(),
+            exe: "OpenNML.exe".into(),
+            pdb: "OpenNML.pdb".into(),
+            manifest_path: Default::default(),
+            workspace_root: Default::default(),
+        }
+    }
+
+    /// A folder with every expected file; the exe is this test binary plus `exe_tail`.
+    fn folder(release: &Release, changelog: &str, exe_tail: &[u8]) -> tempfile::TempDir {
+        let dir = tempfile::tempdir().unwrap();
+        fs::create_dir(dir.path().join("licenses")).unwrap();
+        for name in release.expected_files() {
+            let path = dir.path().join(&name);
+            if name == release.exe {
+                let mut bytes = fs::read(std::env::current_exe().unwrap()).unwrap();
+                bytes.extend_from_slice(exe_tail);
+                fs::write(path, bytes).unwrap();
+            } else if name == "CHANGELOG.txt" {
+                fs::write(path, changelog).unwrap();
+            } else if name == "README.txt" || name == "LIESMICH.txt" {
+                fs::write(path, "OpenNML 7.7.7\r\nOpenNML.exe\r\n").unwrap();
+            } else {
+                fs::write(path, "x\r\n").unwrap();
+            }
+        }
+        dir
+    }
+
+    #[test]
+    fn check_folder_reports_a_changelog_without_section() {
+        let release = test_release();
+        let crlf = folder(&release, "## v1.2.2 - 2026-01-01\r\n- x (#1)\r\n", b"");
+        let findings = check_folder(crlf.path(), &release, true);
+        assert!(
+            findings.contains(&"CHANGELOG.txt: no section for v7.7.7".to_string()),
+            "{findings:?}"
+        );
+        assert!(!findings.iter().any(|f| f.contains("CRLF")), "{findings:?}");
+
+        let lf = folder(&release, "## v1.2.2 - 2026-01-01\n- x (#1)\n", b"");
+        let findings = check_folder(lf.path(), &release, true);
+        assert!(
+            findings.contains(&"CHANGELOG.txt: no section for v7.7.7".to_string()),
+            "{findings:?}"
+        );
+        assert!(
+            findings
+                .iter()
+                .any(|f| f.starts_with("CHANGELOG.txt") && f.contains("CRLF")),
+            "{findings:?}"
+        );
+
+        let ok = folder(&release, "## v7.7.7 - 2026-01-01\r\n- x (#1)\r\n", b"");
+        let findings = check_folder(ok.path(), &release, true);
+        assert!(
+            !findings.iter().any(|f| f.starts_with("CHANGELOG.txt")),
+            "{findings:?}"
+        );
+    }
+
+    #[test]
+    fn check_folder_allows_the_suffix_only_with_the_switch() {
+        let release = test_release();
+        // Built at run time so that this test binary does not contain the text itself.
+        let tail = format!("OpenNML v{}+3f2a1c9", release.version);
+        let dir = folder(&release, "## v7.7.7 - 2026-01-01\r\n", tail.as_bytes());
+        let version_findings = |allow| -> Vec<String> {
+            check_folder(dir.path(), &release, allow)
+                .into_iter()
+                .filter(|f| f.contains("version line"))
+                .collect()
+        };
+        let strict = version_findings(false);
+        assert_eq!(strict.len(), 1, "{strict:?}");
+        assert!(strict[0].contains("build suffix"), "{strict:?}");
+        assert!(version_findings(true).is_empty());
     }
 }

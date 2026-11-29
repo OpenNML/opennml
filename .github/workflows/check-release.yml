@@ -49,5 +49,7 @@ jobs:
           Get-ChildItem release-check -Filter *.exe |
             ForEach-Object { Write-Output "$($_.Name): $($_.Length) bytes" }
       - name: Check the archive content
+        # The trial build on a pull request carries the build suffix on its version line, the tag run never does.
+        # The condition does not depend on `github.ref` from build-setup.yml: if that is wrong, the tag run fails here.
         run: |
-          cargo run --locked -p opennml-release -- check release-check
+          cargo run --locked -p opennml-release -- check release-check ${{ github.event_name == 'pull_request' && '--allow-dev-version' || '' }}

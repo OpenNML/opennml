@@ -46,7 +46,7 @@ use opennml_ui::dialog::DialogLibrary;
 use opennml_ui::draw::{Blend, DrawCmd, Filter, TextureId};
 use opennml_ui::input::{MouseButton as UiButton, UiInput};
 use opennml_ui::msg::{DisplayMode, UiEffect};
-use opennml_ui::version_line::{VERSION_TEXT, draw_version_line};
+use opennml_ui::version_line::draw_version_line;
 use opennml_ui::video::{VIDEO_TEXTURE, speech_path};
 use winit::keyboard::KeyCode;
 use winit::window::Window;
@@ -790,11 +790,12 @@ impl MenuHost {
     /// Version line of this frame (`opennml_ui::version_line`): `GameApp_RenderUiAndPresent` draws it only with
     /// `(GameApp+0xD5E0 & 0x41) == 0` (`0x004C0756`, O-440), i.e. neither with a visible world (`world_shown`: running
     /// match or visible menu level, bit `0x1`) nor during a running video (bit `0x40`). The host draws it last, above
-    /// the pointer (second scene after `Cursor3D_Render`, re/game-ui 1.2).
-    pub fn version_cmds(&self, screen: Screen, world_shown: bool) -> Vec<DrawCmd> {
+    /// the pointer (second scene after `Cursor3D_Render`, re/game-ui 1.2). `text` is the text of the line (the program
+    /// appends its source state to `VERSION_TEXT`).
+    pub fn version_cmds(&self, text: &str, screen: Screen, world_shown: bool) -> Vec<DrawCmd> {
         let mut out = Vec::new();
         if !world_shown && self.app.video().is_none() {
-            draw_version_line(VERSION_TEXT, screen, &self.layer.fonts, &mut out);
+            draw_version_line(text, screen, &self.layer.fonts, &mut out);
         }
         out
     }
@@ -1063,6 +1064,7 @@ mod tests {
         FakeAudio, FakeVideoLog, capture_warnings, fake_opener, start_world, take_warnings, world,
     };
     use opennml_ui::msg::AppCmd;
+    use opennml_ui::version_line::VERSION_TEXT;
     use opennml_ui::video::VIDEO_TEXTURE;
 
     const S1024: Screen = Screen {
@@ -2021,16 +2023,22 @@ mod tests {
         let mut audio = FakeAudio::default();
         let mut h = host(&vfs, home.path(), &audio);
         let chars = VERSION_TEXT.chars().count();
-        assert_eq!(h.version_cmds(S1024, false).len(), chars);
-        assert!(h.version_cmds(S1024, true).is_empty(), "visible world");
+        assert_eq!(h.version_cmds(VERSION_TEXT, S1024, false).len(), chars);
+        assert!(
+            h.version_cmds(VERSION_TEXT, S1024, true).is_empty(),
+            "visible world"
+        );
         h.set_video_opener(fake_opener(&log, false, None));
         h.app.play_video_by_name("t").unwrap();
         run(&mut h, &mut audio, &vfs, 0);
         assert!(h.app.video().is_some());
-        assert!(h.version_cmds(S1024, false).is_empty(), "video running");
+        assert!(
+            h.version_cmds(VERSION_TEXT, S1024, false).is_empty(),
+            "video running"
+        );
         run(&mut h, &mut audio, &vfs, 5_000);
         assert!(h.app.video().is_none());
-        assert_eq!(h.version_cmds(S1024, false).len(), chars);
+        assert_eq!(h.version_cmds(VERSION_TEXT, S1024, false).len(), chars);
     }
 
     #[test]

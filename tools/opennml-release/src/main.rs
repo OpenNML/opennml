@@ -1,5 +1,6 @@
 //! Release helper: reads the shipped package from `cargo metadata` and checks an unpacked release folder.
 
+mod changelog;
 mod check;
 mod files;
 mod pe;
@@ -23,13 +24,30 @@ enum Command {
     /// Print machine, subsystem and imports of an exe.
     Inspect { exe: PathBuf },
     /// Check an unpacked release folder; every output line is one finding.
-    Check { dir: PathBuf },
+    Check {
+        dir: PathBuf,
+        /// Allow a version line with a build suffix (trial builds).
+        #[arg(long)]
+        allow_dev_version: bool,
+    },
     /// Generate the readme and license files of the release archive.
     Files {
         /// Output folder; it is cleared first. A relative path is relative to the workspace root, like `include` in
         /// `dist-workspace.toml`.
         #[arg(long, default_value = "target/release-files")]
         out: PathBuf,
+    },
+    /// Draft the section of the workspace version in CHANGELOG.md from the pull-request merges since the last tag.
+    Changelog {
+        /// Start of the range (exclusive); default is the newest tag `v*` before HEAD.
+        #[arg(long)]
+        since: Option<String>,
+        /// Date of the section as `YYYY-MM-DD`; default is today (UTC).
+        #[arg(long)]
+        date: Option<String>,
+        /// Add the savegame paragraph: savegames of this older version no longer load.
+        #[arg(long, value_name = "VERSION")]
+        savegame_break: Option<String>,
     },
 }
 
@@ -65,9 +83,46 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
             );
             Ok(ExitCode::SUCCESS)
         }
-        Command::Check { dir } => {
+        Command::Changelog {
+            since,
+            date,
+            savegame_break,
+        } => {
             let release = release::load()?;
-            let findings = check::check_folder(&dir, &release);
+            let date = match date {
+                Some(date) if changelog::is_date(&date) => date,
+                Some(date) => anyhow::bail!("--date `{date}` is not of the form YYYY-MM-DD"),
+                None => changelog::today_utc(),
+            };
+            let root = &release.workspace_root;
+            let since = match since {
+                Some(since) => since,
+                None => changelog::last_tag(root)?,
+            };
+            let entries = changelog::entries(&changelog::merge_log(root, &since)?);
+            let section =
+                changelog::section(&release.version, &date, &entries, savegame_break.as_deref());
+            let path = root.join("CHANGELOG.md");
+            let old = std::fs::read_to_string(&path)
+                .with_context(|| format!("reading {}", path.display()))?;
+            let text = changelog::insert(&old, &section, &release.version)?;
+            std::fs::write(&path, text).with_context(|| format!("writing {}", path.display()))?;
+            if entries.is_empty() {
+                eprintln!("warning: no pull-request merges found since {since}");
+            }
+            println!(
+                "wrote section v{} with {} entries to CHANGELOG.md; edit it before the release",
+                release.version,
+                entries.len()
+            );
+            Ok(ExitCode::SUCCESS)
+        }
+        Command::Check {
+            dir,
+            allow_dev_version,
+        } => {
+            let release = release::load()?;
+            let findings = check::check_folder(&dir, &release, allow_dev_version);
             for finding in &findings {
                 println!("{finding}");
             }
