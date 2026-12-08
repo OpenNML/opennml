@@ -36,7 +36,7 @@ use opennml_client::control::{self, ControlEvent};
 use opennml_client::settings::{load_settings, settings_path_for};
 use opennml_client::window::WindowMode;
 use opennml_control::parse_control_addr;
-use opennml_rda::{SearchInput, Vfs, read_remembered, remembered_file};
+use opennml_rda::{SearchInput, Vfs, read_remembered, remembered_file, user_levels_dir};
 use winit::event_loop::{ControlFlow, EventLoop};
 
 use crate::failure::{install_panic_hook, panic_text, report_failure};
@@ -246,10 +246,13 @@ fn run(cli: &Cli, log: &LogHandle) -> Result<()> {
         Some(parent) if !parent.as_os_str().is_empty() => parent,
         _ => Path::new("."),
     });
-    let vfs = Vfs::open_game_dir(&game_dir)
+    let mut vfs = Vfs::open_game_dir(&game_dir)
         .with_context(|| format!("opening archives in {}", game_dir.display()))?;
+    // Own levels: `levels` next to the settings file, read only, under `userlevels:/`.
+    vfs.mount_user_levels(user_levels_dir(&settings));
     log_game_data(&vfs);
     log::info!("Settings file: {}", settings.display());
+    log::info!("Own levels: {}", user_levels_dir(&settings).display());
     let mut config = load_settings(&settings, &vfs);
     // Blood switch of the localisation (`BloodModeEnabled`, O-392): once per program, `bloodmode` toggles it.
     opennml_client::game::blood::init_from_localisation(&vfs, &config.language_tag);

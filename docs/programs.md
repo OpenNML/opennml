@@ -37,6 +37,11 @@ every location checked with the reason and points to `--game-dir` and `NML_GAME_
 after a valid choice in the dialog. If the remembered folder is no longer valid later, the program keeps searching
 and asks anew as the last step.
 
+**Own levels:** the folder `levels` in the folder of the settings file (by default `%LOCALAPPDATA%\OpenNML\levels\`),
+one subfolder per level whose files carry the base name of the level (`levels\<name>\<name>.lvl`, `.wld`, `.hlm`,
+`.tlm`, scripts). `opennml-game` and `opennml-viewer` (same rule as for `game-dir.txt`) read it under the path
+`userlevels:/<name>/<name>.lvl`; neither writes there.
+
 **Dialog:** if `opennml-game` finds nothing, on Windows it opens the system folder dialog before the window ("Choose the
 folder of No Man's Land"; the parent folder is also enough if `No Man's Land` is in it). An invalid choice is
 reported with the reason and can be repeated. On cancel, or on No to the retry prompt, the error message also appears

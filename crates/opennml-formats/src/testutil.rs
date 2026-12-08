@@ -9,7 +9,6 @@ use crate::rdm::{
 use crate::rdo::{
     Bounds, Face, Influence, MeshKind, RdoBone, RdoFile, RdoLayout, RdoMaterial, RdoMesh,
 };
-use crate::tlm::TextureMap;
 
 pub(crate) fn put_u32(out: &mut Vec<u8>, value: u32) {
     out.extend_from_slice(&value.to_le_bytes());
@@ -508,28 +507,6 @@ pub fn sample_rdm(layout: RdmLayout) -> RdmFile {
             RdmLayout::Legacy => vec![],
         },
     }
-}
-
-/// Writes an `.hlm` (fields `0x18`/`0x1C` = 0).
-pub fn write_hlm(map: &Heightmap) -> Vec<u8> {
-    let mut out = Vec::with_capacity(map.points.len() * 36);
-    for p in &map.points {
-        put_f32s(&mut out, &p.position);
-        put_f32s(&mut out, &p.normal);
-        put_u32(&mut out, 0);
-        put_u32(&mut out, 0);
-        put_u32(&mut out, p.color_guid.unwrap_or(u32::MAX));
-    }
-    out
-}
-
-/// Writes a `.tlm`.
-pub fn write_tlm(map: &TextureMap) -> Vec<u8> {
-    let mut out = Vec::with_capacity(map.guids.len() * 4);
-    for &g in &map.guids {
-        put_u32(&mut out, g);
-    }
-    out
 }
 
 /// Flat grid with `(dim_x + 1) * (dim_z + 1)` points at height `height`, normal pointing up,

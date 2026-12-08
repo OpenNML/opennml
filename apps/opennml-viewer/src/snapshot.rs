@@ -1,5 +1,6 @@
 //! Conversion of viewer values into the types of the state snapshot (`opennml_control`), without winit and
-//! GPU (testable). The state snapshot is assembled in `App::snapshot`.
+//! GPU (testable). The state snapshot is assembled in `App::snapshot`; the conversions of camera, object under the
+//! mouse, effects and shadows are in `opennml_view` (`camera`, `pick`, `state`).
 
 use std::collections::VecDeque;
 
@@ -8,18 +9,12 @@ use opennml_audio::engine::AudioEngine;
 use opennml_audio::spatial::Pan;
 use opennml_client::clock::ClockMode;
 use opennml_control::{
-    AspectName, AudioState, CameraState, CaptureState, CaptureSummaryData,
-    ClockMode as ClockModeName, EffectState, FreeCameraState, HoveredObject, MusicState,
-    RecentSoundState, RecentVoiceState, ShadowState, VoiceState, WeatherName,
+    AspectName, AudioState, CaptureState, CaptureSummaryData, ClockMode as ClockModeName,
+    MusicState, RecentSoundState, RecentVoiceState, VoiceState, WeatherName,
 };
-use opennml_effects::world::EffectCounts;
-use opennml_render::ShadowStats;
-use opennml_world::camera::GameCamera;
 use opennml_world::environment::WeatherKind;
-use opennml_world::level::PlacedObject;
 
 use crate::config::AspectSetting;
-use opennml_client::game::input::FreeCamera;
 use opennml_client::game::notices::SoundRequest;
 use opennml_client::game::voices::Voices;
 
@@ -51,94 +46,6 @@ pub fn clock_mode_name(mode: ClockMode) -> ClockModeName {
     match mode {
         ClockMode::Realtime => ClockModeName::Realtime,
         ClockMode::Paused => ClockModeName::Paused,
-    }
-}
-
-/// Original camera: distance, pitch, rotation (direction target -> eye, `atan2(x, z)` in degrees),
-/// target and eye.
-pub fn camera_state(camera: &GameCamera) -> CameraState {
-    let offset = camera.eye - camera.target;
-    CameraState {
-        distance: camera.distance(),
-        pitch_deg: camera.pitch_deg(),
-        yaw_deg: offset.x.atan2(offset.z).to_degrees(),
-        target: camera.target.to_array(),
-        eye: camera.eye.to_array(),
-    }
-}
-
-pub fn free_camera_state(free: &FreeCamera) -> FreeCameraState {
-    FreeCameraState {
-        position: free.position.to_array(),
-        yaw_deg: free.yaw.to_degrees(),
-        pitch_deg: free.pitch.to_degrees(),
-    }
-}
-
-/// Overlay line of the game object under the mouse.
-pub fn describe_object(o: &PlacedObject) -> String {
-    let player = o.player.map_or("-".to_string(), |p| p.to_string());
-    format!(
-        "{} (GUID {}) #{} | Player {player} | ({:.0}, {:.0}, {:.0}) | {}",
-        o.type_name, o.guid, o.index, o.position.x, o.position.y, o.position.z, o.model
-    )
-}
-
-/// The same object, structured for the state snapshot, with base module and shadow kind.
-pub fn object_state(o: &PlacedObject, base_module: Option<&str>, shadow_kind: u8) -> HoveredObject {
-    HoveredObject {
-        type_name: o.type_name.clone(),
-        guid: o.guid,
-        index: o.index,
-        player: o.player,
-        position: o.position.to_array(),
-        model: o.model.clone(),
-        base_module: base_module.map(str::to_string),
-        parts: o.parts.clone(),
-        shadow_kind,
-        sim_id: o.sim_id,
-    }
-}
-
-/// `particles_quality` reported by the model and effect browsers: they create all effects
-/// regardless of the setting.
-pub const BROWSER_EFFECT_QUALITY: u8 = 2;
-
-/// Effect counts for the state snapshot.
-pub fn effect_state(
-    quality: u8,
-    counts: &EffectCounts,
-    quads: usize,
-    models: usize,
-) -> EffectState {
-    EffectState {
-        quality,
-        owned: counts.owned,
-        world: counts.world,
-        surf: counts.surf,
-        fish: counts.fish,
-        eagles: counts.eagles,
-        particles: counts.particles,
-        frozen: counts.frozen,
-        quads,
-        models,
-    }
-}
-
-/// Shadow counts for the state snapshot.
-pub fn shadow_state(quality: u8, stats: &ShadowStats) -> ShadowState {
-    ShadowState {
-        quality,
-        kinds: stats.kinds,
-        decals: stats.decals,
-        groundplanes: stats.groundplanes,
-        specials: stats.specials,
-        persistent: stats.persistent,
-        per_frame: stats.per_frame,
-        rendered: stats.rendered,
-        atlas_used: stats.atlas_used,
-        atlas_capacity: stats.atlas_capacity,
-        atlas_full: stats.atlas_full,
     }
 }
 
@@ -265,80 +172,7 @@ pub fn capture_data(summary: CaptureSummary) -> CaptureSummaryData {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use glam::{Affine3A, Vec3};
-    use opennml_world::level::ObjectClass;
-
-    fn palm() -> PlacedObject {
-        PlacedObject {
-            index: 12,
-            guid: 1234,
-            class: ObjectClass::Game,
-            type_name: "Palm".into(),
-            name: None,
-            model: "data/r3d/palme.rdo".into(),
-            player: Some(8),
-            parts: vec![1234],
-            no_shadow: false,
-            position: Vec3::new(4100.4, 120.0, 2049.6),
-            rotation: Vec3::ZERO,
-            transform: Affine3A::IDENTITY,
-            sim_id: None,
-        }
-    }
-
-    #[test]
-    fn hovered_object_line_and_state_describe_the_same_object() {
-        assert_eq!(
-            describe_object(&palm()),
-            "Palm (GUID 1234) #12 | Player 8 | (4100, 120, 2050) | data/r3d/palme.rdo"
-        );
-        let state = object_state(&palm(), Some("Natur"), 1);
-        assert_eq!(state.base_module.as_deref(), Some("Natur"));
-        assert_eq!((state.parts.clone(), state.shadow_kind), (vec![1234], 1));
-        assert_eq!(
-            (
-                state.type_name.as_str(),
-                state.guid,
-                state.index,
-                state.player
-            ),
-            ("Palm", 1234, 12, Some(8))
-        );
-        assert_eq!(state.position, [4100.4, 120.0, 2049.6]);
-        let neutral = PlacedObject {
-            player: None,
-            ..palm()
-        };
-        assert!(describe_object(&neutral).contains("Player -"));
-    }
-
-    #[test]
-    fn camera_yaw_follows_the_eye_around_the_target() {
-        let (mut camera, _) = opennml_client::game::input::testkit::setup();
-        let before = camera_state(&camera);
-        assert!((before.distance - camera.distance()).abs() < 1e-3);
-        assert_eq!(before.target, camera.target.to_array());
-        // `GameCamera::yaw` rotates by angle * 1.5 with the game's rotation matrix (+x -> +z, quirk O-331); `yaw_deg`
-        // (`atan2(x, z)`) decreases in the process.
-        assert!(camera.yaw(0.1));
-        let after = camera_state(&camera);
-        let turned = (after.yaw_deg - before.yaw_deg + 540.0) % 360.0 - 180.0;
-        assert!((turned + 0.15_f32.to_degrees()).abs() < 1e-2, "{turned}");
-        assert!((after.pitch_deg - before.pitch_deg).abs() < 1e-3);
-    }
-
-    #[test]
-    fn free_camera_angles_are_degrees() {
-        let free = FreeCamera {
-            position: Vec3::new(1.0, 2.0, 3.0),
-            yaw: std::f32::consts::FRAC_PI_2,
-            pitch: -0.5,
-        };
-        let state = free_camera_state(&free);
-        assert_eq!(state.position, [1.0, 2.0, 3.0]);
-        assert!((state.yaw_deg - 90.0).abs() < 1e-4);
-        assert!((state.pitch_deg + 0.5_f32.to_degrees()).abs() < 1e-4);
-    }
+    use glam::Vec3;
 
     #[test]
     fn recent_sounds_keep_the_last_sixteen_combat_sounds_only() {
