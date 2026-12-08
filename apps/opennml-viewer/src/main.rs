@@ -2,13 +2,11 @@
 //! camera.
 
 mod app;
-mod browser;
 mod combat_overlay;
 mod config;
 mod debug_ui;
 mod dialogs;
 mod economy_ui;
-mod effect_browser;
 mod hud_view;
 mod ki_ui;
 #[cfg(test)]
@@ -36,16 +34,16 @@ use opennml_rda::{
 use opennml_render::{BackendChoice, CAPTURE_FORMAT, headless_device, render_to_image};
 use winit::event_loop::{ControlFlow, EventLoop};
 
-use crate::browser::{BrowserView, find_model, model_paths};
 use crate::config::{
     AspectSetting, Config, LightSetting, MAX_GAME_SPEED, MAX_PARTICLES_QUALITY, MAX_SHADOW_QUALITY,
     MAX_TERRAIN_QUALITY, MAX_VOLUME, Overrides, WeatherSetting, match_setup,
 };
 use crate::dialogs::DialogBrowser;
-use opennml_client::game::map::MapView;
 use opennml_client::game::overlay::{
     OverlayInfo, browser_lines, effect_line, environment_line, overlay_lines, shadow_line,
 };
+use opennml_view::browser::{BrowserView, find_model, model_paths};
+use opennml_view::map::MapView;
 
 #[derive(Parser)]
 #[command(name = "opennml-viewer", about = "Viewer for No Man's Land")]
