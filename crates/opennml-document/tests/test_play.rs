@@ -1,6 +1,8 @@
 //! Test play at the document seam: the working state goes into the memory layer of a copy of the VFS, under the path
 //! of the level, and the chosen slot is the player's (synthetic installation, see `common`). The match itself is
-//! started in `corpus_test_play.rs` (it needs the game data).
+//! started in `corpus_test_play.rs` (it needs the game data). The synthetic installation has no rule files, so the
+//! check of the level would block every test play here: these tests prepare it without the check
+//! (`Document::prepare_test_play`; the check that blocks it: `check.rs`).
 
 mod common;
 
@@ -27,7 +29,7 @@ fn the_test_play_reads_the_working_state_from_the_memory_layer() {
     .unwrap();
     let before = doc.file_set();
 
-    let play = doc.test_play(&vfs, None).unwrap();
+    let play = doc.prepare_test_play(&vfs, None).unwrap();
 
     assert_eq!(play.level_path, common::EDIT_LVL_PATH);
     for file in &before {
@@ -50,13 +52,13 @@ fn the_player_chooses_a_slot_of_the_level() {
     let dir = tempfile::tempdir().unwrap();
     let vfs = common::install_edit(dir.path());
     let doc = edit_doc(&vfs);
-    assert_eq!(doc.test_play(&vfs, Some(1)).unwrap().slot, 1);
+    assert_eq!(doc.prepare_test_play(&vfs, Some(1)).unwrap().slot, 1);
     assert_eq!(
-        doc.test_play(&vfs, Some(5)).unwrap_err(),
+        doc.prepare_test_play(&vfs, Some(5)).unwrap_err(),
         TestPlayError::NoPlayer(5)
     );
     // A map keeps its `.lvl` as it is: the lobby of the match makes the chosen slot human.
-    let play = doc.test_play(&vfs, Some(1)).unwrap();
+    let play = doc.prepare_test_play(&vfs, Some(1)).unwrap();
     assert_eq!(
         play.vfs.read(common::EDIT_LVL_PATH).unwrap(),
         common::EDIT_LVL.as_bytes()
@@ -74,7 +76,7 @@ fn a_scenario_plays_the_chosen_slot_as_human() {
     let doc = edit_doc(&vfs);
     let before = doc.file_set();
 
-    let play = doc.test_play(&vfs, Some(1)).unwrap();
+    let play = doc.prepare_test_play(&vfs, Some(1)).unwrap();
 
     assert_eq!(play.kind, TestPlayKind::Scenario);
     assert_eq!(play.slot, 1);

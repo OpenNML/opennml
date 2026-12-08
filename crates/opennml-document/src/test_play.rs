@@ -13,6 +13,7 @@ use opennml_sim::rules::Rules;
 use opennml_sim::script::ScriptSetup;
 use opennml_sim::setup::{LobbyEntry, MatchSetup, SlotKind, ki_kind_handicap};
 
+use crate::check::Finding;
 use crate::command::{Command, CommandError};
 use crate::document::Document;
 
@@ -44,6 +45,9 @@ pub enum TestPlayError {
     NoPlayer(u8),
     #[error("the working state cannot be prepared for the test play: {0}")]
     Command(CommandError),
+    /// The check of the level reports errors ([`Document::check`]); the findings are its errors.
+    #[error("{}", crate::check::BlockedBy(.0))]
+    Blocked(Vec<Finding>),
 }
 
 /// A test play ready to start: the VFS with the working state in its memory layer and how to set up the match.
@@ -59,17 +63,23 @@ pub struct TestPlay {
 }
 
 impl Document {
-    /// Can the working state be test played? Every start goes through here first. The check of the level (its
-    /// errors block the test play, its warnings do not) plugs in here; until then nothing blocks.
-    pub fn check_test_play(&self) -> Result<(), TestPlayError> {
-        Ok(())
-    }
-
     /// Prepares a test play of the working state with the player on `slot` (`None`: the first human player of the
     /// level, else the first player). A scenario plays the chosen slot as human (its `PLAYER_TYPE` in the copy);
     /// a map keeps its `.lvl`, there the lobby of the match makes the slot human ([`TestPlay::setup`]).
+    ///
+    /// The check of the level runs first ([`Document::check_test_play`]): its errors block the test play.
     pub fn test_play(&self, vfs: &Vfs, slot: Option<u8>) -> Result<TestPlay, TestPlayError> {
-        self.check_test_play()?;
+        self.check_test_play(vfs)?;
+        self.prepare_test_play(vfs, slot)
+    }
+
+    /// [`Document::test_play`] without the check: the working state in the memory layer and the setup of the match,
+    /// whatever the check reports (the check starts its match from here).
+    pub fn prepare_test_play(
+        &self,
+        vfs: &Vfs,
+        slot: Option<u8>,
+    ) -> Result<TestPlay, TestPlayError> {
         let players = self.players();
         let slot = match slot {
             Some(slot) => slot,
