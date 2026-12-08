@@ -6,7 +6,7 @@
 mod common;
 
 use opennml_document::palette::EntryKind;
-use opennml_document::{Command, CommandError, Document, ObjectId, Origin};
+use opennml_document::{Command, CommandError, Document, NEUTRAL, ObjectId, Origin};
 use opennml_rda::Vfs;
 use opennml_world::level::{LevelScene, ObjectClass};
 
@@ -242,6 +242,24 @@ fn ambient_effects_are_placed_like_objects() {
     assert_eq!(fish.position.to_array(), [384.0, 40.0, 8.0]);
     assert!(doc.undo());
     assert_eq!(files(&doc), original);
+}
+
+#[test]
+fn a_chosen_type_suggests_its_owner() {
+    // Players of the edit level: slot 0 Spanish, slot 1 English.
+    let (_dir, _vfs, doc) = open();
+    let owner =
+        |guid: u32, current: i32| doc.default_owner(doc.palette().get(guid).unwrap(), current);
+    // A type of a nation: the current owner if it is a player of that nation, else the first player of it.
+    assert_eq!(owner(12, 0), 1);
+    assert_eq!(owner(12, NEUTRAL), 1);
+    assert_eq!(owner(12, 1), 1);
+    assert_eq!(owner(10, 1), 0);
+    // Neutral folders and ambient effects: neutral.
+    assert_eq!(owner(3411, 0), NEUTRAL);
+    // The start position: the current slot if it is one, else the first player's.
+    assert_eq!(owner(4200, 5), 5);
+    assert_eq!(owner(4200, NEUTRAL), 0);
 }
 
 #[test]

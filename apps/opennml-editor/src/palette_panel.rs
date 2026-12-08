@@ -4,7 +4,7 @@
 
 use std::collections::BTreeSet;
 
-use opennml_document::owner::{LAST_SLOT, NEUTRAL, SLOTS};
+use opennml_document::owner::{LAST_SLOT, NEUTRAL};
 use opennml_document::{Command, Document, EntryKind, PaletteEntry, START_POSITION_GUID};
 
 use crate::editor::{Action, Editor};
@@ -38,9 +38,8 @@ impl Editor {
         Some(entry.model.clone())
     }
 
-    /// Chooses type `guid` for placing (`None` ends placing). Owner and rotation follow the type: neutral types
-    /// without player slot, types of a nation for the first player of that nation, the start position for a slot;
-    /// the rotation is the default rotation of the type.
+    /// Chooses type `guid` for placing (`None` ends placing). Owner and rotation follow the type: the owner
+    /// [`Document::default_owner`], the rotation the default rotation of the type.
     pub fn choose_type(&mut self, guid: Option<u32>) {
         self.palette.chosen = guid;
         let Some(doc) = &self.doc else {
@@ -49,7 +48,7 @@ impl Editor {
         let Some(entry) = guid.and_then(|g| doc.palette().get(g)) else {
             return;
         };
-        self.palette.owner = default_owner(doc, entry, self.palette.owner);
+        self.palette.owner = doc.default_owner(entry, self.palette.owner);
         self.palette.rotation_deg = entry
             .default_rotation_y
             .to_degrees()
@@ -142,36 +141,6 @@ impl Editor {
             });
         if chosen != self.palette.chosen {
             self.choose_type(chosen);
-        }
-    }
-}
-
-/// Owner for a newly chosen type: see [`Editor::choose_type`]; `current` stays if it fits.
-fn default_owner(doc: &Document, entry: &PaletteEntry, current: i32) -> i32 {
-    let players = doc.players();
-    let first_slot = players.first().map_or(0, |p| p.slot);
-    match entry.kind {
-        EntryKind::StartPosition => {
-            if SLOTS.contains(&current) {
-                current
-            } else {
-                first_slot
-            }
-        }
-        _ if entry.neutral || entry.kind == EntryKind::Ambient => NEUTRAL,
-        _ => {
-            let fits = |slot: i32| {
-                players
-                    .iter()
-                    .any(|p| p.slot == slot && entry.nation.as_ref().is_none_or(|n| *n == p.nation))
-            };
-            if fits(current) {
-                return current;
-            }
-            players
-                .iter()
-                .find(|p| entry.nation.as_ref() == Some(&p.nation))
-                .map_or(first_slot, |p| p.slot)
         }
     }
 }
