@@ -190,6 +190,22 @@ impl MapPane {
         self.hovered = cursor
             .filter(|_| free && self.drag.is_none())
             .and_then(|c| self.map.hovered(&params, c, size));
+        if let Some(slot) = editor.players.placing_start {
+            // The next click on the map sets the start position of the slot; nothing is selected meanwhile.
+            let target = press.filter(|_| free && self.drag.is_none()).and_then(|p| {
+                let at = (f64::from(p.x * ppp), f64::from(p.y * ppp));
+                self.map.ground_point(&params, at, size)
+            });
+            if let Some(point) = target {
+                editor.players.placing_start = None;
+                return editor.execute(Command::SetStartPosition {
+                    slot,
+                    x: point.x,
+                    z: point.z,
+                });
+            }
+            return Vec::new();
+        }
         let Some(doc) = editor.doc.as_ref() else {
             return Vec::new();
         };
@@ -378,6 +394,45 @@ impl MapPane {
         }
     }
 
+    /// The start positions of the players: a disc in the color of the slot with its number, on the ground.
+    pub fn draw_start_positions(&self, ctx: &egui::Context, editor: &Editor, size: (u32, u32)) {
+        let Some(doc) = editor.doc.as_ref() else {
+            return;
+        };
+        let params = self.params(size);
+        let view_projection = params.projection * params.view;
+        let ppp = ctx.pixels_per_point();
+        let painter = ctx.layer_painter(egui::LayerId::background());
+        for player in doc.players() {
+            let Some([x, y, z]) = player.start_position else {
+                continue;
+            };
+            let clip = view_projection * Vec4::new(x, y, z, 1.0);
+            if clip.w <= 0.0 {
+                continue;
+            }
+            let ndc = clip.truncate() / clip.w;
+            let at = egui::pos2(
+                (ndc.x + 1.0) * 0.5 * size.0 as f32 / ppp,
+                (1.0 - ndc.y) * 0.5 * size.1 as f32 / ppp,
+            );
+            let [r, g, b, _] = opennml_world::markers::marker_color(player.slot);
+            painter.circle(
+                at,
+                11.0,
+                egui::Color32::from_rgb(r, g, b),
+                egui::Stroke::new(2.0, egui::Color32::BLACK),
+            );
+            painter.text(
+                at,
+                egui::Align2::CENTER_CENTER,
+                player.slot.to_string(),
+                egui::FontId::proportional(13.0),
+                egui::Color32::WHITE,
+            );
+        }
+    }
+
     pub fn free_camera(&self) -> bool {
         self.map.free.is_some()
     }
@@ -518,6 +573,7 @@ pub fn surface(
         input = pane.input(ctx, selected);
         actions.extend(pane.pointer(ctx, editor, size));
         pane.draw_selection(ctx, editor, size);
+        pane.draw_start_positions(ctx, editor, size);
     }
     (actions, input)
 }

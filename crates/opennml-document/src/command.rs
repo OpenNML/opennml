@@ -41,9 +41,10 @@ pub enum Command {
         rotation_y: f32,
         owner: i32,
     },
-    /// Sets the start position of player slot `slot` (0-7) to a ground position: moves the start position object of
-    /// the slot (GUID 4200, owner = slot; the last one, which counts, if the level has several), or places one if the slot has
-    /// none. A slot thus never gets a second start position.
+    /// Sets the start position of player slot `slot` (0-7) to a ground position (height as for
+    /// [`Command::MoveObjects`]): moves the start position object of the slot (type [`START_POSITION_GUID`], owner =
+    /// slot; the last one, which counts, if the level has several), or places one if the slot has none. A slot thus
+    /// never gets a second start position. A slot without a player is allowed (the start position waits for one).
     SetStartPosition { slot: i32, x: f32, z: f32 },
     /// Sets property `property` (`CONFIG_GUID`) of objects to `value` and enables it; the value must suit the
     /// property in the catalog of each object's type (a slider value within the range, a dropdown text).
@@ -59,6 +60,133 @@ pub enum Command {
     },
     /// Sets the owner of objects (`OBJ_COLOR`): player slot 0-7 or 8 for neutral. Not for start positions.
     SetOwner { objects: Vec<ObjectId>, owner: i32 },
+    /// Adds a player on the free slot `slot` (0-7). Starting resources, configuration and upgrades come from the last
+    /// player of the same nation (or else the last player).
+    AddPlayer {
+        slot: i32,
+        name: String,
+        /// One of [`NATIONS`].
+        nation: String,
+        /// `PLAYER_TYPE`: 0 human, 1 AI, 2 passive AI.
+        kind: u32,
+    },
+    /// Removes the player on `slot` together with all objects it owns (its start position too), as one step. The
+    /// last player cannot be removed.
+    RemovePlayer { slot: i32 },
+    /// Sets name, nation and/or type of the player on `slot`; fields left out stay.
+    SetPlayer {
+        slot: i32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        nation: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        kind: Option<u32>,
+    },
+    /// Sets a starting resource of the player on `slot`.
+    SetStartResource {
+        slot: i32,
+        resource: Resource,
+        amount: u32,
+    },
+    /// Sets a default starting resource of the level (level `[RESOURCES]`).
+    SetLevelResource { resource: Resource, amount: u32 },
+    /// Sets the season and time of day of the level.
+    SetSeason { season: Season },
+}
+
+/// Nations of `PLAYER_PLAYER` in the order of the game (`dropdown.ini`, list 0).
+pub const NATIONS: [&str; 6] = ["WID", "PRI", "SPA", "SID", "ENG", "PAT"];
+
+/// Type of the start position objects (`OBJ_GUID`); their owner is the player slot.
+pub const START_POSITION_GUID: u32 = 4200;
+
+/// A resource of the starting resources (`CONFIG_GUID` 0, 1, 2 of `[RESOURCES]`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Resource {
+    Wood,
+    Food,
+    Gold,
+}
+
+impl Resource {
+    pub const ALL: [Self; 3] = [Self::Wood, Self::Food, Self::Gold];
+
+    /// `CONFIG_GUID` of the resource in `[RESOURCES]`.
+    pub fn config_guid(self) -> i32 {
+        match self {
+            Self::Wood => 0,
+            Self::Food => 1,
+            Self::Gold => 2,
+        }
+    }
+}
+
+/// Season and time of day of a level (`CONFIG_GUID` 40 of the level `[RESOURCES]`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Season {
+    SummerDay,
+    SummerNight,
+    WinterDay,
+    WinterNight,
+}
+
+impl Season {
+    pub const ALL: [Self; 4] = [
+        Self::SummerDay,
+        Self::SummerNight,
+        Self::WinterDay,
+        Self::WinterNight,
+    ];
+
+    /// `CONFIG_GUID` of the season in the level `[RESOURCES]`.
+    pub const CONFIG_GUID: i32 = 40;
+
+    /// The value in the `.lvl`: the entry of the dropdown list in `data/config/levelresources.cfg`.
+    pub fn lvl_value(self) -> &'static str {
+        match self {
+            Self::SummerDay => "Sommer Tag",
+            Self::SummerNight => "Sommer Nacht",
+            Self::WinterDay => "Winter Tag",
+            Self::WinterNight => "Winter Nacht",
+        }
+    }
+
+    /// The season of a value in the `.lvl` (the game compares without case).
+    pub fn from_lvl_value(value: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|s| s.lvl_value().eq_ignore_ascii_case(value.trim()))
+    }
+}
+
+/// Starting resources as a `[RESOURCES]` block holds them (`None`: no entry; a player then starts with the level
+/// default).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+pub struct Resources {
+    pub wood: Option<i32>,
+    pub food: Option<i32>,
+    pub gold: Option<i32>,
+}
+
+impl Resources {
+    pub fn get(&self, resource: Resource) -> Option<i32> {
+        match resource {
+            Resource::Wood => self.wood,
+            Resource::Food => self.food,
+            Resource::Gold => self.gold,
+        }
+    }
+}
+
+/// The level defaults (level `[RESOURCES]`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+pub struct LevelDefaults {
+    pub resources: Resources,
+    /// `None` if the level has no or an unknown value.
+    pub season: Option<Season>,
 }
 
 /// Target of one object of [`Command::MoveObjects`]: world position on the ground (`OBJ_POSITION` x and z).
@@ -110,7 +238,14 @@ impl Command {
             Self::MoveObjects { objects } => objects.iter().map(|o| o.id).collect(),
             Self::RotateObjects { objects } => objects.iter().map(|o| o.id).collect(),
             Self::DeleteObjects { objects } => objects.clone(),
-            Self::PlaceObject { .. } | Self::SetStartPosition { .. } => Vec::new(),
+            Self::PlaceObject { .. }
+            | Self::SetStartPosition { .. }
+            | Self::AddPlayer { .. }
+            | Self::RemovePlayer { .. }
+            | Self::SetPlayer { .. }
+            | Self::SetStartResource { .. }
+            | Self::SetLevelResource { .. }
+            | Self::SetSeason { .. } => Vec::new(),
             Self::SetObjectProperty { objects, .. }
             | Self::ResetObjectProperty { objects, .. }
             | Self::SetOwner { objects, .. } => objects.clone(),
@@ -168,7 +303,7 @@ pub enum CommandError {
     #[error("owner {0} is neither a player slot 0-7 nor 8 (neutral)")]
     InvalidOwner(i32),
     /// Player slot outside 0-7.
-    #[error("{0} is no player slot 0-7")]
+    #[error("slot {0} is not a player slot (0-7)")]
     InvalidSlot(i32),
     #[error("object {object} has no property {property}")]
     UnknownProperty { object: ObjectId, property: u32 },
@@ -178,6 +313,24 @@ pub enum CommandError {
     StartPosition(ObjectId),
     #[error("the object cannot be changed: {0}")]
     Format(String),
+    #[error("slot {0} already has a player")]
+    SlotTaken(i32),
+    #[error("slot {0} has no player")]
+    NoPlayer(i32),
+    #[error("the last player cannot be removed")]
+    LastPlayer,
+    #[error("unknown nation \"{0}\"")]
+    UnknownNation(String),
+    #[error("unknown player type {0}")]
+    UnknownKind(u32),
+    /// A text the `.lvl` cannot hold (`"`, line break, a character outside cp1252).
+    #[error("the level file cannot hold the text \"{0}\"")]
+    InvalidText(String),
+    #[error("the command changes nothing")]
+    NothingToChange,
+    /// The file does not have the layout the command needs (e.g. no `[RESOURCES]` block).
+    #[error("{0}")]
+    File(String),
 }
 
 /// An object of the document as the queries give it (run-time view of its `[OBJECT]` block).

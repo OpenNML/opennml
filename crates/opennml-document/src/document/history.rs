@@ -54,6 +54,8 @@ pub(super) enum Undo {
     Removed(Vec<(ObjectId, RemovedObject)>),
     /// An object the command created (appended to the `.wld`).
     Created(ObjectId),
+    /// Commands on players and level defaults ([`super::players`]).
+    Players(super::players::PlayersUndo),
 }
 
 impl Undo {
@@ -61,7 +63,7 @@ impl Undo {
     fn created(&self) -> Vec<ObjectId> {
         match self {
             Self::Created(id) => vec![*id],
-            Self::Blocks(_) | Self::Removed(_) => Vec::new(),
+            Self::Blocks(_) | Self::Removed(_) | Self::Players(_) => Vec::new(),
         }
     }
 }
@@ -258,6 +260,9 @@ impl Document {
         ) {
             return self.apply_placing(command, created.first().copied());
         }
+        if let Some(result) = self.apply_players(command) {
+            return result;
+        }
         let indices = self.indices(&command.object_ids())?;
         match command {
             Command::MoveObjects { objects } => {
@@ -297,9 +302,14 @@ impl Document {
                     .collect();
                 Ok(Undo::Removed(removed))
             }
-            Command::PlaceObject { .. } | Command::SetStartPosition { .. } => {
-                unreachable!("handled above")
-            }
+            Command::PlaceObject { .. }
+            | Command::SetStartPosition { .. }
+            | Command::AddPlayer { .. }
+            | Command::RemovePlayer { .. }
+            | Command::SetPlayer { .. }
+            | Command::SetStartResource { .. }
+            | Command::SetLevelResource { .. }
+            | Command::SetSeason { .. } => unreachable!("applied above: {command:?}"),
             Command::SetObjectProperty {
                 property, value, ..
             } => Ok(Undo::Blocks(self.set_property(&indices, *property, value)?)),
@@ -329,6 +339,7 @@ impl Document {
                 self.ids.remove(index);
                 self.wld.remove_object(index);
             }
+            Undo::Players(undo) => self.revert_players(undo),
         }
     }
 }
