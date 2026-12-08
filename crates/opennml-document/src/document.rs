@@ -52,8 +52,9 @@ pub struct NamedFile {
     pub bytes: Vec<u8>,
 }
 
-/// A player of the level (`[PLAYER]` of the `.lvl`), in file order.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// A player of the level (`[PLAYER]` of the `.lvl`), in file order. Serialized as the editor's control channel
+/// gives it.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct PlayerInfo {
     /// Player slot 0-7 (`PLAYER_COLOR`).
     pub slot: i32,

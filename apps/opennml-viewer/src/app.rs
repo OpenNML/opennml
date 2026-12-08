@@ -2535,6 +2535,16 @@ impl App {
             | Command::NetDebug { .. } => {
                 return Err("Network commands exist only in opennml-game (--host/--join)".into());
             }
+            Command::EditorOpen { .. }
+            | Command::EditorQuery { .. }
+            | Command::EditorCommand { .. }
+            | Command::EditorUndo
+            | Command::EditorRedo
+            | Command::EditorSave { .. }
+            | Command::EditorClose
+            | Command::EditorDialog { .. } => {
+                return Err("Editor commands exist only in opennml-editor".into());
+            }
             Command::MouseMove { x, y } => input(InputEvent::CursorMoved { x, y }),
             Command::MouseLeave => input(InputEvent::CursorLeft),
             Command::MouseButton { button, down } => input(InputEvent::Button {

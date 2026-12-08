@@ -799,6 +799,44 @@ pub enum Command {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         passes: Option<u32>,
     },
+    /// Level editor only (`crate::editor`): open an original level (`level`, game path of the `.lvl`) or an own level
+    /// (`own`, base name). With unsaved changes the editor refuses unless `discard` is set.
+    EditorOpen {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        level: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        own: Option<String>,
+        #[serde(default)]
+        discard: bool,
+    },
+    /// Level editor only: a query of the editor or its document, an object with the field `kind`
+    /// (`{"kind": "objects", "ids": [3]}`); read by the editor, the kinds are in `docs/viewer-control.md`.
+    EditorQuery {
+        query: serde_json::Value,
+    },
+    /// Level editor only: a command of the document in its JSON form (field `op`,
+    /// `{"op": "move_objects", "objects": [{"id": 3, "x": 192.0, "z": 64.0}]}`), one step of the history as if made
+    /// in the surface.
+    EditorCommand {
+        command: serde_json::Value,
+    },
+    /// Level editor only: undo the last command of the document.
+    EditorUndo,
+    /// Level editor only: execute the last undone command again.
+    EditorRedo,
+    /// Level editor only: save the document into the user levels folder: without `name` an own level under its
+    /// name, with `name` as own level of that name (an original level always needs one).
+    EditorSave {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+    },
+    /// Level editor only: request closing the editor as the close button of the window does; with unsaved changes
+    /// the warning shows instead.
+    EditorClose,
+    /// Level editor only: answer the warning about unsaved changes (`cancel` also closes the other dialogs).
+    EditorDialog {
+        answer: crate::EditorAnswer,
+    },
 }
 
 impl Command {
@@ -1122,6 +1160,10 @@ impl Command {
                 Ok(())
             }
             Self::KiState { .. } | Self::KiCommand { .. } => validate_ki(self),
+            Self::EditorOpen { .. }
+            | Self::EditorQuery { .. }
+            | Self::EditorCommand { .. }
+            | Self::EditorSave { .. } => crate::editor::validate(self),
             Self::ScriptState {
                 log: Some(log), ..
             } if *log > MAX_SCRIPT_LOG_STEPS => Err(format!(

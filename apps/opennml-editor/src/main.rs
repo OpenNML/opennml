@@ -3,17 +3,23 @@
 //! level itself is the editor document (`opennml_document`); this program is the surface around it.
 
 mod app;
+mod control;
 mod editor;
+mod query;
 mod script;
 mod texts;
 mod view;
 
+use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use clap::{Parser, ValueEnum};
+use opennml_client::control as channel;
 use opennml_client::settings::settings_path_for;
 use opennml_client::window::WindowMode;
+use opennml_control::parse_control_addr;
 use opennml_document::Origin;
 use opennml_rda::{
     GameVersion, Vfs, find_game_dir, read_remembered, remembered_file, user_levels_dir,
@@ -71,6 +77,10 @@ struct Cli {
     /// Run the steps of this script without a window (mouse, keys, pictures; see `script.rs`) and quit
     #[arg(long, conflicts_with = "screenshot")]
     script: Option<PathBuf>,
+    /// Open the control channel on IP:PORT (loopback only; port 0 = choose a free one): open, query, edit, save
+    /// and pictures for an agent, see docs/viewer-control.md, section "Editor"
+    #[arg(long, value_parser = parse_control_addr, conflicts_with_all = ["screenshot", "script"])]
+    control: Option<SocketAddr>,
     /// Size of the screenshot or the scripted run in pixels, WIDTHxHEIGHT
     #[arg(long, default_value = "1280x800", value_parser = parse_size)]
     size: (u32, u32),
@@ -200,7 +210,7 @@ fn main() -> Result<()> {
     };
     match &origin {
         Some(origin) => {
-            if !editor.open(origin) {
+            if editor.open(origin).is_err() {
                 bail!("{}", editor.status.take().unwrap_or_default());
             }
         }
@@ -224,6 +234,21 @@ fn main() -> Result<()> {
 
     let event_loop = EventLoop::new()?;
     event_loop.set_control_flow(ControlFlow::Poll);
+    // As in the viewer: the port is bound before the event loop, the log line names it (the MCP server reads it). The
+    // commands wait in a channel that the event loop empties; a command wakes the loop.
+    let (control, commands) = match cli.control {
+        Some(addr) => {
+            let proxy = event_loop.create_proxy();
+            let (sink, commands) = channel::channel(move || {
+                let _ = proxy.send_event(());
+            });
+            let server = channel::start(addr, sink)
+                .with_context(|| format!("opening control channel {addr}"))?;
+            log::info!("Steuerkanal: {}", server.addr());
+            (Some(server), Some(commands))
+        }
+        None => (None, None),
+    };
     let mut app = app::App::new(
         editor,
         app::WindowOptions {
@@ -231,8 +256,15 @@ fn main() -> Result<()> {
             monitor: cli.monitor,
             backend: cli.backend,
         },
-    );
+    )
+    .with_control(commands);
     event_loop.run_app(&mut app)?;
+    // The editor ended on a command (`quit`, `editor_close`): let its response go out before the process ends.
+    if let Some(server) = &control
+        && app.quit_requested()
+    {
+        server.wait_written(app.answered(), Duration::from_secs(2));
+    }
     app.into_result()
 }
 

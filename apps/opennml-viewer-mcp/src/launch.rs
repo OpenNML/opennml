@@ -51,6 +51,8 @@ pub enum Program {
     /// `opennml-game`: the game, starts in the main menu; control channel with a subset of the commands, `state`/`step`
     /// return the state of the UI
     Game,
+    /// `opennml-editor`: the level editor; control channel with the `editor_*` commands (tools `editor_*`)
+    Editor,
 }
 
 impl Program {
@@ -59,6 +61,7 @@ impl Program {
         match self {
             Self::Viewer => "opennml-viewer",
             Self::Game => "opennml-game",
+            Self::Editor => "opennml-editor",
         }
     }
 
@@ -67,6 +70,7 @@ impl Program {
         match self {
             Self::Viewer => "opennml-viewer",
             Self::Game => "OpenNML",
+            Self::Editor => "opennml-editor",
         }
     }
 }
@@ -278,6 +282,17 @@ mod tests {
         assert_eq!(
             Profile::Release.build_command(Program::Viewer),
             "cargo build --release -p opennml-viewer"
+        );
+        // The editor is built under its package name.
+        assert_eq!(
+            program_exe(repo, Program::Editor, Profile::Release),
+            repo.join("target")
+                .join("release")
+                .join(format!("opennml-editor{}", std::env::consts::EXE_SUFFIX))
+        );
+        assert_eq!(
+            Profile::Release.build_command(Program::Editor),
+            "cargo build --release -p opennml-editor"
         );
     }
 

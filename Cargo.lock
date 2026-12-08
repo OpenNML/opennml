@@ -2286,6 +2286,7 @@ dependencies = [
  "image",
  "log",
  "opennml-client",
+ "opennml-control",
  "opennml-document",
  "opennml-formats",
  "opennml-rda",
@@ -2293,6 +2294,9 @@ dependencies = [
  "opennml-ui",
  "opennml-view",
  "opennml-world",
+ "serde",
+ "serde_json",
+ "tempfile",
  "wgpu",
  "winit",
 ]
