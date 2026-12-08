@@ -6,9 +6,8 @@ use anyhow::{Context, Result, anyhow};
 use opennml_formats::abl;
 use opennml_formats::hlm::HlmFile;
 use opennml_formats::lvl::{LevelFile as LvlRuntime, LvlFile, parse_lvl};
-use opennml_formats::text::decode_cp1252;
 use opennml_formats::tlm::{TextureMap, parse_tlm};
-use opennml_formats::wld::parse_world;
+use opennml_formats::wld::WldFile;
 use opennml_rda::{Vfs, normalize_path, user_level_path};
 use opennml_world::level::{LevelScene, load_level};
 
@@ -78,8 +77,7 @@ pub enum SaveError {
 pub struct Document {
     origin: Origin,
     lvl: LvlFile,
-    /// `.wld` as read; passed through unchanged (no editing of the world file yet).
-    wld: Vec<u8>,
+    wld: WldFile,
     hlm: HlmFile,
     tlm: TextureMap,
     ldg: Option<Vec<u8>>,
@@ -109,9 +107,10 @@ impl Document {
         lvl.runtime()
             .with_context(|| format!("parsing {lvl_path}"))?;
         let wld_path = format!("{base}.wld");
-        let wld = read(&wld_path)?;
-        let world =
-            parse_world(&decode_cp1252(&wld)).with_context(|| format!("parsing {wld_path}"))?;
+        let wld = WldFile::parse(&read(&wld_path)?);
+        let world = wld
+            .runtime()
+            .with_context(|| format!("parsing {wld_path}"))?;
         let (dim_x, dim_z) = (world.terrain.dim_x, world.terrain.dim_z);
         let hlm_path = format!("{base}.hlm");
         let hlm = HlmFile::parse(&read(&hlm_path)?, dim_x, dim_z)
@@ -288,7 +287,7 @@ impl Document {
         };
         let mut files = vec![
             file("lvl", self.lvl.to_bytes()),
-            file("wld", self.wld.clone()),
+            file("wld", self.wld.to_bytes()),
             file("hlm", self.hlm.to_bytes()),
             file("tlm", self.tlm.to_bytes()),
         ];

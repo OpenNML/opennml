@@ -474,8 +474,11 @@ impl Editor {
             }
             ui.label(t.get(texts::OWN_LEVEL_NAME));
             let edit = ui.text_edit_singleline(&mut dialog.name);
-            edit.request_focus();
+            // Enter in the field ends its focus and saves; otherwise the field keeps the focus.
             let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            if !edit.has_focus() && !enter {
+                edit.request_focus();
+            }
             match &check {
                 Ok(()) => {
                     ui.label("");
