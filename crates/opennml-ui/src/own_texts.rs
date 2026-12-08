@@ -185,7 +185,15 @@ mod tests {
     #[test]
     fn both_columns_have_the_same_placeholders() {
         let (de, en) = tables();
-        assert_eq!(de.len(), 99);
+        // Counted per range of IDs, so additions in different ranges merge without conflict.
+        let in_range =
+            |range: std::ops::Range<i32>| de.iter().filter(|(id, _)| range.contains(id)).count();
+        assert_eq!(
+            in_range(99_400..99_450),
+            30,
+            "editor: players and level defaults"
+        );
+        assert_eq!(de.len() - in_range(99_400..99_450), 99);
         assert_eq!(en.len(), de.len());
         for (&(id, de), &(en_id, en)) in de.iter().zip(en) {
             assert_eq!(id, en_id, "same order");

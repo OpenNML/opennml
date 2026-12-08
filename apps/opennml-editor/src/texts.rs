@@ -2,7 +2,7 @@
 //! language of the edition like the other own texts, or the language chosen with `--language`.
 
 use opennml_document::name::{MAX_NAME_LEN, NameError};
-use opennml_document::{Command, SaveError};
+use opennml_document::{Command, Resource, SaveError, Season};
 use opennml_rda::GameVersion;
 use opennml_ui::own_texts;
 
@@ -19,7 +19,6 @@ pub const NAME: i32 = 99_208;
 pub const ORIGINAL_LEVEL: i32 = 99_209;
 pub const OWN_LEVEL: i32 = 99_210;
 pub const PLAYERS: i32 = 99_211;
-pub const SLOT: i32 = 99_212;
 pub const NATION: i32 = 99_213;
 pub const KIND: i32 = 99_214;
 pub const HUMAN: i32 = 99_215;
@@ -84,6 +83,42 @@ pub const MOVE_OBJECTS: i32 = 99_265;
 pub const ROTATE_OBJECTS: i32 = 99_266;
 pub const DELETE_OBJECTS: i32 = 99_267;
 
+// Players, start positions and level defaults: 99 400-99 449.
+pub const START_POSITION: i32 = 99_400;
+pub const NONE: i32 = 99_401;
+pub const SET_ON_MAP: i32 = 99_402;
+/// `%s`: the slot.
+pub const PLACING_START: i32 = 99_403;
+pub const REMOVE_PLAYER: i32 = 99_404;
+/// `%s`: the slot, `%s`: number of objects.
+pub const REMOVE_PLAYER_QUESTION: i32 = 99_405;
+pub const ADD_PLAYER: i32 = 99_406;
+pub const STARTING_RESOURCES: i32 = 99_407;
+pub const WOOD: i32 = 99_408;
+pub const FOOD: i32 = 99_409;
+pub const GOLD: i32 = 99_410;
+pub const LEVEL_DEFAULTS: i32 = 99_411;
+pub const SEASON: i32 = 99_412;
+pub const SUMMER_DAY: i32 = 99_413;
+pub const SUMMER_NIGHT: i32 = 99_414;
+pub const WINTER_DAY: i32 = 99_415;
+pub const WINTER_NIGHT: i32 = 99_416;
+pub const NOT_SET: i32 = 99_417;
+/// `%s`: the slot shown from 1.
+pub const DEFAULT_PLAYER_NAME: i32 = 99_418;
+pub const ADD_PLAYER_COMMAND: i32 = 99_419;
+pub const REMOVE_PLAYER_COMMAND: i32 = 99_420;
+pub const SET_PLAYER_COMMAND: i32 = 99_421;
+pub const SET_START_RESOURCE_COMMAND: i32 = 99_422;
+pub const SET_LEVEL_RESOURCE_COMMAND: i32 = 99_423;
+pub const SET_SEASON_COMMAND: i32 = 99_424;
+pub const SET_START_POSITION_COMMAND: i32 = 99_425;
+pub const NO_FREE_SLOT: i32 = 99_426;
+pub const REMOVE: i32 = 99_427;
+/// `%s`: the slot.
+pub const SLOT_NUMBER: i32 = 99_428;
+pub const PLAYERS_HINT: i32 = 99_429;
+
 /// The texts of one language.
 #[derive(Debug, Clone, Copy)]
 pub struct Texts {
@@ -131,6 +166,32 @@ impl Texts {
             Command::MoveObjects { .. } => MOVE_OBJECTS,
             Command::RotateObjects { .. } => ROTATE_OBJECTS,
             Command::DeleteObjects { .. } => DELETE_OBJECTS,
+            Command::AddPlayer { .. } => ADD_PLAYER_COMMAND,
+            Command::RemovePlayer { .. } => REMOVE_PLAYER_COMMAND,
+            Command::SetPlayer { .. } => SET_PLAYER_COMMAND,
+            Command::SetStartResource { .. } => SET_START_RESOURCE_COMMAND,
+            Command::SetLevelResource { .. } => SET_LEVEL_RESOURCE_COMMAND,
+            Command::SetSeason { .. } => SET_SEASON_COMMAND,
+            Command::SetStartPosition { .. } => SET_START_POSITION_COMMAND,
+        })
+    }
+
+    /// Name of a resource.
+    pub fn resource(&self, resource: Resource) -> String {
+        self.get(match resource {
+            Resource::Wood => WOOD,
+            Resource::Food => FOOD,
+            Resource::Gold => GOLD,
+        })
+    }
+
+    /// Name of a season and time of day.
+    pub fn season(&self, season: Season) -> String {
+        self.get(match season {
+            Season::SummerDay => SUMMER_DAY,
+            Season::SummerNight => SUMMER_NIGHT,
+            Season::WinterDay => WINTER_DAY,
+            Season::WinterNight => WINTER_NIGHT,
         })
     }
 
@@ -153,7 +214,7 @@ mod tests {
     #[test]
     fn every_editor_text_exists_in_both_languages() {
         for version in [GameVersion::German, GameVersion::English] {
-            for id in FILE..=DELETE_OBJECTS {
+            for id in (FILE..=DELETE_OBJECTS).chain(START_POSITION..=PLAYERS_HINT) {
                 assert!(own_texts::text(id, version).is_some(), "{id} {version:?}");
             }
         }

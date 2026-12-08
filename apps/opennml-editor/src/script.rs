@@ -8,10 +8,11 @@
 //! - `hold ctrl|shift|none`: modifier keys held from now on, one frame;
 //! - `key NAME`: a key (egui name, e.g. `R`, `Delete`, `Escape`, `Z`) pressed and released with the held modifiers,
 //!   one frame;
+//! - `text WORDS`: the rest of the line typed as text (into the field with the focus), one frame;
 //! - `frames N`: `N` frames without input;
 //! - `close`: closing the window was requested (as by the close button of the window);
 //! - `shot FILE`: picture of the editor into `FILE` (relative to the folder of the script);
-//! - `state`: logs title, selection and objects of the document.
+//! - `state`: logs title, selection and objects of the document, the players and the level defaults.
 //!
 //! A frame lasts 25 ms.
 
@@ -195,6 +196,10 @@ pub fn run(
                 run.frame(editor, &mut pane, vec![event(true)])?
                     || run.frame(editor, &mut pane, vec![event(false)])?
             }
+            "text" => {
+                let typed = line.strip_prefix("text").unwrap_or("").trim().to_string();
+                run.frame(editor, &mut pane, vec![egui::Event::Text(typed)])?
+            }
             "frames" => {
                 let mut quit = false;
                 for _ in 0..number_arg(0)? as usize {
@@ -255,4 +260,21 @@ fn log_state(editor: &Editor, at: &str) {
             log::info!("{at}: selected {object:?}");
         }
     }
+    for p in doc.players() {
+        log::info!(
+            "{at}: slot {} \"{}\" {} type {}, {}, start {:?}",
+            p.slot,
+            p.name,
+            p.nation,
+            p.kind,
+            crate::players::resources_text(&p.resources),
+            p.start_position
+        );
+    }
+    let defaults = doc.level_defaults();
+    log::info!(
+        "{at}: level defaults {}, season {:?}",
+        crate::players::resources_text(&defaults.resources),
+        defaults.season
+    );
 }

@@ -9,6 +9,7 @@ use opennml_document::{Command, Document, ObjectId, Origin};
 use opennml_rda::Vfs;
 use opennml_world::level::level_paths;
 
+use crate::players::{self, PlayersPanel, PlayersView};
 use crate::texts::{self, Texts};
 
 /// Degrees one step of R / Shift+R turns the selected objects.
@@ -66,6 +67,8 @@ pub struct Editor {
     pub free_camera: bool,
     /// Selected objects of the document.
     pub selection: BTreeSet<ObjectId>,
+    /// Panel of the players, start positions and level defaults.
+    pub players: PlayersPanel,
     /// Player names as text IDs resolved (`29081 RED`): the texts of the installation.
     game_texts: Option<opennml_ui::assets::Texts>,
 }
@@ -85,6 +88,7 @@ impl Editor {
             status: None,
             free_camera: false,
             selection: BTreeSet::new(),
+            players: PlayersPanel::default(),
             game_texts,
         }
     }
@@ -96,6 +100,7 @@ impl Editor {
             Ok(doc) => {
                 self.doc = Some(doc);
                 self.selection.clear();
+                self.players = PlayersPanel::default();
                 self.status = None;
                 true
             }
@@ -398,7 +403,7 @@ impl Editor {
         } else if right {
             actions.extend(self.rotate_selection(-ROTATE_STEP));
         }
-        if escape {
+        if escape && self.players.placing_start.take().is_none() {
             self.selection.clear();
         }
         actions
@@ -533,11 +538,8 @@ impl Editor {
             })
             .collect();
         let mut buttons = (false, false, false);
-        let players: Vec<_> = doc
-            .players()
-            .into_iter()
-            .map(|p| (p.slot, self.player_name(&p.name), p.nation, p.kind))
-            .collect();
+        let players_view = PlayersView::new(doc, |name| self.player_name(name));
+        let mut player_command = None;
         let files = doc.file_set();
         let origin = match doc.origin() {
             Origin::Original(path) => t.fill(texts::ORIGINAL_LEVEL, &[path]),
@@ -590,21 +592,7 @@ impl Editor {
                     }
                     ui.small(t.get(texts::EDIT_HINT));
                     ui.separator();
-                    ui.heading(t.get(texts::PLAYERS));
-                    egui::Grid::new("players").striped(true).show(ui, |ui| {
-                        ui.strong(t.get(texts::SLOT));
-                        ui.strong(t.get(texts::NAME));
-                        ui.strong(t.get(texts::NATION));
-                        ui.strong(t.get(texts::KIND));
-                        ui.end_row();
-                        for (slot, name, nation, kind) in &players {
-                            ui.label(slot.to_string());
-                            ui.label(name);
-                            ui.label(nation);
-                            ui.label(t.player_kind(*kind));
-                            ui.end_row();
-                        }
-                    });
+                    player_command = players::section(ui, t, &players_view, &mut self.players);
                     ui.separator();
                     ui.heading(t.get(texts::FILES));
                     egui::Grid::new("files").striped(true).show(ui, |ui| {
@@ -620,12 +608,16 @@ impl Editor {
                     }
                 });
             });
-        match buttons {
+        let mut actions = match buttons {
             (true, _, _) => self.rotate_selection(ROTATE_STEP),
             (_, true, _) => self.rotate_selection(-ROTATE_STEP),
             (_, _, true) => self.delete_selection(),
             _ => Vec::new(),
+        };
+        if let Some(command) = player_command {
+            actions.extend(self.execute(command));
         }
+        actions
     }
 
     fn no_level_hint(&self, ui: &mut egui::Ui) {
