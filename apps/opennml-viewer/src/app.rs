@@ -16,12 +16,11 @@ use opennml_client::frames::FrameCounter;
 use opennml_client::keys::{
     HeldKeys, InputEvent, InputSource, MouseButton, key_code, key_events, step_sign,
 };
-use opennml_client::menu_host::MenuHost;
 use opennml_client::snapshot::{png_data, window_mode, window_mode_name};
 use opennml_client::ui_control::{NO_UI, execute_ui};
 use opennml_client::ui_layer::screen_of;
 use opennml_client::vk::char_of;
-use opennml_client::window::{WindowFrame, WindowMode, WindowShell};
+use opennml_client::window::{WindowFrame, WindowMode, WindowShell, raw_display_modes};
 use opennml_control::{
     CaptureCommand, ClockState, Command, CursorState, EnvironmentState, HelloInfo, MouseButtonName,
     MusicCommand, PROTOCOL_VERSION, PlaySoundResult, RandomMapState, RecentSoundState, Request,
@@ -32,7 +31,6 @@ use opennml_render::FrameOutcome;
 use winit::application::ApplicationHandler;
 use winit::event::{ElementState, KeyEvent, WindowEvent};
 use winit::event_loop::ActiveEventLoop;
-use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::WindowId;
 
 use crate::browser::{BrowserView, sound_line, step_index};
@@ -59,7 +57,9 @@ use opennml_client::game::overlay::{
 use opennml_client::game::path_view::{PathView, path_overlay};
 use opennml_client::game::unit_bar::{BarAction, UnitBar, formation_drag};
 use opennml_client::game::voices::Voices;
-use opennml_client::game_session::{GameSession, HostModes, SessionEvent, SessionGpu, wheel_up};
+use opennml_client::game_session::{GameSession, HostModes, SessionEvent, SessionGpu};
+use opennml_client::keys::KeyCode;
+use opennml_client::winit_input::{key_code as winit_key_code, wheel_up};
 
 /// What the window shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -3281,7 +3281,7 @@ impl ApplicationHandler<ControlEvent> for App {
                 opennml_client::ui_layer::atlas_generator(vfs).as_deref(),
                 self.dialog_settings.clone(),
                 audio,
-                MenuHost::raw_display_modes(&shell.window),
+                raw_display_modes(&shell.window),
             ) {
                 Ok(menu) => {
                     self.dialogs = Some(DialogLayer::new(menu, &gpu.device, gpu.surface_format()));
@@ -3366,13 +3366,16 @@ impl ApplicationHandler<ControlEvent> for App {
                 event:
                     KeyEvent {
                         state,
-                        physical_key: PhysicalKey::Code(code),
+                        physical_key,
                         repeat,
                         text,
                         ..
                     },
                 ..
             } => {
+                let Some(code) = winit_key_code(physical_key) else {
+                    return;
+                };
                 let pressed = state == ElementState::Pressed;
                 // The character of the key for input fields of the dialog layer (cp1252, re/menu-system 12.7).
                 let ch = if pressed {

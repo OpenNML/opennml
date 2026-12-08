@@ -7,13 +7,13 @@
 use anyhow::Result;
 use opennml_client::game_session::GameSession;
 use opennml_client::keys::InputSource;
+use opennml_client::keys::KeyCode;
 use opennml_client::ui_layer::{UiLayer, atlas_generator, screen_of};
 use opennml_client::vk::{HeldVk, vk_of_german, vk_of_layout};
 use opennml_rda::Vfs;
 use opennml_render::UiRenderer;
 use opennml_ui::assets::Texts;
 use opennml_ui::draw::DrawCmd;
-use winit::keyboard::KeyCode;
 
 use crate::config::Config;
 use crate::dialogs::DialogLayer;
@@ -238,7 +238,7 @@ mod tests {
     /// The control channel keeps the German table on every machine (decision 9.4): Z is `0x59` there, Y `0x5A`.
     #[test]
     fn control_source_keys_use_the_german_table() {
-        use winit::keyboard::KeyCode as K;
+        use opennml_client::keys::KeyCode as K;
 
         assert_eq!(vk_of_source(InputSource::Control, K::KeyZ), Some(0x59));
         assert_eq!(vk_of_source(InputSource::Control, K::KeyY), Some(0x5A));
@@ -254,8 +254,8 @@ mod tests {
     fn viewer_with_hud_passes_free_keys_to_the_hotkeys() {
         use opennml_client::game::hotkeys::{HotkeyCommand as C, Hotkeys, KeyContext};
         use opennml_client::game::input_gate::InputGate;
+        use opennml_client::keys::KeyCode as K;
         use opennml_ui::keys::parse_chord;
-        use winit::keyboard::KeyCode as K;
 
         let mut keys = OriginalKeys::default();
         assert_eq!(
@@ -360,7 +360,7 @@ mod tests {
     /// help), also Shift + 1...5 (stance).
     #[test]
     fn viewer_without_hud_keeps_its_keys() {
-        use winit::keyboard::KeyCode as K;
+        use opennml_client::keys::KeyCode as K;
 
         let mut keys = OriginalKeys::default();
         for code in [K::Digit1, K::BracketRight, K::Pause, K::KeyU, K::Tab] {

@@ -20,6 +20,7 @@ use std::path::PathBuf;
 
 use anyhow::{Context, Result, bail};
 use opennml_client::keys::InputEvent;
+use opennml_client::keys::KeyCode;
 use opennml_client::menu_host::{HostRequests, MenuAudio, MenuHost};
 use opennml_client::settings::{default_config, load_settings};
 use opennml_client::ui_layer::{UiLayer, screen_of};
@@ -37,7 +38,6 @@ use opennml_ui::fonts::AtlasGenerator;
 #[cfg(test)]
 use opennml_ui::fonts::AtlasSource;
 use opennml_ui::msg::DisplayMode;
-use winit::keyboard::KeyCode;
 
 /// Keys of the dialog browser in the window (with Ctrl held): Page Down next, Page Up previous dialog of the
 /// library (reopened), D hides or shows the layer.
