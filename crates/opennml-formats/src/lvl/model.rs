@@ -4,10 +4,10 @@
 //! `[CONFIGDATA]`, `[UPGRADES]`, `[PATTERNS]`), and edits players, starting resources and level defaults so that
 //! only the affected lines change and changed values keep the notation of their surroundings.
 
-use super::lines::{Element, Line, Quote, TextDoc, format_value, with_value};
 use super::{LevelFile, Player, level_from_nodes};
 use crate::FormatError;
 use crate::error::syntax;
+use crate::lines::{Element, Line, Quote, TextDoc, format_value, with_value};
 
 /// Which `[RESOURCES]` block an edit addresses.
 #[derive(Debug, Clone, Copy)]

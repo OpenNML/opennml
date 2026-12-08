@@ -55,7 +55,7 @@ use opennml_client::game::sim_control::{execute_sim, parse_sim_command};
 use opennml_client::game_flow::{
     FlowEnv, GameFlow, LiveSession, NetStartFailure, SessionView, controls, view_options,
 };
-use opennml_client::game_session::{GameSession, LoadPhase, SessionGpu, wheel_up};
+use opennml_client::game_session::{GameSession, LoadPhase, SessionGpu};
 use opennml_client::keys::{InputEvent, MouseButton, key_code, key_events};
 use opennml_client::menu_host::{HostRequests, MenuHost, PointerDraw, log_game_effect};
 use opennml_client::net_session::{NetIdentity, NetSession};
@@ -63,7 +63,8 @@ use opennml_client::snapshot::png_data;
 use opennml_client::ui_control::{NO_UI, execute_ui, state_data};
 use opennml_client::ui_layer::{UiLayer, atlas_generator, screen_of};
 use opennml_client::vk::{char_of, vk_of_german, vk_of_layout};
-use opennml_client::window::{WindowFrame, WindowMode, WindowShell};
+use opennml_client::window::{WindowFrame, WindowMode, WindowShell, raw_display_modes};
+use opennml_client::winit_input::{key_code as winit_key_code, wheel_up};
 use opennml_control::{
     Command, GAME_UI_DIALOG, HelloInfo, MouseButtonName, PROTOCOL_VERSION, Request, Response,
     UiStateData,
@@ -89,7 +90,6 @@ use winit::application::ApplicationHandler;
 use winit::dpi::{PhysicalPosition, PhysicalSize};
 use winit::event::{ElementState, KeyEvent, StartCause, WindowEvent};
 use winit::event_loop::ActiveEventLoop;
-use winit::keyboard::PhysicalKey;
 use winit::monitor::MonitorHandle;
 use winit::window::{Fullscreen, WindowId};
 
@@ -1110,7 +1110,7 @@ impl Game {
         )
         .context("loading the menu")?;
         let opts = window_menu_options(
-            MenuHost::raw_display_modes(&shell.window),
+            raw_display_modes(&shell.window),
             self.audio.sound_drivers(),
             self.net.is_some(),
         );
@@ -1960,13 +1960,16 @@ impl ApplicationHandler<ControlEvent> for Game {
                 event:
                     KeyEvent {
                         state,
-                        physical_key: PhysicalKey::Code(code),
+                        physical_key,
                         text,
                         repeat,
                         ..
                     },
                 ..
             } => {
+                let Some(code) = winit_key_code(physical_key) else {
+                    return;
+                };
                 if !self.flow.accepts_input() || self.input_locked() {
                     return;
                 }
@@ -2214,7 +2217,7 @@ mod tests {
         // Key and mouse of the control channel are the same events as in the viewer.
         assert_eq!(
             key_code("ShiftLeft"),
-            Some(winit::keyboard::KeyCode::ShiftLeft)
+            Some(opennml_client::keys::KeyCode::ShiftLeft)
         );
         assert_eq!(key_code("Hyper"), None);
     }
@@ -2256,7 +2259,7 @@ mod tests {
         session
             .pointer
             .keys
-            .insert(winit::keyboard::KeyCode::BracketRight);
+            .insert(opennml_client::keys::KeyCode::BracketRight);
         // Window with control channel (`!opts.control` false): keys released, no pause.
         assert!(!lose_focus(None, Some(&mut session), false));
         assert!(session.held_vk.is_empty() && session.pointer.keys.is_empty());

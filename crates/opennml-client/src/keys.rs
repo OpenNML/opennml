@@ -1,15 +1,158 @@
-//! Input from two sources (the user via winit, the control channel): shared events, separately
-//! tracked held keys and the key names of the control channel.
+//! Input from two sources (the user via the window of the host, the control channel): the client's own key codes,
+//! shared events, separately tracked held keys and the key names of the control channel.
+//!
+//! The events carry no types of a window framework: a host converts its events at its edge (the `winit` programs with
+//! [`crate::winit_input`], an embedding program with its own mapping onto [`KeyCode`]).
 
 use std::collections::HashSet;
 
 use opennml_control::KeyAction;
-use winit::keyboard::KeyCode;
+
+/// Declares [`KeyCode`] and its list [`KeyCode::ALL`] from one list of names.
+macro_rules! key_codes {
+    ($($name:ident),* $(,)?) => {
+        /// A physical key, named after its position on the US layout (the names of the W3C `KeyboardEvent.code`, as
+        /// `winit` uses them; the `Debug` form is the name). The set is the keys the original has a virtual key code
+        /// for ([`crate::vk::vk_of_german`]); every other physical key is [`KeyCode::Other`] (no VK, at most a
+        /// character).
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+        pub enum KeyCode {
+            $($name,)*
+            /// A physical key without a VK in the original.
+            Other,
+        }
+
+        impl KeyCode {
+            /// All key codes, [`KeyCode::Other`] last.
+            pub const ALL: &[KeyCode] = &[$(KeyCode::$name,)* KeyCode::Other];
+        }
+    };
+}
+
+key_codes!(
+    Backspace,
+    Tab,
+    Enter,
+    NumpadEnter,
+    ShiftLeft,
+    ShiftRight,
+    ControlLeft,
+    ControlRight,
+    AltLeft,
+    AltRight,
+    Pause,
+    CapsLock,
+    Escape,
+    Space,
+    PageUp,
+    PageDown,
+    End,
+    Home,
+    ArrowLeft,
+    ArrowUp,
+    ArrowRight,
+    ArrowDown,
+    PrintScreen,
+    Insert,
+    Delete,
+    Digit0,
+    Digit1,
+    Digit2,
+    Digit3,
+    Digit4,
+    Digit5,
+    Digit6,
+    Digit7,
+    Digit8,
+    Digit9,
+    KeyA,
+    KeyB,
+    KeyC,
+    KeyD,
+    KeyE,
+    KeyF,
+    KeyG,
+    KeyH,
+    KeyI,
+    KeyJ,
+    KeyK,
+    KeyL,
+    KeyM,
+    KeyN,
+    KeyO,
+    KeyP,
+    KeyQ,
+    KeyR,
+    KeyS,
+    KeyT,
+    KeyU,
+    KeyV,
+    KeyW,
+    KeyX,
+    KeyY,
+    KeyZ,
+    SuperLeft,
+    SuperRight,
+    ContextMenu,
+    Numpad0,
+    Numpad1,
+    Numpad2,
+    Numpad3,
+    Numpad4,
+    Numpad5,
+    Numpad6,
+    Numpad7,
+    Numpad8,
+    Numpad9,
+    NumpadMultiply,
+    NumpadAdd,
+    NumpadSubtract,
+    NumpadDecimal,
+    NumpadDivide,
+    F1,
+    F2,
+    F3,
+    F4,
+    F5,
+    F6,
+    F7,
+    F8,
+    F9,
+    F10,
+    F11,
+    F12,
+    F13,
+    F14,
+    F15,
+    F16,
+    F17,
+    F18,
+    F19,
+    F20,
+    F21,
+    F22,
+    F23,
+    F24,
+    NumLock,
+    ScrollLock,
+    BracketLeft,
+    BracketRight,
+    Comma,
+    Slash,
+    Period,
+    Backslash,
+    Semicolon,
+    Minus,
+    Backquote,
+    Equal,
+    Quote,
+    IntlBackslash,
+);
 
 /// Origin of an input.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InputSource {
-    /// Keyboard and mouse of the user (winit events).
+    /// Keyboard and mouse of the user (events of the host's window).
     User,
     /// Synthetic input via the control channel.
     Control,
@@ -73,7 +216,7 @@ impl HeldKeys {
         self.of(source).remove(&code);
     }
 
-    /// Focus loss: release only the keys of the user (winit does not report their release then).
+    /// Focus loss: release only the keys of the user (the window does not report their release then).
     pub fn clear_user(&mut self) {
         self.user.clear();
     }
