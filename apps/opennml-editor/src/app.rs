@@ -214,7 +214,11 @@ impl App {
             let gpu = &shell.gpu;
             let size = gpu.size();
             egui.run_ui(&shell.window, &gpu.device, &gpu.queue, now_ms, |ui| {
-                (actions, input) = surface(ui, editor, pane.as_mut(), test.as_mut(), size);
+                // egui may run several passes in one frame (a pass that changed the layout is discarded): the
+                // actions of every pass count, the camera input of the last.
+                let (pass, pass_input) = surface(ui, editor, pane.as_mut(), test.as_mut(), size);
+                actions.extend(pass);
+                input = pass_input;
             });
         }
         self.apply(event_loop, actions);

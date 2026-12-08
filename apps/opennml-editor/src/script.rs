@@ -84,7 +84,10 @@ impl Run {
         let mut result = (Vec::new(), Default::default());
         let test = &mut self.test;
         self.egui.run_input(&self.device, &self.queue, input, |ui| {
-            result = surface(ui, editor, pane.as_mut(), test.as_mut(), size);
+            // Several passes in one frame (a discarded pass): the actions of every pass count.
+            let (actions, camera) = surface(ui, editor, pane.as_mut(), test.as_mut(), size);
+            result.0.extend(actions);
+            result.1 = camera;
         });
         let (actions, camera) = result;
         let mut quit = false;
@@ -133,6 +136,7 @@ impl Run {
         };
         test_play::frame(&mut self.test, editor, host, FRAME_MS);
         editor.free_camera = pane.as_ref().is_some_and(MapPane::free_camera);
+        editor.camera_target = pane.as_ref().map(|pane| pane.map.camera.target.to_array());
         if let Some(pane) = pane.as_mut() {
             pane.advance(&editor.vfs, camera, size, FRAME_MS);
         }
@@ -336,7 +340,11 @@ fn log_state(editor: &Editor, at: &str) {
         crate::players::resources_text(&defaults.resources),
         defaults.season
     );
-    log::info!("{at}: status {:?}", editor.status);
+    log::info!(
+        "{at}: status {:?}, camera target {:?}",
+        editor.status,
+        editor.camera_target
+    );
     if let Some((revision, findings)) = &editor.check.result {
         let current = if *revision == doc.revision() {
             "current"
