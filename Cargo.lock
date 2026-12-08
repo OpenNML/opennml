@@ -2259,6 +2259,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "opennml-document"
+version = "1.0.0-rc.1"
+dependencies = [
+ "anyhow",
+ "log",
+ "opennml-formats",
+ "opennml-rda",
+ "opennml-world",
+ "tempfile",
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "opennml-effects"
 version = "1.0.0-rc.1"
 dependencies = [

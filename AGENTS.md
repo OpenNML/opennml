@@ -28,7 +28,8 @@ player texts (it follows `en.txt` line by line).
 
 ## Simulation rules
 
-- `opennml-sim`, `opennml-formats`, `opennml-world`, `opennml-control` and `opennml-ui` stay free of `wgpu`, `winit` and `egui`.
+- `opennml-sim`, `opennml-formats`, `opennml-world`, `opennml-control`, `opennml-ui` and `opennml-document` (the editor
+  document) stay free of `wgpu`, `winit` and `egui`.
   `opennml-client` and `opennml-game` stay free of `egui`.
 - Determinism: integer or fixed-point arithmetic, or `f32` in a fixed order of operations. No libm transcendentals,
   no `HashMap` iteration, no time. Randomness comes only from the state.
