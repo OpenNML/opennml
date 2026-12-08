@@ -159,6 +159,14 @@ impl Document {
         }
     }
 
+    /// Name of object type `guid` in the project file of the level (`OBJ_NAME` of the type).
+    pub fn type_name(&self, guid: u32) -> Option<&str> {
+        self.project
+            .objects
+            .get(&guid)
+            .map(|kind| kind.name.as_str())
+    }
+
     fn object_info(&self, index: usize) -> Option<ObjectInfo> {
         let object = self.wld.object(index).ok()?;
         Some(ObjectInfo {

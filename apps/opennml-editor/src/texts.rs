@@ -1,8 +1,8 @@
 //! Texts of the editor: own texts of the reimplementation from 99 200 on (`crates/opennml-ui/texts/*.txt`), in the
 //! language of the edition like the other own texts, or the language chosen with `--language`.
 
-use opennml_document::SaveError;
 use opennml_document::name::{MAX_NAME_LEN, NameError};
+use opennml_document::{Command, SaveError};
 use opennml_rda::GameVersion;
 use opennml_ui::own_texts;
 
@@ -60,6 +60,29 @@ pub const GAME_CAMERA: i32 = 99_244;
 pub const FREE_CAMERA: i32 = 99_245;
 /// `%s`: the folder.
 pub const USER_FOLDER: i32 = 99_246;
+pub const EDIT: i32 = 99_247;
+pub const UNDO: i32 = 99_248;
+pub const REDO: i32 = 99_249;
+pub const ROTATE_LEFT: i32 = 99_250;
+pub const ROTATE_RIGHT: i32 = 99_251;
+pub const DELETE: i32 = 99_252;
+pub const SELECTION: i32 = 99_253;
+pub const NOTHING_SELECTED: i32 = 99_254;
+/// `%d`: number of objects.
+pub const SELECTED_COUNT: i32 = 99_255;
+pub const OBJECT: i32 = 99_256;
+pub const TYPE: i32 = 99_257;
+pub const OWNER: i32 = 99_258;
+pub const SCRIPT_NAME: i32 = 99_259;
+pub const POSITION: i32 = 99_260;
+pub const ROTATION: i32 = 99_261;
+pub const NEUTRAL: i32 = 99_262;
+pub const EDIT_HINT: i32 = 99_263;
+/// `%s`: the cause.
+pub const NOT_CHANGED: i32 = 99_264;
+pub const MOVE_OBJECTS: i32 = 99_265;
+pub const ROTATE_OBJECTS: i32 = 99_266;
+pub const DELETE_OBJECTS: i32 = 99_267;
 
 /// The texts of one language.
 #[derive(Debug, Clone, Copy)]
@@ -102,6 +125,15 @@ impl Texts {
         self.fill(NOT_SAVED, &[&cause])
     }
 
+    /// Short name of a command (menu entries "Undo" and "Redo").
+    pub fn command(&self, command: &Command) -> String {
+        self.get(match command {
+            Command::MoveObjects { .. } => MOVE_OBJECTS,
+            Command::RotateObjects { .. } => ROTATE_OBJECTS,
+            Command::DeleteObjects { .. } => DELETE_OBJECTS,
+        })
+    }
+
     /// Name of a player type (`PLAYER_TYPE`).
     pub fn player_kind(&self, kind: u32) -> String {
         match kind {
@@ -121,7 +153,7 @@ mod tests {
     #[test]
     fn every_editor_text_exists_in_both_languages() {
         for version in [GameVersion::German, GameVersion::English] {
-            for id in FILE..=USER_FOLDER {
+            for id in FILE..=DELETE_OBJECTS {
                 assert!(own_texts::text(id, version).is_some(), "{id} {version:?}");
             }
         }

@@ -12,7 +12,7 @@ use winit::event_loop::ActiveEventLoop;
 use winit::window::WindowId;
 
 use crate::editor::{Action, Editor, Pending};
-use crate::view::{MapPane, clear, view_options};
+use crate::view::{MapPane, clear, surface, view_options};
 
 /// Inner size of the window at start (logical pixels).
 const WINDOW_SIZE: (u32, u32) = (1280, 800);
@@ -97,10 +97,24 @@ impl App {
         }
     }
 
+    /// Shows the objects of the document anew after a command, undo or redo.
+    fn refresh_objects(&mut self) {
+        let (Some(shell), Some(doc), Some(pane)) = (&self.shell, &self.editor.doc, &mut self.pane)
+        else {
+            return;
+        };
+        let gpu = &shell.gpu;
+        if let Err(error) = pane.refresh_objects(&gpu.device, &gpu.queue, &self.editor.vfs, doc) {
+            log::error!("{error:#}");
+            self.editor.status = Some(format!("{error:#}"));
+        }
+    }
+
     fn apply(&mut self, event_loop: &ActiveEventLoop, actions: Vec<Action>) {
         for action in actions {
             match action {
                 Action::Reload => self.reload(),
+                Action::ObjectsChanged => self.refresh_objects(),
                 Action::ToggleFreeCamera => {
                     if let Some(pane) = &mut self.pane {
                         pane.toggle_free_camera();
@@ -129,11 +143,9 @@ impl App {
             let editor = &mut self.editor;
             let pane = &mut self.pane;
             let gpu = &shell.gpu;
+            let size = gpu.size();
             egui.run_ui(&shell.window, &gpu.device, &gpu.queue, now_ms, |ui| {
-                actions = editor.ui(ui);
-                if let Some(pane) = pane.as_mut() {
-                    input = pane.input(ui.ctx());
-                }
+                (actions, input) = surface(ui, editor, pane.as_mut(), size);
             });
         }
         self.apply(event_loop, actions);
