@@ -6,17 +6,20 @@
 //!
 //! Basis: re/singleplayer-menus part 2, 1.1, 1.2, 2 and 4.3.
 
+use opennml_formats::abl;
 use opennml_formats::mp_levels::{
     MapListEntry, RandomMapTypes, load_map_list, parse_random_map_types,
 };
 use opennml_formats::text::decode_cp1252;
-use opennml_rda::Vfs;
+use opennml_rda::{Vfs, user_level_path};
 use serde::{Deserialize, Serialize};
 
 use crate::assets::Texts;
 use crate::own_texts;
 use crate::text::CurLevelText;
 
+/// Game mode word (`TYPE`) of an own map.
+const OWN_MAP_KIND: &str = "NORMAL";
 /// `randommaptypes.ini` (`FUN_004CC0D0`).
 const RANDOM_MAP_TYPES_PATH: &str = "data/gifcon/randommaptypes.ini";
 /// Name of the map slots from the `.lvl` (`L"EMPTY"`, `0x0061ECE8`).
@@ -110,9 +113,21 @@ pub struct MapCatalogEntry {
     /// The `.wld` was present; without it reading fails **after** the player count and slots, the size stays
     /// unchanged ([`SelectedLevel::select`], `create2`).
     pub world_read: bool,
+    /// An own map from the user levels folder ([`MapCatalog::load`]); `name` is its base name.
+    pub own: bool,
 }
 
 impl MapCatalogEntry {
+    /// Name in the map list: the display name, for an own map marked as own level (own text
+    /// [`own_texts::OWN_LEVEL`]).
+    pub fn list_name(&self, texts: &Texts) -> String {
+        if self.own {
+            own_texts::fill(&text_of(texts, own_texts::OWN_LEVEL), &[&self.name])
+        } else {
+            self.name.clone()
+        }
+    }
+
     /// Player count (`Info+0x15C`, number of `[PLAYER]` blocks).
     pub fn players(&self) -> i32 {
         i32::try_from(self.slots.len()).unwrap_or(i32::MAX)
@@ -121,7 +136,7 @@ impl MapCatalogEntry {
 
 /// Map catalog (a deviation from the original): the multiplayer maps (`levels%04d.ini`) with slots, size and
 /// preview, read once at startup (the original reads the `.lvl` and `.wld` at every choice, `FUN_004BFAE0`),
-/// and `randommaptypes.ini`.
+/// followed by the own maps of the user levels folder ([`own_map_names`]), and `randommaptypes.ini`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct MapCatalog {
     pub maps: Vec<MapCatalogEntry>,
@@ -141,10 +156,21 @@ impl MapCatalog {
                 RandomMapTypes::default()
             }
         };
-        let maps = load_map_list(|path| vfs.read(path).ok())
+        let mut maps: Vec<MapCatalogEntry> = load_map_list(|path| vfs.read(path).ok())
             .into_iter()
-            .map(|entry| catalog_entry(vfs, texts, &types, entry))
+            .map(|entry| {
+                let name = text_of(texts, entry.name_id);
+                catalog_entry(vfs, &types, entry, name, false)
+            })
             .collect();
+        for base in own_map_names(vfs) {
+            let entry = MapListEntry {
+                name_id: 0,
+                kind: OWN_MAP_KIND.to_string(),
+                path: user_level_path(&base),
+            };
+            maps.push(catalog_entry(vfs, &types, entry, base, true));
+        }
         MapCatalog { maps, types }
     }
 
@@ -195,13 +221,45 @@ pub fn text_of(texts: &Texts, id: i32) -> String {
     texts.display(id)
 }
 
+/// Own maps for the map list (an addition of the reimplementation): the base names of the own levels in the user
+/// levels folder ([`Vfs::user_level_names`], sorted by name) that are maps, not scenarios - without a level script
+/// (`<base>.abl`) or with one that decides neither victory nor defeat ([`abl::ScriptFile::decides_outcome`]). A
+/// level script that does not parse leaves the level out (with a warning). Display name = folder name on disk.
+pub fn own_map_names(vfs: &Vfs) -> Vec<String> {
+    vfs.user_level_names()
+        .into_iter()
+        .filter(|base| {
+            let script = level_script_path(&user_level_path(base));
+            let Ok(bytes) = vfs.read(&script) else {
+                return true;
+            };
+            match abl::parse(&bytes).runtime() {
+                Ok(file) => !file.decides_outcome(),
+                Err(e) => {
+                    log::warn!(
+                        "Own level \"{base}\" left out of the map list: {}",
+                        e.in_script(&script)
+                    );
+                    false
+                }
+            }
+        })
+        .collect()
+}
+
+/// Level script of a level: the `.lvl` path with `.abl` instead of the extension (as the rules load it).
+fn level_script_path(level: &str) -> String {
+    let stem = level.strip_suffix(".lvl").unwrap_or(level);
+    format!("{stem}.abl")
+}
+
 fn catalog_entry(
     vfs: &Vfs,
-    texts: &Texts,
     types: &RandomMapTypes,
     entry: MapListEntry,
+    name: String,
+    own: bool,
 ) -> MapCatalogEntry {
-    let name = text_of(texts, entry.name_id);
     let slots = match vfs.read(&entry.path) {
         Ok(bytes) => Some(read_slots(&decode_cp1252(&bytes), types)),
         Err(e) => {
@@ -225,6 +283,7 @@ fn catalog_entry(
         size_class: size.unwrap_or(0),
         name,
         entry,
+        own,
     }
 }
 

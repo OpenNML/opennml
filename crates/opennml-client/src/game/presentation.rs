@@ -39,7 +39,8 @@ use opennml_sim::id::ObjectId;
 use opennml_sim::script::MissionState;
 use opennml_sim::script::present::{FogMemory, Presentation, PresentationMemory};
 use opennml_world::environment::{
-    MusicAction, WeatherKind, level_game_mode, level_start_environment, local_player_nation,
+    GameMode, MusicAction, WeatherKind, level_game_mode, level_start_environment,
+    local_player_nation,
 };
 
 use crate::game::map::MapView;
@@ -527,9 +528,9 @@ impl ScriptPresentation {
 
     /// Music of the level (re/audio, section "Music at level start"): fresh music manager with the nation music of
     /// the local player ([`music_nation`]); with a level script the music of the state (empty at the start, the scripts
-    /// set it), without a script the start music of the table. The game mode follows the folder of the level
-    /// ([`level_game_mode`]). After loading the nation comes from the loaded state - the same nation that the original
-    /// restores with the music manager (`m_CurNation`) from the savegame.
+    /// set it), without a script the start music of the table. The game mode follows the game type of the match, else
+    /// the folder of the level ([`music_game_mode`]). After loading the nation comes from the loaded state - the same
+    /// nation that the original restores with the music manager (`m_CurNation`) from the savegame.
     pub fn start_audio(&mut self, map: &MapView, audio: &mut AudioEngine, vfs: &Vfs) {
         self.audio_pending = false;
         let lvl = &map.scene.lvl_path;
@@ -539,7 +540,7 @@ impl ScriptPresentation {
         };
         audio.start_level(
             vfs,
-            level_game_mode(lvl),
+            map_music_mode(map),
             music_nation(map.sim.as_ref(), &map.scene.level),
             &actions,
         );
@@ -551,9 +552,28 @@ impl ScriptPresentation {
     pub fn switch_nation_music(&self, map: &MapView, audio: &mut AudioEngine, vfs: &Vfs) {
         audio.start_nation_music(
             vfs,
-            level_game_mode(&map.scene.lvl_path),
+            map_music_mode(map),
             music_nation(map.sim.as_ref(), &map.scene.level),
         );
+    }
+}
+
+/// Game mode of the music for the map in view ([`music_game_mode`] with the game type of its simulation).
+fn map_music_mode(map: &MapView) -> GameMode {
+    music_game_mode(
+        map.sim.as_ref().map(|sim| sim.state.mode),
+        &map.scene.lvl_path,
+    )
+}
+
+/// Game mode of the music: `Game_StartNationMusic` (`0x0042EF90`) asks `GameEngine+0x108 > -1`, the game type of the
+/// match (`match_mode`), so a match with a game type plays as multiplayer wherever its level lies (also an own map from
+/// the user levels folder). Otherwise, and without a simulation, the folder of the level decides
+/// ([`level_game_mode`]: campaign or menu level).
+pub fn music_game_mode(match_mode: Option<i32>, lvl_path: &str) -> GameMode {
+    match match_mode {
+        Some(mode) if mode >= 0 => GameMode::Multiplayer,
+        _ => level_game_mode(lvl_path),
     }
 }
 
