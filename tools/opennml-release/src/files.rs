@@ -7,13 +7,12 @@ use std::process::Command;
 
 use anyhow::{Context, bail};
 
+use crate::build::TARGET;
 use crate::release::Release;
 
 const README: &str = include_str!("../templates/README.txt");
 const LIESMICH: &str = include_str!("../templates/LIESMICH.txt");
 const ABOUT_TOML: &str = "tools/opennml-release/about.toml";
-const ABOUT_TEMPLATE: &str = "tools/opennml-release/about.hbs";
-const TARGET: &str = "x86_64-pc-windows-msvc";
 const INSTALL_HINT: &str = "cargo install --locked cargo-about --version 0.9.3 --features cli";
 
 /// Converts every line ending (LF or CRLF) to CRLF.
@@ -56,102 +55,155 @@ fn cargo_about_installed() -> bool {
         .is_ok_and(|o| o.status.success())
 }
 
-const OVERVIEW_BEGIN: &str = "@@OVERVIEW-BEGIN@@";
-const OVERVIEW_END: &str = "@@OVERVIEW-END@@";
+const THIRD_PARTY_HEAD: &str = "THIRD-PARTY LICENSES
+====================
 
-/// Replaces the marked block of `about.hbs` (lines `name version | license id`, one per license entry) by one
-/// line per crate with all its license ids, and checks that these are exactly the crates listed below it.
-fn group_overview(text: &str) -> anyhow::Result<String> {
-    let text = text.replace("\r\n", "\n");
-    let begin = text
-        .find(OVERVIEW_BEGIN)
-        .context("overview start marker missing")?;
-    let end = text
-        .find(OVERVIEW_END)
-        .context("overview end marker missing")?;
-    if end < begin {
-        bail!("overview markers are in the wrong order");
-    }
-    let block = &text[begin + OVERVIEW_BEGIN.len()..end];
-    let mut crates: BTreeMap<(&str, &str), BTreeSet<&str>> = BTreeMap::new();
-    for line in block.lines().map(str::trim).filter(|l| !l.is_empty()) {
-        let (krate, license) = line
-            .split_once(" | ")
-            .with_context(|| format!("bad overview line `{line}`"))?;
-        let (name, version) = krate
-            .split_once(' ')
-            .with_context(|| format!("bad overview line `{line}`"))?;
-        crates.entry((name, version)).or_default().insert(license);
-    }
-    let after = &text[end + OVERVIEW_END.len()..];
-    let listed: BTreeSet<(&str, &str)> = after
-        .lines()
-        .filter_map(|l| l.strip_prefix("  - "))
-        .filter_map(|l| {
-            let mut parts = l.split(' ');
-            Some((parts.next()?, parts.next()?))
-        })
-        .collect();
-    let overview: BTreeSet<(&str, &str)> = crates.keys().copied().collect();
-    if overview != listed {
-        bail!(
-            "overview has {} crates but the license texts list {}",
-            overview.len(),
-            listed.len()
-        );
-    }
-    let mut lines = String::new();
-    for ((name, version), licenses) in &crates {
-        let licenses: Vec<&str> = licenses.iter().copied().collect();
-        lines.push_str(&format!("{name} {version}  ({})\n", licenses.join(", ")));
-    }
-    let head = text[..begin].trim_end_matches('\n');
-    Ok(format!(
-        "{head}\n\n{lines}{}",
-        after.strip_prefix('\n').unwrap_or(after)
-    ))
+OpenNML contains the following third-party Rust crates. Each crate is listed with its version and the license
+under which it is used. The license texts follow below, each text once, with the crates it applies to.
+
+OVERVIEW
+--------
+
+";
+
+/// One license text and the crates under it.
+struct LicenseText<'a> {
+    id: &'a str,
+    name: &'a str,
+    text: &'a str,
+    /// Crate id (sort key, as in the reports of `cargo about`), name, version, repository.
+    used_by: BTreeMap<&'a str, (&'a str, &'a str, Option<&'a str>)>,
 }
 
-fn third_party(release: &Release) -> anyhow::Result<String> {
+fn str_field<'a>(value: &'a serde_json::Value, key: &str) -> anyhow::Result<&'a str> {
+    value[key]
+        .as_str()
+        .with_context(|| format!("`{key}` missing in the report of cargo about"))
+}
+
+/// The list of third-party licenses from the JSON reports of `cargo about` (one per program of the archive): an
+/// overview with one line per crate and all its license ids, then every license text once, sorted by license id and
+/// text, with the crates of all reports under it, sorted by crate id (the order of `cargo about`). Line ends are LF.
+pub fn third_party_text(reports: &[serde_json::Value]) -> anyhow::Result<String> {
+    let mut licenses: BTreeMap<(&str, &str), LicenseText> = BTreeMap::new();
+    for report in reports {
+        let list = report["licenses"]
+            .as_array()
+            .context("`licenses` missing in the report of cargo about")?;
+        for license in list {
+            let id = str_field(license, "id")?;
+            let text = str_field(license, "text")?;
+            let entry = licenses.entry((id, text)).or_insert(LicenseText {
+                id,
+                name: str_field(license, "name")?,
+                text,
+                used_by: BTreeMap::new(),
+            });
+            let used_by = license["used_by"]
+                .as_array()
+                .context("`used_by` missing in the report of cargo about")?;
+            for user in used_by {
+                let krate = &user["crate"];
+                let repository = krate["repository"].as_str().filter(|r| !r.is_empty());
+                entry.used_by.insert(
+                    str_field(krate, "id")?,
+                    (
+                        str_field(krate, "name")?,
+                        str_field(krate, "version")?,
+                        repository,
+                    ),
+                );
+            }
+        }
+    }
+
+    let mut overview: BTreeMap<(&str, &str), BTreeSet<&str>> = BTreeMap::new();
+    for license in licenses.values() {
+        for (name, version, _) in license.used_by.values() {
+            overview
+                .entry((*name, *version))
+                .or_default()
+                .insert(license.id);
+        }
+    }
+    let mut out = String::from(THIRD_PARTY_HEAD);
+    for ((name, version), ids) in &overview {
+        let ids: Vec<&str> = ids.iter().copied().collect();
+        out.push_str(&format!("{name} {version}  ({})\n", ids.join(", ")));
+    }
+    out.push_str("\nLICENSE TEXTS\n-------------\n");
+    let rule = "=".repeat(80);
+    for license in licenses.values() {
+        out.push_str(&format!(
+            "\n{rule}\n{} ({})\n{rule}\n\nUsed by:\n",
+            license.name, license.id
+        ));
+        for (name, version, repository) in license.used_by.values() {
+            out.push_str(&format!("  - {name} {version}"));
+            if let Some(repository) = repository {
+                out.push_str(&format!(" ({repository})"));
+            }
+            out.push('\n');
+            // MPL-2.0 section 3.2: where the source code of the covered files is available.
+            if license.id == "MPL-2.0" {
+                out.push_str(&format!(
+                    "    Source code: https://crates.io/crates/{name}/{version}\n"
+                ));
+            }
+        }
+        out.push_str(&format!("\n{}\n", license.text));
+    }
+    Ok(out)
+}
+
+/// The JSON report of `cargo about` for the program of `manifest` (built with `features`).
+fn about_report(
+    release: &Release,
+    manifest: &Path,
+    features: &[&str],
+) -> anyhow::Result<serde_json::Value> {
     // cargo-about refuses to write to stdout when any parent process is PowerShell (the default shell of
     // Windows runners in GitHub Actions), so it writes to a file.
     let about_out =
-        std::env::temp_dir().join(format!("opennml-release-about-{}.txt", std::process::id()));
-    let output = Command::new("cargo")
+        std::env::temp_dir().join(format!("opennml-release-about-{}.json", std::process::id()));
+    let mut command = Command::new("cargo");
+    command
         .current_dir(&release.workspace_root)
         .args([
-            "about",
-            "generate",
-            "--config",
-            ABOUT_TOML,
-            "--manifest-path",
+            "about", "generate", "--format", "json", "--config", ABOUT_TOML,
         ])
-        .arg(&release.manifest_path)
-        .args([
-            "--target",
-            TARGET,
-            "--features",
-            "gui",
-            "--fail",
-            "--locked",
-            "--output-file",
-        ])
+        .arg("--manifest-path")
+        .arg(manifest)
+        .args(["--target", TARGET, "--fail", "--locked"]);
+    if !features.is_empty() {
+        command.args(["--features", &features.join(" ")]);
+    }
+    let output = command
+        .arg("--output-file")
         .arg(&about_out)
-        .arg(ABOUT_TEMPLATE)
         .output()
         .context("running cargo about generate")?;
     let bytes = fs::read(&about_out);
     let _ = fs::remove_file(&about_out);
     if !output.status.success() {
         bail!(
-            "cargo about generate failed ({}): {}",
+            "cargo about generate failed for {} ({}): {}",
+            manifest.display(),
             output.status,
             String::from_utf8_lossy(&output.stderr)
         );
     }
     let bytes = bytes.with_context(|| format!("reading {}", about_out.display()))?;
-    let text = String::from_utf8(bytes).context("cargo about output is not UTF-8")?;
-    let mut text = group_overview(&text)?;
+    serde_json::from_slice(&bytes).context("parsing the report of cargo about")
+}
+
+fn third_party(release: &Release) -> anyhow::Result<String> {
+    // The exe of the release is built with the feature `gui`; the companions without features (build.rs).
+    let mut reports = vec![about_report(release, &release.manifest_path, &["gui"])?];
+    for companion in &release.companions {
+        reports.push(about_report(release, &companion.manifest_path, &[])?);
+    }
+    let mut text = third_party_text(&reports)?;
 
     let rustc = Command::new("rustc")
         .current_dir(&release.workspace_root)
@@ -277,6 +329,7 @@ mod tests {
             pdb: "OpenNML.pdb".into(),
             manifest_path: Default::default(),
             workspace_root: Default::default(),
+            companions: Vec::new(),
         }
     }
 
@@ -314,19 +367,107 @@ mod tests {
         }
     }
 
+    fn krate(name: &str, version: &str, repository: Option<&str>) -> serde_json::Value {
+        serde_json::json!({"crate": {
+            "id": format!("registry+https://github.com/rust-lang/crates.io-index#{name}@{version}"),
+            "name": name,
+            "version": version,
+            "repository": repository,
+        }})
+    }
+
+    fn license(
+        id: &str,
+        name: &str,
+        text: &str,
+        used_by: Vec<serde_json::Value>,
+    ) -> serde_json::Value {
+        serde_json::json!({"id": id, "name": name, "text": text, "used_by": used_by})
+    }
+
+    /// The overview of the game and the editor: each crate once, each license text once, with the crates of both.
     #[test]
-    fn group_overview_makes_one_line_per_crate() {
-        let text = "head\n@@OVERVIEW-BEGIN@@\nb 1.0 | MIT\na 2.0 | Zlib\nb 1.0 | Unicode-3.0\nb 1.0 | MIT\n\
-                    @@OVERVIEW-END@@\n\nTEXT\n  - a 2.0 (https://x)\n  - b 1.0\n    Source code: y\n";
-        let out = group_overview(text).unwrap();
-        assert_eq!(
-            out,
-            "head\n\na 2.0  (Zlib)\nb 1.0  (MIT, Unicode-3.0)\n\nTEXT\n  - a 2.0 (https://x)\n  - b 1.0\n    Source code: y\n"
+    fn third_party_text_merges_the_reports_of_all_programs() {
+        let game = serde_json::json!({"licenses": [
+            license("MIT", "MIT License", "MIT text A\n", vec![
+                krate("zstd", "0.13.5", Some("https://z")),
+                krate("anyhow", "1.0.0", None),
+            ]),
+            license("MPL-2.0", "Mozilla Public License 2.0", "MPL text", vec![
+                krate("symphonia", "0.6.1", Some("https://s")),
+            ]),
+        ]});
+        let editor = serde_json::json!({"licenses": [
+            license("MIT", "MIT License", "MIT text A\n", vec![
+                krate("anyhow", "1.0.0", None),
+                krate("egui", "0.36.2", Some("https://e")),
+            ]),
+            license("Apache-2.0", "Apache License 2.0", "Apache text\n", vec![
+                krate("egui", "0.36.2", Some("https://e")),
+            ]),
+            license("OFL-1.1", "SIL Open Font License 1.1", "OFL text\n", vec![
+                krate("epaint_default_fonts", "0.36.2", Some("")),
+            ]),
+        ]});
+        let rule = "=".repeat(80);
+        let expected = format!(
+            "THIRD-PARTY LICENSES\n====================\n\n\
+             OpenNML contains the following third-party Rust crates. Each crate is listed with its version and the license\n\
+             under which it is used. The license texts follow below, each text once, with the crates it applies to.\n\n\
+             OVERVIEW\n--------\n\n\
+             anyhow 1.0.0  (MIT)\n\
+             egui 0.36.2  (Apache-2.0, MIT)\n\
+             epaint_default_fonts 0.36.2  (OFL-1.1)\n\
+             symphonia 0.6.1  (MPL-2.0)\n\
+             zstd 0.13.5  (MIT)\n\
+             \nLICENSE TEXTS\n-------------\n\
+             \n{rule}\nApache License 2.0 (Apache-2.0)\n{rule}\n\nUsed by:\n  - egui 0.36.2 (https://e)\n\nApache text\n\n\
+             \n{rule}\nMIT License (MIT)\n{rule}\n\nUsed by:\n  - anyhow 1.0.0\n  - egui 0.36.2 (https://e)\n  - zstd 0.13.5 (https://z)\n\nMIT text A\n\n\
+             \n{rule}\nMozilla Public License 2.0 (MPL-2.0)\n{rule}\n\nUsed by:\n  - symphonia 0.6.1 (https://s)\n    Source code: https://crates.io/crates/symphonia/0.6.1\n\nMPL text\n\
+             \n{rule}\nSIL Open Font License 1.1 (OFL-1.1)\n{rule}\n\nUsed by:\n  - epaint_default_fonts 0.36.2\n\nOFL text\n\n"
         );
-        // A crate in the overview that the texts do not list (or the reverse) is an error.
-        let missing = text.replace("  - b 1.0\n", "");
-        assert!(group_overview(&missing).is_err());
-        assert!(group_overview("no markers").is_err());
+        assert_eq!(third_party_text(&[game, editor]).unwrap(), expected);
+        assert!(third_party_text(&[serde_json::json!({"x": 1})]).is_err());
+    }
+
+    /// Headings of a readme: the lines above a line of `-` or `=`.
+    fn headings(text: &str) -> Vec<&str> {
+        let lines: Vec<&str> = text.lines().collect();
+        lines
+            .windows(2)
+            .filter(|w| {
+                !w[1].is_empty()
+                    && (w[1].chars().all(|c| c == '-') || w[1].chars().all(|c| c == '='))
+            })
+            .map(|w| w[0])
+            .collect()
+    }
+
+    /// Both readmes have the same sections, among them one on the editor, a preview, with its purpose, the user
+    /// folder of the own levels and test play.
+    #[test]
+    fn readmes_describe_the_editor_preview() {
+        assert_eq!(headings(README).len(), headings(LIESMICH).len());
+        for (name, template, heading, words) in [
+            (
+                "README.txt",
+                README,
+                "Level editor (preview)",
+                ["preview", "levels\\<name>\\", "Test play"],
+            ),
+            (
+                "LIESMICH.txt",
+                LIESMICH,
+                "Level-Editor (Vorschau)",
+                ["Vorschau", "levels\\<Name>\\", "Probespielen"],
+            ),
+        ] {
+            assert!(headings(template).contains(&heading), "{name}");
+            assert!(template.contains("opennml-editor.exe"), "{name}");
+            for word in words {
+                assert!(template.contains(word), "{name}: {word}");
+            }
+        }
     }
 
     #[test]

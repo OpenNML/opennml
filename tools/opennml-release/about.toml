@@ -1,4 +1,5 @@
-# Settings for `cargo about generate` (cargo-about 0.9.3); used by `opennml-release files`.
+# Settings for `cargo about generate` (cargo-about 0.9.3); used by `opennml-release files`, once per program of the
+# release archive (JSON reports, merged into licenses/THIRD-PARTY.txt).
 # Rationale for the license list: docs/licensing.md, `deny.toml`.
 
 # The `allow` list of `deny.toml` plus LGPL-2.1-or-later (the video decoder `opennml-bink`).

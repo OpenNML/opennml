@@ -182,16 +182,13 @@ impl Editor {
         }
     }
 
-    /// Window title: program, base name, `*` for unsaved changes.
+    /// Window title ([`window_title`]).
     pub fn title(&self) -> String {
-        match &self.doc {
-            Some(doc) => format!(
-                "OpenNML Editor - {}{}",
-                doc.base_name(),
-                if doc.is_modified() { " *" } else { "" }
-            ),
-            None => "OpenNML Editor".to_string(),
-        }
+        window_title(
+            self.doc
+                .as_ref()
+                .map(|doc| (doc.base_name(), doc.is_modified())),
+        )
     }
 
     /// Display name of a player: a leading text ID resolved with the texts of the installation.
@@ -545,6 +542,18 @@ impl Editor {
     }
 }
 
+/// Window title: program, marked as preview (the release ships the editor as one), then the base name of the open
+/// level and `*` for unsaved changes. `level` is the base name and whether it is modified.
+fn window_title(level: Option<(&str, bool)>) -> String {
+    const PROGRAM: &str = "OpenNML Editor (preview)";
+    match level {
+        Some((name, modified)) => {
+            format!("{PROGRAM} - {name}{}", if modified { " *" } else { "" })
+        }
+        None => PROGRAM.to_string(),
+    }
+}
+
 /// One row per level of the dialog "Open level": a click selects, a double click opens.
 fn level_rows(
     ui: &mut egui::Ui,
@@ -568,4 +577,22 @@ enum Choice {
     Save,
     Discard,
     Cancel,
+}
+
+#[cfg(test)]
+mod title_tests {
+    use super::window_title;
+
+    #[test]
+    fn window_title_names_the_preview() {
+        assert_eq!(window_title(None), "OpenNML Editor (preview)");
+        assert_eq!(
+            window_title(Some(("kamp1-1", false))),
+            "OpenNML Editor (preview) - kamp1-1"
+        );
+        assert_eq!(
+            window_title(Some(("My_Map", true))),
+            "OpenNML Editor (preview) - My_Map *"
+        );
+    }
 }
