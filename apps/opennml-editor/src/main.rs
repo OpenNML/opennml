@@ -11,6 +11,8 @@ mod preview;
 mod properties;
 mod query;
 mod script;
+mod test_panel;
+mod test_play;
 mod texts;
 mod view;
 

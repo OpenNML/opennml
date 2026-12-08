@@ -30,8 +30,15 @@ fn embed_icon(manifest: &Path) {
     }
 }
 
+/// Stack of the main thread with the MSVC linker (the Windows default is 1 MiB): the editor loads and runs the match
+/// of a test play on the thread of its window, and an unoptimized build needs more than 1 MiB for it.
+const MAIN_STACK_BYTES: u32 = 8 << 20;
+
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     let manifest = PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").unwrap_or_default());
     embed_icon(&manifest);
+    if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
+        println!("cargo:rustc-link-arg-bins=/STACK:{MAIN_STACK_BYTES}");
+    }
 }

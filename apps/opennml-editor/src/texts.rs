@@ -130,6 +130,24 @@ pub const REMOVE: i32 = 99_427;
 pub const SLOT_NUMBER: i32 = 99_428;
 pub const PLAYERS_HINT: i32 = 99_429;
 
+// Test play: 99 480-99 529.
+pub const TEST_PLAY: i32 = 99_480;
+pub const START_TEST_PLAY: i32 = 99_481;
+pub const PLAY_AS: i32 = 99_482;
+pub const END_TEST_PLAY: i32 = 99_483;
+pub const PAUSE: i32 = 99_484;
+pub const GAME_SPEED: i32 = 99_485;
+pub const FOG_OFF: i32 = 99_486;
+pub const SLOT_PLAYED: i32 = 99_487;
+pub const STEPS: i32 = 99_488;
+pub const CHECKSUM: i32 = 99_489;
+pub const TEST_MAP: i32 = 99_490;
+pub const TEST_SCENARIO: i32 = 99_491;
+/// `%s`: the cause.
+pub const TEST_NOT_STARTED: i32 = 99_492;
+pub const TEST_HINT: i32 = 99_493;
+pub const FIRST_HUMAN: i32 = 99_494;
+
 /// The texts of one language.
 #[derive(Debug, Clone, Copy)]
 pub struct Texts {
@@ -233,6 +251,7 @@ mod tests {
             for id in (FILE..=DELETE_OBJECTS)
                 .chain(PALETTE..=NO_PREVIEW)
                 .chain(players)
+                .chain(TEST_PLAY..=FIRST_HUMAN)
             {
                 assert!(own_texts::text(id, version).is_some(), "{id} {version:?}");
             }

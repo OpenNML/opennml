@@ -2292,6 +2292,7 @@ dependencies = [
  "opennml-formats",
  "opennml-rda",
  "opennml-render",
+ "opennml-sim",
  "opennml-ui",
  "opennml-view",
  "opennml-world",

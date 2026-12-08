@@ -17,6 +17,7 @@ use opennml_view::camera::{
 use opennml_view::map::{MapLoad, MapView};
 
 use crate::editor::{Action, Editor};
+use crate::test_play::TestSession;
 
 /// Pointer travel (points) from which a press on an object drags it.
 const DRAG_THRESHOLD: f32 = 4.0;
@@ -540,17 +541,25 @@ impl MapPane {
 }
 
 /// One pass of the editor over `ui`: the surface ([`Editor::ui`]), then the camera inputs, the mouse on the map
-/// and the selection rings. Returns what the host has to do and the camera inputs of the frame. `size`: pixels of
-/// the map. The window and the scripted runs without a window use it alike.
+/// and the selection rings; during a test play (`test`) the mouse and keys go to the match instead. Returns what the
+/// host has to do and the camera inputs of the frame. `size`: pixels of the map. The window and the scripted runs
+/// without a window use it alike.
 pub fn surface(
     ui: &mut egui::Ui,
     editor: &mut Editor,
     pane: Option<&mut MapPane>,
+    test: Option<&mut TestSession>,
     size: (u32, u32),
 ) -> (Vec<Action>, FrameInput) {
     let selected = !editor.selection.is_empty();
     let mut actions = editor.ui(ui);
     let mut input = FrameInput::default();
+    if let Some(test) = test {
+        if let Some((rect, _)) = editor.test_area {
+            test.input(ui.ctx(), rect, !editor.dialog_open());
+        }
+        return (actions, input);
+    }
     if let Some(pane) = pane {
         let ctx = ui.ctx();
         input = pane.input(ctx, selected);

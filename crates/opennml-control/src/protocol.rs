@@ -845,7 +845,9 @@ pub enum Command {
     },
     /// Level editor only: run the test play `steps` simulation steps without input (also while it is paused), then
     /// the report.
-    EditorTestStep { steps: u32 },
+    EditorTestStep {
+        steps: u32,
+    },
     /// Level editor only: report of the running test play (steps, checksum, state of the match).
     EditorTestReport,
     /// Level editor only: settings of the running test play as in its panel: pause, game speed (0-19), fog off and

@@ -11,6 +11,7 @@ opennml-control.workspace = true
 opennml-document.workspace = true
 opennml-formats.workspace = true
 opennml-rda.workspace = true
+opennml-sim.workspace = true
 opennml-render.workspace = true
 opennml-ui.workspace = true
 opennml-view.workspace = true

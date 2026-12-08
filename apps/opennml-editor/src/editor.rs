@@ -10,6 +10,7 @@ use opennml_rda::Vfs;
 use opennml_world::level::level_paths;
 
 use crate::players::{self, PlayersPanel, PlayersView};
+use crate::test_play::{TestAction, TestStatus};
 use crate::texts::{self, Texts};
 
 /// Degrees one step of R / Shift+R turns the selected objects.
@@ -24,6 +25,10 @@ pub enum Action {
     ObjectsChanged,
     /// Switch between the game camera and the free camera.
     ToggleFreeCamera,
+    /// Start a test play of the working state with the player on the slot (`None`: the first human player).
+    StartTestPlay(Option<u8>),
+    /// Pause, speed, fog, slot or end of the running test play.
+    TestPlay(TestAction),
     /// End the program.
     Quit,
 }
@@ -77,6 +82,12 @@ pub struct Editor {
     game_texts: Option<opennml_ui::assets::Texts>,
     /// The palette panel and the type being placed.
     pub palette: crate::palette_panel::PalettePanel,
+    /// The running test play (mirror of the host's match, set every frame); `None` while editing.
+    pub test: Option<TestStatus>,
+    /// Slot chosen for the next test play (`None`: the first human player).
+    pub test_slot: Option<u8>,
+    /// Where the picture of the test play lies in the last pass (points), and its size in pixels.
+    pub test_area: Option<(egui::Rect, (u32, u32))>,
 }
 
 impl Editor {
@@ -99,6 +110,9 @@ impl Editor {
             players: PlayersPanel::default(),
             game_texts,
             palette: Default::default(),
+            test: None,
+            test_slot: None,
+            test_area: None,
         }
     }
 
@@ -110,6 +124,7 @@ impl Editor {
                 self.doc = Some(doc);
                 self.selection.clear();
                 self.players = PlayersPanel::default();
+                self.test_slot = None;
                 self.status = None;
                 Ok(())
             }
@@ -336,7 +351,7 @@ impl Editor {
     }
 
     /// Display name of a player: a leading text ID resolved with the texts of the installation.
-    fn player_name(&self, name: &str) -> String {
+    pub(crate) fn player_name(&self, name: &str) -> String {
         let resolved = opennml_formats::lvl::name_text_id(name).and_then(|id| {
             self.game_texts
                 .as_ref()
@@ -345,8 +360,17 @@ impl Editor {
         resolved.unwrap_or_else(|| name.to_string())
     }
 
-    /// One pass of the surface: menu, level panel, status line, dialogs.
+    /// One pass of the surface: menu, level panel, status line, dialogs; during a test play its panel and picture
+    /// instead of the panels for editing.
     pub fn ui(&mut self, ui: &mut egui::Ui) -> Vec<Action> {
+        self.test_area = None;
+        if self.test.is_some() {
+            let mut actions = self.test_menu(ui);
+            self.status_line(ui);
+            actions.extend(crate::test_panel::panel(self, ui));
+            actions.extend(self.unsaved_ui(ui.ctx()));
+            return actions;
+        }
         let mut actions = Vec::new();
         actions.extend(self.shortcuts(ui.ctx()));
         actions.extend(self.menu(ui));
@@ -391,6 +415,9 @@ impl Editor {
         }
         if free && self.doc.is_some() {
             actions.push(Action::ToggleFreeCamera);
+        }
+        if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::F5)) && self.doc.is_some() {
+            actions.push(Action::StartTestPlay(self.test_slot));
         }
         actions.extend(self.edit_shortcuts(ctx));
         actions
@@ -478,6 +505,9 @@ impl Editor {
                 ui.menu_button(t.get(texts::EDIT), |ui| {
                     actions.extend(self.edit_menu(ui));
                 });
+                ui.menu_button(t.get(texts::TEST_PLAY), |ui| {
+                    actions.extend(crate::test_panel::start_menu(self, ui));
+                });
                 ui.menu_button(t.get(texts::VIEW), |ui| {
                     let mut free = self.free_camera;
                     let enabled = self.doc.is_some();
@@ -489,6 +519,27 @@ impl Editor {
                         .changed()
                     {
                         actions.push(Action::ToggleFreeCamera);
+                    }
+                });
+            });
+        });
+        actions
+    }
+
+    /// The menu during a test play: quit and end the test play.
+    fn test_menu(&mut self, ui: &mut egui::Ui) -> Vec<Action> {
+        let mut actions = Vec::new();
+        let t = self.texts;
+        egui::Panel::top("menu").show(ui, |ui| {
+            egui::MenuBar::new().ui(ui, |ui| {
+                ui.menu_button(t.get(texts::FILE), |ui| {
+                    if ui.button(t.get(texts::QUIT)).clicked() {
+                        actions.extend(self.request(Pending::Quit));
+                    }
+                });
+                ui.menu_button(t.get(texts::TEST_PLAY), |ui| {
+                    if ui.button(t.get(texts::END_TEST_PLAY)).clicked() {
+                        actions.push(Action::TestPlay(TestAction::End));
                     }
                 });
             });
