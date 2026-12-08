@@ -114,8 +114,20 @@ impl Run {
         saves: Option<std::path::PathBuf>,
         adjust: impl FnOnce(&mut EngineConfig),
     ) -> Option<Run> {
+        Run::corpus_prepared(base, saves, adjust, |_| {})
+    }
+
+    /// Like [`Run::corpus_in`], the installation changed by `prepare` before the start of the menu (e.g. a mounted
+    /// user levels folder, which the map catalog reads at the start).
+    pub(super) fn corpus_prepared(
+        base: MenuOptions,
+        saves: Option<std::path::PathBuf>,
+        adjust: impl FnOnce(&mut EngineConfig),
+        prepare: impl FnOnce(&mut Vfs),
+    ) -> Option<Run> {
         let dir = opennml_rda::testutil::corpus_game_dir()?;
-        let vfs = Vfs::open_game_dir(&dir).unwrap();
+        let mut vfs = Vfs::open_game_dir(&dir).unwrap();
+        prepare(&mut vfs);
         let tmp = tempfile::tempdir().unwrap();
         let files = FsSaveFiles {
             dir: saves.unwrap_or_else(|| tmp.path().join("savegame")),
