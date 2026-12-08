@@ -101,3 +101,13 @@
 99265=Objekte verschieben
 99266=Objekte drehen
 99267=Objekte löschen
+99300=Palette
+99301=Ohne Volk
+99302=Startposition
+99303=Umgebungseffekt
+99304=Ein Klick auf die Karte platziert es. Esc beendet das Platzieren.
+99305=Einen Typ wählen, dann auf die Karte klicken, um ihn zu platzieren.
+99306=Objekt platzieren
+99307=Startposition setzen
+99308=%d Typen
+99309=Keine Vorschau

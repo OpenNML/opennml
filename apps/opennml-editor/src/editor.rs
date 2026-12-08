@@ -68,6 +68,8 @@ pub struct Editor {
     pub selection: BTreeSet<ObjectId>,
     /// Player names as text IDs resolved (`29081 RED`): the texts of the installation.
     game_texts: Option<opennml_ui::assets::Texts>,
+    /// The palette panel and the type being placed.
+    pub palette: crate::palette_panel::PalettePanel,
 }
 
 impl Editor {
@@ -86,6 +88,7 @@ impl Editor {
             free_camera: false,
             selection: BTreeSet::new(),
             game_texts,
+            palette: Default::default(),
         }
     }
 
@@ -313,6 +316,7 @@ impl Editor {
         actions.extend(self.menu(ui));
         self.status_line(ui);
         actions.extend(self.level_panel(ui));
+        self.palette_panel(ui);
         if self.doc.is_none() {
             self.no_level_hint(ui);
         }
@@ -400,6 +404,7 @@ impl Editor {
         }
         if escape {
             self.selection.clear();
+            self.palette.chosen = None;
         }
         actions
     }
