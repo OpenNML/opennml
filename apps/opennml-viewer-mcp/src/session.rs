@@ -40,6 +40,8 @@ struct Viewer {
 pub enum Snapshot {
     Viewer(Box<StateSnapshot>),
     Game(Box<UiStateData>),
+    /// `opennml-editor`: the state of the surface (like `editor_query` `editor`).
+    Editor(Box<serde_json::Value>),
 }
 
 pub struct Session {
@@ -312,6 +314,10 @@ impl Session {
                 .command_as(Command::State)
                 .await
                 .map(|s| Snapshot::Game(Box::new(s))),
+            Some(Program::Editor) => self
+                .command(Command::State)
+                .await
+                .map(|s| Snapshot::Editor(Box::new(s))),
             _ => self.state().await.map(|s| Snapshot::Viewer(Box::new(s))),
         }
     }

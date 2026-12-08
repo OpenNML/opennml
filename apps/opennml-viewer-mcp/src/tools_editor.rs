@@ -1,0 +1,266 @@
+//! Tools `editor_*`: the level editor `opennml-editor` over its control channel (`docs/viewer-control.md`, section
+//! "Editor (`editor_*`)"). Parameters and execution; the tool methods are in `tools.rs` after `viewer_log`.
+//! Document commands and queries pass through as JSON, so commands and query kinds the editor learns later need no
+//! new tool.
+
+use opennml_control::{Command, EditorAnswer};
+use schemars::JsonSchema;
+use serde::Deserialize;
+use serde_json::Value;
+
+use crate::launch::{Profile, Program};
+use crate::session::Session;
+
+/// Entries per answer of the query kinds `objects` and `palette` when the agent gives no `limit` (a level has
+/// thousands of objects, the palette some 500 types).
+pub const OBJECTS_LIMIT: u64 = 200;
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct EditorStartParams {
+    /// Open this original level at start: game path of the .lvl, e.g.
+    /// data/levels/multiplayer/[2players]-tintebariver.lvl (without level and own the dialog "Open level" shows)
+    pub level: Option<String>,
+    /// Open this own level from the user levels folder at start (base name)
+    pub own: Option<String>,
+    /// Further arguments for opennml-editor, e.g. ["--settings", "<folder>/Engine.ini", "--language", "en"]; the own
+    /// levels lie in the folder levels next to the settings file
+    #[serde(default)]
+    pub args: Vec<String>,
+    /// Build profile: release (default) or debug
+    #[serde(default)]
+    pub profile: Profile,
+}
+
+impl EditorStartParams {
+    /// Command line of the editor (before `--control` and `--mute`, which the session adds).
+    pub fn args(&self) -> Result<Vec<String>, String> {
+        let mut args = Vec::new();
+        match (&self.level, &self.own) {
+            (Some(_), Some(_)) => return Err("level and own are mutually exclusive".into()),
+            (Some(level), None) => args.extend(["--level".to_string(), level.clone()]),
+            (None, Some(own)) => args.extend(["--own".to_string(), own.clone()]),
+            (None, None) => {}
+        }
+        if !self.args.iter().any(|a| a == "--window-mode") {
+            args.extend(["--window-mode".to_string(), "windowed".to_string()]);
+        }
+        args.extend(self.args.iter().cloned());
+        Ok(args)
+    }
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct EditorOpenParams {
+    /// Original level: game path of the .lvl (e.g. data/levels/kampagne1/kamp1-1/kamp1-1.lvl)
+    pub level: Option<String>,
+    /// Own level: base name in the user levels folder
+    pub own: Option<String>,
+    /// Open even if the open level has unsaved changes (they are lost); default false = refuse
+    #[serde(default)]
+    pub discard: bool,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct EditorQueryParams {
+    /// Object with the field kind and the parameters of the kind: {"kind": "editor"} (title, open dialog, status
+    /// line, selection, free_camera, camera_target = point the game camera looks at), {"kind": "document"} (origin,
+    /// name, modified, next undo and redo, counts, files),
+    /// {"kind": "objects", "ids": [..], "guid": 4200, "area": [x0, z0, x1, z1], "limit": 200} (objects in file order
+    /// with id, guid, type_name, position [x, y, z], rotation_y in radians, owner 0-7 or 8 neutral, script_name;
+    /// total = number found; without limit at most 200), {"kind": "players"} (slot, name, nation, kind 0 human,
+    /// 1 AI, 2 passive AI, resources, start_position), {"kind": "level_defaults"} (resources, season),
+    /// {"kind": "palette", "nation": "SPA", "category": "...", "name": "palme", "entry": "object", "limit": 200}
+    /// (types to place; without limit at most 200), {"kind": "catalog", "guid": 1001} (properties of a type),
+    /// {"kind": "properties", "id": 3} (properties of an object). An unknown kind is an error that names all kinds
+    /// the editor knows.
+    pub query: Value,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct EditorCommandParams {
+    /// Document command, one step of the history like a change in the surface (undo there with Ctrl+Z):
+    /// {"op": "move_objects", "objects": [{"id": 3, "x": 192.0, "z": 64.0}]} (ground position; the height follows
+    /// the terrain), {"op": "rotate_objects", "objects": [{"id": 3, "rotation_y": 1.57}]} (radians about the
+    /// vertical axis), {"op": "delete_objects", "objects": [3, 4]}, {"op": "place_object", "guid": 3636, "x": ..,
+    /// "z": .., "rotation_y": 0.0, "owner": 8}, {"op": "set_start_position", "slot": 0, "x": .., "z": ..},
+    /// {"op": "set_object_property", "objects": [3], "property": 14, "value": "500"}, reset_object_property,
+    /// set_owner, add_player, remove_player, set_player, set_start_resource, set_level_resource, set_season
+    /// (docs/viewer-control.md). An unknown op is an error that names all commands the editor knows.
+    pub command: Value,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct EditorSaveParams {
+    /// Save as own level of this name (letters A-Z, digits, - and _); without it an own level is saved under its
+    /// name (an original level always needs a name)
+    pub name: Option<String>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct EditorScreenshotParams {
+    /// Longest side of the PNG in pixels (default 1280, 0 = full size); the checksum always refers to the full image
+    pub max_size: Option<u32>,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum AnswerParam {
+    /// Save, then close (an original level opens "Save level as" first)
+    Save,
+    /// Close without saving
+    Discard,
+    /// Close the warning (and the dialogs "Open level" and "Save level as"), the editor stays open
+    Cancel,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct EditorCloseParams {
+    /// Without answer: request closing like the close button of the window (with unsaved changes the warning shows,
+    /// result dialog "unsaved"). With answer: answer that warning.
+    pub answer: Option<AnswerParam>,
+}
+
+/// The control command of `editor_open`.
+pub fn open_command(p: &EditorOpenParams) -> Command {
+    Command::EditorOpen {
+        level: p.level.clone(),
+        own: p.own.clone(),
+        discard: p.discard,
+    }
+}
+
+/// The control command of `editor_query`; the kinds `objects` and `palette` get [`OBJECTS_LIMIT`] if they have no
+/// limit.
+pub fn query_command(p: &EditorQueryParams) -> Command {
+    let mut query = p.query.clone();
+    if matches!(
+        query.get("kind").and_then(Value::as_str),
+        Some("objects" | "palette")
+    ) && let Some(fields) = query.as_object_mut()
+    {
+        fields.entry("limit").or_insert(Value::from(OBJECTS_LIMIT));
+    }
+    Command::EditorQuery { query }
+}
+
+/// The control command of `editor_close`.
+pub fn close_command(p: &EditorCloseParams) -> Command {
+    match p.answer {
+        None => Command::EditorClose,
+        Some(answer) => Command::EditorDialog {
+            answer: match answer {
+                AnswerParam::Save => EditorAnswer::Save,
+                AnswerParam::Discard => EditorAnswer::Discard,
+                AnswerParam::Cancel => EditorAnswer::Cancel,
+            },
+        },
+    }
+}
+
+/// Starts `opennml-editor` with a control channel (no `--paused`: the editor has no clock to stop).
+pub async fn start(session: &mut Session, p: &EditorStartParams) -> Result<String, String> {
+    let args = p.args()?;
+    session
+        .start(args, Program::Editor, p.profile, false, false)
+        .await
+}
+
+/// Sends `command` (checked first) and gives the response as indented JSON.
+pub async fn run(session: &mut Session, command: Command) -> Result<String, String> {
+    command.validate()?;
+    let value = session.command(command).await?;
+    serde_json::to_string_pretty(&value).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn start_arguments_open_the_level_in_a_window() {
+        let p: EditorStartParams = serde_json::from_value(json!({
+            "level": "data/levels/multiplayer/[2players]-tintebariver.lvl",
+            "args": ["--settings", "shots/Engine.ini"]
+        }))
+        .unwrap();
+        assert_eq!(
+            p.args().unwrap(),
+            [
+                "--level",
+                "data/levels/multiplayer/[2players]-tintebariver.lvl",
+                "--window-mode",
+                "windowed",
+                "--settings",
+                "shots/Engine.ini"
+            ]
+        );
+        let p: EditorStartParams = serde_json::from_value(
+            json!({"own": "My_Map", "args": ["--window-mode", "borderless"]}),
+        )
+        .unwrap();
+        assert_eq!(
+            p.args().unwrap(),
+            ["--own", "My_Map", "--window-mode", "borderless"]
+        );
+        let both: EditorStartParams =
+            serde_json::from_value(json!({"own": "a", "level": "b"})).unwrap();
+        assert!(both.args().is_err());
+    }
+
+    #[test]
+    fn parameters_map_to_editor_commands() {
+        let open: EditorOpenParams = serde_json::from_value(json!({"own": "My_Map"})).unwrap();
+        assert_eq!(
+            open_command(&open),
+            Command::EditorOpen {
+                level: None,
+                own: Some("My_Map".into()),
+                discard: false
+            }
+        );
+        // Objects get a limit unless the agent gives one; other kinds pass through unchanged.
+        let objects: EditorQueryParams =
+            serde_json::from_value(json!({"query": {"kind": "objects", "guid": 4200}})).unwrap();
+        assert_eq!(
+            query_command(&objects),
+            Command::EditorQuery {
+                query: json!({"kind": "objects", "guid": 4200, "limit": 200})
+            }
+        );
+        let all: EditorQueryParams =
+            serde_json::from_value(json!({"query": {"kind": "objects", "limit": 5000}})).unwrap();
+        assert_eq!(
+            query_command(&all),
+            Command::EditorQuery {
+                query: json!({"kind": "objects", "limit": 5000})
+            }
+        );
+        let palette: EditorQueryParams =
+            serde_json::from_value(json!({"query": {"kind": "palette", "nation": "SPA"}})).unwrap();
+        assert_eq!(
+            query_command(&palette),
+            Command::EditorQuery {
+                query: json!({"kind": "palette", "nation": "SPA", "limit": 200})
+            }
+        );
+        let catalog: EditorQueryParams =
+            serde_json::from_value(json!({"query": {"kind": "catalog", "guid": 1001}})).unwrap();
+        assert_eq!(
+            query_command(&catalog),
+            Command::EditorQuery {
+                query: json!({"kind": "catalog", "guid": 1001})
+            }
+        );
+        let close: EditorCloseParams = serde_json::from_value(json!({})).unwrap();
+        assert_eq!(close_command(&close), Command::EditorClose);
+        let cancel: EditorCloseParams =
+            serde_json::from_value(json!({"answer": "cancel"})).unwrap();
+        assert_eq!(
+            close_command(&cancel),
+            Command::EditorDialog {
+                answer: EditorAnswer::Cancel
+            }
+        );
+    }
+}

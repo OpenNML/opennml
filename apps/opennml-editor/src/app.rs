@@ -1,9 +1,15 @@
-//! The editor in its window: event loop, GPU, egui, the map view of the open document.
+//! The editor in its window: event loop, GPU, egui, the map view of the open document, the control channel.
 
+use std::sync::mpsc;
 use std::time::Instant;
 
+use anyhow::bail;
+use image::RgbaImage;
+use opennml_client::control::ControlEvent;
+use opennml_client::snapshot::png_data;
 use opennml_client::window::{WindowFrame, WindowMode, WindowShell};
-use opennml_render::BackendChoice;
+use opennml_control::{Command, HelloInfo, PROTOCOL_VERSION, Request, Response};
+use opennml_render::{BackendChoice, render_to_image};
 use opennml_view::camera::FrameInput;
 use opennml_view::egui_layer::EguiLayer;
 use winit::application::ApplicationHandler;
@@ -37,6 +43,12 @@ pub struct App {
     started: Instant,
     last_frame: Option<Instant>,
     error: Option<anyhow::Error>,
+    /// Commands of the control channel (`--control`).
+    control: Option<mpsc::Receiver<ControlEvent>>,
+    /// Commands of the control channel answered so far.
+    answered: u64,
+    /// The editor ends on a command of the control channel (`quit`, `editor_close`).
+    quit_requested: bool,
 }
 
 impl App {
@@ -52,7 +64,26 @@ impl App {
             started: Instant::now(),
             last_frame: None,
             error: None,
+            control: None,
+            answered: 0,
+            quit_requested: false,
         }
+    }
+
+    /// Takes the commands of the control channel from `commands`.
+    pub fn with_control(mut self, commands: Option<mpsc::Receiver<ControlEvent>>) -> Self {
+        self.control = commands;
+        self
+    }
+
+    /// Did a command of the control channel end the editor?
+    pub fn quit_requested(&self) -> bool {
+        self.quit_requested
+    }
+
+    /// Number of commands of the control channel answered.
+    pub fn answered(&self) -> u64 {
+        self.answered
     }
 
     /// The error that ended the event loop, if any.
@@ -128,6 +159,10 @@ impl App {
             }
         }
         self.editor.free_camera = self.pane.as_ref().is_some_and(MapPane::free_camera);
+        self.editor.camera_target = self
+            .pane
+            .as_ref()
+            .map(|pane| pane.map.camera.target.to_array());
     }
 
     fn frame(&mut self, event_loop: &ActiveEventLoop) {
@@ -195,6 +230,92 @@ impl App {
     }
 }
 
+impl App {
+    /// Answers the waiting commands of the control channel.
+    fn run_control(&mut self, event_loop: &ActiveEventLoop) {
+        while let Some(event) = self.control.as_ref().and_then(|rx| rx.try_recv().ok()) {
+            let ControlEvent { request, reply } = event;
+            let Request { id, command } = request;
+            let response = command
+                .validate()
+                .and_then(|()| self.execute(event_loop, id, command))
+                .unwrap_or_else(|message| Response::error(id, message));
+            if reply.send(response).is_ok() {
+                self.answered += 1;
+            }
+        }
+    }
+
+    fn execute(
+        &mut self,
+        event_loop: &ActiveEventLoop,
+        id: u64,
+        command: Command,
+    ) -> Result<Response, String> {
+        match command {
+            Command::Hello => Ok(Response::ok(
+                id,
+                HelloInfo {
+                    protocol: PROTOCOL_VERSION,
+                    pid: std::process::id(),
+                    backend: self
+                        .shell
+                        .as_ref()
+                        .map(|s| format!("{:?}", s.gpu.backend())),
+                    adapter: self
+                        .shell
+                        .as_ref()
+                        .map(|s| s.gpu.adapter_name().to_string()),
+                },
+            )),
+            Command::Screenshot { max_size, .. } => {
+                let img = self.capture(event_loop).map_err(|e| format!("{e:#}"))?;
+                png_data(&img, max_size).map(|data| Response::ok(id, data))
+            }
+            Command::Quit => {
+                self.quit_requested = true;
+                event_loop.exit();
+                Ok(Response::ok(id, ()))
+            }
+            other => {
+                let reply = crate::control::execute(&mut self.editor, other)?;
+                if reply.actions.contains(&Action::Quit) {
+                    self.quit_requested = true;
+                }
+                self.apply(event_loop, reply.actions);
+                Ok(Response::ok(id, reply.value))
+            }
+        }
+    }
+
+    /// Picture of the window as it shows now: two frames first (egui lays out from the sizes of the previous pass,
+    /// a change by the control channel is in the panels then), then map and surface into an image.
+    fn capture(&mut self, event_loop: &ActiveEventLoop) -> anyhow::Result<RgbaImage> {
+        self.frame(event_loop);
+        self.frame(event_loop);
+        let (Some(shell), Some(egui)) = (&self.shell, &mut self.egui) else {
+            bail!("graphics not ready yet")
+        };
+        let gpu = &shell.gpu;
+        let size = gpu.size();
+        let vfs = &self.editor.vfs;
+        let pane = &mut self.pane;
+        render_to_image(
+            &gpu.device,
+            &gpu.queue,
+            size,
+            gpu.surface_format(),
+            |encoder, view| {
+                match pane {
+                    Some(pane) => pane.render(&gpu.device, &gpu.queue, vfs, encoder, view, size),
+                    None => clear(encoder, view),
+                }
+                egui.paint(&gpu.device, &gpu.queue, encoder, view, size);
+            },
+        )
+    }
+}
+
 impl ApplicationHandler for App {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
         if self.shell.is_some() {
@@ -243,7 +364,13 @@ impl ApplicationHandler for App {
         }
     }
 
+    /// The control channel woke the event loop.
+    fn user_event(&mut self, event_loop: &ActiveEventLoop, _event: ()) {
+        self.run_control(event_loop);
+    }
+
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        self.run_control(event_loop);
         if let Some(shell) = &mut self.shell {
             shell.schedule(event_loop, false);
         }

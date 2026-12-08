@@ -65,6 +65,8 @@ pub struct Editor {
     pub status: Option<String>,
     /// The free camera is active (mirrors the map view, for the menu).
     pub free_camera: bool,
+    /// Point the game camera looks at (mirrors the map view, for the control channel); `None` without a map.
+    pub camera_target: Option<[f32; 3]>,
     /// Selected objects of the document.
     pub selection: BTreeSet<ObjectId>,
     /// Value fields of the panel "Properties".
@@ -91,6 +93,7 @@ impl Editor {
             unsaved: None,
             status: None,
             free_camera: false,
+            camera_target: None,
             selection: BTreeSet::new(),
             property_panel: Default::default(),
             players: PlayersPanel::default(),
@@ -99,20 +102,21 @@ impl Editor {
         }
     }
 
-    /// Opens `origin` as the document (without asking about unsaved changes); a failure keeps the current document
-    /// and shows the cause.
-    pub fn open(&mut self, origin: &Origin) -> bool {
+    /// Opens `origin` as the document (without asking about unsaved changes); a failure keeps the current document,
+    /// shows the cause and returns it.
+    pub fn open(&mut self, origin: &Origin) -> Result<(), String> {
         match Document::open(&self.vfs, origin) {
             Ok(doc) => {
                 self.doc = Some(doc);
                 self.selection.clear();
                 self.players = PlayersPanel::default();
                 self.status = None;
-                true
+                Ok(())
             }
             Err(error) => {
-                self.status = Some(self.texts.fill(texts::NOT_OPENED, &[&format!("{error:#}")]));
-                false
+                let cause = format!("{error:#}");
+                self.status = Some(self.texts.fill(texts::NOT_OPENED, &[&cause]));
+                Err(cause)
             }
         }
     }
@@ -148,13 +152,10 @@ impl Editor {
     fn carry_out(&mut self, pending: Pending) -> Vec<Action> {
         match pending {
             Pending::Quit => vec![Action::Quit],
-            Pending::Open(origin) => {
-                if self.open(&origin) {
-                    vec![Action::Reload]
-                } else {
-                    Vec::new()
-                }
-            }
+            Pending::Open(origin) => match self.open(&origin) {
+                Ok(()) => vec![Action::Reload],
+                Err(_) => Vec::new(),
+            },
         }
     }
 
@@ -172,18 +173,45 @@ impl Editor {
     }
 
     fn save_as_named(&mut self, name: &str, then: Option<Pending>) -> Vec<Action> {
+        self.save_named(Some(name), then)
+            .map_or_else(|_| Vec::new(), |(_, actions)| actions)
+    }
+
+    /// Saves the document: with `name` as own level `name`, without it an own level under its name (an original
+    /// level is refused, it needs a name). The status line tells the outcome as in the surface; then `then` follows.
+    /// Returns the folder written and what the host has to do, or the cause.
+    pub fn save_named(
+        &mut self,
+        name: Option<&str>,
+        then: Option<Pending>,
+    ) -> Result<(std::path::PathBuf, Vec<Action>), String> {
         let Some(doc) = &mut self.doc else {
-            return Vec::new();
+            return Err(crate::query::NO_LEVEL.into());
         };
-        let renamed = doc.origin() != &Origin::Own(name.to_string());
-        let result = doc.save_as(&self.vfs, name);
-        let ok = result.is_ok();
+        let renamed = name.is_some_and(|name| doc.origin() != &Origin::Own(name.to_string()));
+        let result = match name {
+            Some(name) => doc.save_as(&self.vfs, name),
+            None => doc.save(&self.vfs),
+        };
+        let outcome = result.clone().map_err(|e| e.to_string());
         let mut actions = self.after_save(result, then);
         // Under a new name the map loads from the new path (start light and weather tables are keyed by it).
-        if ok && renamed {
+        if renamed && outcome.is_ok() {
             actions.insert(0, Action::Reload);
         }
-        actions
+        outcome.map(|path| (path, actions))
+    }
+
+    /// Answers the warning about unsaved changes (no warning: nothing happens).
+    pub fn answer_unsaved(&mut self, choice: Choice) -> Vec<Action> {
+        let Some(pending) = self.unsaved.take() else {
+            return Vec::new();
+        };
+        match choice {
+            Choice::Save => self.save(Some(pending)),
+            Choice::Discard => self.carry_out(pending),
+            Choice::Cancel => Vec::new(),
+        }
     }
 
     fn after_save(
@@ -237,7 +265,7 @@ impl Editor {
     }
 
     /// After a change of the objects: the selection keeps only objects that still exist.
-    fn objects_changed(&mut self) -> Vec<Action> {
+    pub fn objects_changed(&mut self) -> Vec<Action> {
         if let Some(doc) = &self.doc {
             self.selection.retain(|&id| doc.object(id).is_some());
         }
@@ -758,9 +786,9 @@ impl Editor {
     }
 
     fn unsaved_ui(&mut self, ctx: &egui::Context) -> Vec<Action> {
-        let Some(pending) = self.unsaved.clone() else {
+        if self.unsaved.is_none() {
             return Vec::new();
-        };
+        }
         let t = self.texts;
         let mut choice = None;
         let response = egui::Modal::new(egui::Id::new("unsaved")).show(ctx, |ui| {
@@ -783,17 +811,7 @@ impl Editor {
         if response.should_close() && choice.is_none() {
             choice = Some(Choice::Cancel);
         }
-        match choice {
-            None => Vec::new(),
-            Some(choice) => {
-                self.unsaved = None;
-                match choice {
-                    Choice::Save => self.save(Some(pending)),
-                    Choice::Discard => self.carry_out(pending),
-                    Choice::Cancel => Vec::new(),
-                }
-            }
-        }
+        choice.map_or_else(Vec::new, |choice| self.answer_unsaved(choice))
     }
 }
 
@@ -828,7 +846,8 @@ fn level_rows(
 }
 
 /// Answer to the warning about unsaved changes.
-enum Choice {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Choice {
     Save,
     Discard,
     Cancel,

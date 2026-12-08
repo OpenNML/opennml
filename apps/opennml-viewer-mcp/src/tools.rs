@@ -17,6 +17,10 @@ use tokio::sync::Mutex;
 
 use crate::launch::{Profile, Program};
 use crate::session::Session;
+use crate::tools_editor::{
+    EditorCloseParams, EditorCommandParams, EditorOpenParams, EditorQueryParams, EditorSaveParams,
+    EditorScreenshotParams, EditorStartParams,
+};
 use crate::tools_ki::{KiParams, SlotParam};
 use crate::tools_script::ScriptParams;
 use crate::tools_ui::UiParams;
@@ -1097,6 +1101,136 @@ impl ViewerServer {
     ) -> Result<CallToolResult, McpError> {
         Ok(text(self.session.lock().await.log(p.lines.unwrap_or(50))))
     }
+
+    #[tool(
+        description = "Starts the level editor target/<profile>/opennml-editor.exe with a control channel in a window (working directory: repo root, muted) and connects; level or own opens a level at start. The agent works live in the editor the user sees: changes show in the window at once and can be undone there with Ctrl+Z. Does not build (if the exe is missing, the message names cargo build --release -p opennml-editor). End with viewer_stop, log with viewer_log. Error if a program is already connected."
+    )]
+    async fn editor_start(
+        &self,
+        Parameters(p): Parameters<EditorStartParams>,
+    ) -> Result<CallToolResult, McpError> {
+        let mut session = self.session.lock().await;
+        Ok(reply(crate::tools_editor::start(&mut session, &p).await))
+    }
+
+    #[tool(
+        description = "Connects to a running level editor (opennml-editor --control 127.0.0.1:<port>, port from its log line \"Steuerkanal: ...\")."
+    )]
+    async fn editor_attach(
+        &self,
+        Parameters(p): Parameters<AttachParams>,
+    ) -> Result<CallToolResult, McpError> {
+        Ok(reply(
+            self.session
+                .lock()
+                .await
+                .attach_as(p.port, Program::Editor)
+                .await,
+        ))
+    }
+
+    #[tool(
+        description = "Opens a level in the editor: level = original level (game path of the .lvl), own = own level (base name). Refused while the open level has unsaved changes unless discard is true. Result: the document (name, origin, modified, undo, redo, objects, players, files) as JSON."
+    )]
+    async fn editor_open(
+        &self,
+        Parameters(p): Parameters<EditorOpenParams>,
+    ) -> Result<CallToolResult, McpError> {
+        let command = crate::tools_editor::open_command(&p);
+        let mut session = self.session.lock().await;
+        Ok(reply(crate::tools_editor::run(&mut session, command).await))
+    }
+
+    #[tool(
+        description = "Queries the editor: query = {\"kind\": ...} with editor (surface: title, dialog, status, selection, camera_target = point the game camera looks at), document (origin, modified, undo/redo, counts, files), objects (filters ids, guid, area [x0, z0, x1, z1], limit; default limit 200; total = number found), players (with resources and start_position), level_defaults (resources, season), palette (types to place: filters nation, category, name, entry object/start_position/ambient, limit; default limit 200), catalog (guid: properties of a type with kind, range or options and default) or properties (id: properties of an object with default and value). Further kinds pass through to the editor; an unknown kind is an error that lists the kinds the editor knows. Result as JSON."
+    )]
+    async fn editor_query(
+        &self,
+        Parameters(p): Parameters<EditorQueryParams>,
+    ) -> Result<CallToolResult, McpError> {
+        let command = crate::tools_editor::query_command(&p);
+        let mut session = self.session.lock().await;
+        Ok(reply(crate::tools_editor::run(&mut session, command).await))
+    }
+
+    #[tool(
+        description = "Executes a document command in the editor, one step of the history like a change in the surface: command = {\"op\": \"move_objects\", \"objects\": [{\"id\", \"x\", \"z\"}]} (the height follows the terrain), rotate_objects ([{\"id\", \"rotation_y\"}], radians), delete_objects ([ids]), place_object (guid from the palette, x, z, rotation_y, owner 0-7 or 8 neutral), set_start_position (slot, x, z), set_object_property (objects, property = guid of the catalog, value as text), reset_object_property (objects, property), set_owner (objects, owner), add_player (slot, name, nation, kind), remove_player (slot), set_player (slot, name/nation/kind), set_start_resource (slot, resource wood/food/gold, amount), set_level_resource (resource, amount), set_season (summer_day/summer_night/winter_day/winter_night). Further ops pass through to the editor; an unknown op is an error that lists the commands the editor knows. The change shows in the window at once. Result: the document plus changed = the named and the created objects afterwards."
+    )]
+    async fn editor_command(
+        &self,
+        Parameters(p): Parameters<EditorCommandParams>,
+    ) -> Result<CallToolResult, McpError> {
+        let command = Command::EditorCommand { command: p.command };
+        let mut session = self.session.lock().await;
+        Ok(reply(crate::tools_editor::run(&mut session, command).await))
+    }
+
+    #[tool(
+        description = "Undoes the last command of the editor (also one made in the surface), like Ctrl+Z. Result: the document; error if there is nothing to undo."
+    )]
+    async fn editor_undo(&self) -> Result<CallToolResult, McpError> {
+        let mut session = self.session.lock().await;
+        Ok(reply(
+            crate::tools_editor::run(&mut session, Command::EditorUndo).await,
+        ))
+    }
+
+    #[tool(
+        description = "Executes the last undone command of the editor again, like Ctrl+Y. Result: the document; error if there is nothing to redo."
+    )]
+    async fn editor_redo(&self) -> Result<CallToolResult, McpError> {
+        let mut session = self.session.lock().await;
+        Ok(reply(
+            crate::tools_editor::run(&mut session, Command::EditorRedo).await,
+        ))
+    }
+
+    #[tool(
+        description = "Saves the level into the user levels folder: name = as own level of that name (letters, digits, - and _; an original level always needs one), without name an own level under its name. Result: the document plus folder."
+    )]
+    async fn editor_save(
+        &self,
+        Parameters(p): Parameters<EditorSaveParams>,
+    ) -> Result<CallToolResult, McpError> {
+        let command = Command::EditorSave { name: p.name };
+        let mut session = self.session.lock().await;
+        Ok(reply(crate::tools_editor::run(&mut session, command).await))
+    }
+
+    #[tool(
+        description = "Picture of the editor window as it shows now (map, panels, dialogs) as PNG, plus size and checksum."
+    )]
+    async fn editor_screenshot(
+        &self,
+        Parameters(p): Parameters<EditorScreenshotParams>,
+    ) -> Result<CallToolResult, McpError> {
+        let params = ScreenshotParams {
+            overlay: false,
+            max_size: p.max_size,
+        };
+        let result = self
+            .session
+            .lock()
+            .await
+            .screenshot(false, params.max_size())
+            .await;
+        Ok(match result {
+            Ok(data) => screenshot_result(data),
+            Err(message) => failure(message),
+        })
+    }
+
+    #[tool(
+        description = "Without answer: requests closing the editor like the close button of the window; with unsaved changes the editor shows its warning instead (result quit false, dialog unsaved). With answer save/discard/cancel: answers that warning (cancel also closes the dialogs Open level and Save level as). Result: quit and the state of the surface."
+    )]
+    async fn editor_close(
+        &self,
+        Parameters(p): Parameters<EditorCloseParams>,
+    ) -> Result<CallToolResult, McpError> {
+        let command = crate::tools_editor::close_command(&p);
+        let mut session = self.session.lock().await;
+        Ok(reply(crate::tools_editor::run(&mut session, command).await))
+    }
 }
 
 #[tool_handler(router = self.tool_router)]
@@ -1111,6 +1245,8 @@ impl ServerHandler for ViewerServer {
                 "Controls the opennml-viewer (No Man's Land) through its control channel: viewer_start, \
                  then viewer_time pause and viewer_input with step actions for bit-exact \
                  repeatable checks; viewer_state and viewer_screenshot for reading values. \
+                 The level editor: editor_start (or editor_attach), then editor_open, editor_query, \
+                 editor_command, editor_undo, editor_redo, editor_save, editor_screenshot. \
                  Description: docs/viewer-control.md.",
             )
     }
@@ -2327,6 +2463,69 @@ mod tests {
             kind: WeatherName::Rain
         }));
         assert!(!sent.iter().any(|c| matches!(c, Command::SetLight { .. })));
+    }
+
+    /// The editor tools exist and send the editor commands; the answer of the editor comes back as JSON text.
+    #[tokio::test]
+    async fn editor_tools_send_the_editor_commands() {
+        let tools = ViewerServer::tool_router().list_all();
+        for name in [
+            "editor_start",
+            "editor_attach",
+            "editor_open",
+            "editor_query",
+            "editor_command",
+            "editor_undo",
+            "editor_redo",
+            "editor_save",
+            "editor_screenshot",
+            "editor_close",
+        ] {
+            assert!(tools.iter().any(|t| t.name == name), "tool {name} missing");
+        }
+        let (port, rx) = crate::session::tests::fake_viewer(usize::MAX);
+        let server = ViewerServer::new(Session::new(Err("no repo".into())));
+        let result = server
+            .editor_attach(Parameters(AttachParams { port }))
+            .await
+            .unwrap();
+        assert_eq!(result.is_error, Some(false));
+        let command = serde_json::json!({"op": "delete_objects", "objects": [4]});
+        let result = server
+            .editor_command(Parameters(EditorCommandParams {
+                command: command.clone(),
+            }))
+            .await
+            .unwrap();
+        assert_eq!(result.is_error, Some(false));
+        server.editor_undo().await.unwrap();
+        // Checked before sending: a command without op does not reach the editor.
+        let result = server
+            .editor_command(Parameters(EditorCommandParams {
+                command: serde_json::json!({"objects": [4]}),
+            }))
+            .await
+            .unwrap();
+        assert_eq!(result.is_error, Some(true));
+        let result = server
+            .editor_screenshot(Parameters(EditorScreenshotParams { max_size: None }))
+            .await
+            .unwrap();
+        assert!(matches!(&result.content[0], ContentBlock::Image(_)));
+        let received: Vec<Command> = rx.try_iter().collect();
+        assert_eq!(
+            received,
+            [
+                Command::Hello,
+                Command::EditorCommand { command },
+                Command::EditorUndo,
+                Command::Screenshot {
+                    overlay: false,
+                    max_size: Some(SCREENSHOT_MAX_SIZE),
+                    pointer: false
+                },
+            ]
+        );
     }
 
     #[tokio::test]

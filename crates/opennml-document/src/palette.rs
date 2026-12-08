@@ -11,10 +11,10 @@ use opennml_formats::sound::NATIONS;
 use opennml_rda::normalize_path;
 use opennml_world::classes::ObjectTypes;
 use opennml_world::level::{AMBIENT_GUIDS, START_POINT_GUID};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 /// What placing a type creates.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum EntryKind {
     /// A game object.
