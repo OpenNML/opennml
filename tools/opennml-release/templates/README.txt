@@ -61,7 +61,7 @@ program uses TCP port 2302 and UDP port 2303.
 Where OpenNML stores its files
 ------------------------------
 
-Settings, profiles, savegames and the log file are stored in
+Settings, profiles, savegames, own levels and the log file are stored in
 
   %LOCALAPPDATA%\OpenNML\
 
@@ -84,12 +84,46 @@ From version 1.0.0 on, OpenNML keeps your savegames loadable:
 - An older version cannot load a savegame from a newer version.
 
 
+Level editor (preview)
+----------------------
+
+opennml-editor.exe is the level editor of OpenNML. It is a preview: it is not
+finished yet, and it may change in later versions.
+
+What it is for: you open a level of the original game, a multiplayer map or a
+campaign mission, as a template and save your changes as an own level. You
+place, move, rotate and delete objects, set the start positions and edit the
+players and their starting resources. The editor finds the original
+installation like {exe}, but it does not ask for the folder; if it does not
+find it, start {exe} once first.
+
+Own levels: the editor saves each own level in a folder of its own,
+
+  %LOCALAPPDATA%\OpenNML\levels\<name>\
+
+The name may contain the letters A-Z, digits, - and _. An original level is
+never overwritten: when you save it for the first time, you give it a new
+name. Own levels without a script that decides victory or defeat appear in
+{exe} in the map list for skirmish and multiplayer, marked as own level. For
+a network game every player needs the level under the same name in this
+folder.
+
+Test play: one click plays the level as it is in the editor, without saving
+first. The game runs inside the editor window with the original interface of
+the game. You choose the player slot you play; the other slots play according
+to their type (AI or passive). During test play you can pause, change the
+speed, turn off the fog of war and switch to another slot. A mission runs its
+level script. Ending the test play returns to the editor, and the level stays
+as it was. Test play does not start while the check of the level reports
+errors.
+
+
 Removing
 --------
 
 Delete the folder you unpacked the ZIP file to, and the folder
-%LOCALAPPDATA%\OpenNML\ if you do not need your settings and savegames any
-more. The original installation is not touched.
+%LOCALAPPDATA%\OpenNML\ if you do not need your settings, savegames and own
+levels any more. The original installation is not touched.
 
 
 Legal note

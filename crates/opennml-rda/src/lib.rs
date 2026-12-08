@@ -17,4 +17,6 @@ pub use gamedir::{
     write_remembered,
 };
 pub use version::{GameVersion, detect_version};
-pub use vfs::{ReadEntry, ReadLog, USER_LEVELS_ROOT, Vfs, normalize_path, user_level_path};
+pub use vfs::{
+    ReadEntry, ReadLog, USER_LEVELS_ROOT, Vfs, is_user_level_name, normalize_path, user_level_path,
+};

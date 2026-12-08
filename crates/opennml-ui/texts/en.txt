@@ -31,6 +31,7 @@
 99127=[CENTER]The saved game is from another version or in another format.
 99128=[CENTER]The saved game is damaged or cannot be read.
 99129=[CENTER]The saved game does not match the game data of this installation.
+99130=%s (own level)
 # Editor (opennml-editor) from 99 200 on.
 99200=File
 99201=Open level...

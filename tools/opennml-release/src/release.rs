@@ -1,4 +1,4 @@
-//! Which package and binary is shipped, read from `cargo metadata`.
+//! Which packages and binaries are shipped, read from `cargo metadata`.
 
 use std::path::PathBuf;
 use std::process::Command;
@@ -13,25 +13,25 @@ pub struct Release {
     pub pdb: String,
     pub manifest_path: PathBuf,
     pub workspace_root: PathBuf,
+    /// Further programs in the archive, next to the exe `dist` builds.
+    pub companions: Vec<Companion>,
 }
 
-/// Finds the one package with `metadata.dist.dist == true` and its one `bin` target.
-pub fn from_metadata(json: &Value) -> anyhow::Result<Release> {
-    let packages = json["packages"]
-        .as_array()
-        .context("metadata has no `packages`")?;
-    let shipped: Vec<&Value> = packages
-        .iter()
-        .filter(|p| p["metadata"]["dist"]["dist"].as_bool() == Some(true))
-        .collect();
-    let package = match shipped.as_slice() {
-        [one] => *one,
-        [] => bail!("no package has `package.metadata.dist.dist = true`"),
-        _ => bail!(
-            "{} packages have `package.metadata.dist.dist = true`, expected one",
-            shipped.len()
-        ),
-    };
+/// Packages whose program the archive ships next to the exe of the release. The level editor is a preview (its window
+/// title says so, and the readme files have a section on it).
+pub const COMPANIONS: &[&str] = &["opennml-editor"];
+
+/// A program shipped next to the exe of the release ([`COMPANIONS`]): `dist` builds only the one package with
+/// `dist = true`, so `opennml-release build` builds these, and `dist` packs their exe and PDB as `include` files.
+pub struct Companion {
+    pub package: String,
+    pub exe: String,
+    pub pdb: String,
+    pub manifest_path: PathBuf,
+}
+
+/// The name of the package and of its one `bin` target.
+fn binary_of(package: &Value) -> anyhow::Result<(&str, &str)> {
     let name = package["name"].as_str().context("package has no name")?;
     let bins: Vec<&str> = package["targets"]
         .as_array()
@@ -51,22 +51,75 @@ pub fn from_metadata(json: &Value) -> anyhow::Result<Release> {
             bins.len()
         );
     };
+    Ok((name, bin))
+}
+
+/// Name of the exe and of the PDB that rustc writes for the binary `bin` on Windows.
+fn exe_and_pdb(bin: &str) -> (String, String) {
+    (
+        format!("{bin}.exe"),
+        format!("{}.pdb", bin.replace('-', "_")),
+    )
+}
+
+fn manifest_path(package: &Value) -> anyhow::Result<PathBuf> {
+    Ok(package["manifest_path"]
+        .as_str()
+        .context("package has no manifest_path")?
+        .into())
+}
+
+/// Finds the one package with `metadata.dist.dist == true` and its one `bin` target, and the packages named in
+/// `companions`, each with its one `bin` target.
+pub fn from_metadata(json: &Value, companions: &[&str]) -> anyhow::Result<Release> {
+    let packages = json["packages"]
+        .as_array()
+        .context("metadata has no `packages`")?;
+    let shipped: Vec<&Value> = packages
+        .iter()
+        .filter(|p| p["metadata"]["dist"]["dist"].as_bool() == Some(true))
+        .collect();
+    let package = match shipped.as_slice() {
+        [one] => *one,
+        [] => bail!("no package has `package.metadata.dist.dist = true`"),
+        _ => bail!(
+            "{} packages have `package.metadata.dist.dist = true`, expected one",
+            shipped.len()
+        ),
+    };
+    let (name, bin) = binary_of(package)?;
+    let (exe, pdb) = exe_and_pdb(bin);
+    let companions = companions
+        .iter()
+        .map(|&wanted| {
+            let companion = packages
+                .iter()
+                .find(|p| p["name"].as_str() == Some(wanted))
+                .with_context(|| format!("the workspace has no package `{wanted}` to ship"))?;
+            let (package, bin) = binary_of(companion)?;
+            let (exe, pdb) = exe_and_pdb(bin);
+            Ok(Companion {
+                package: package.to_string(),
+                exe,
+                pdb,
+                manifest_path: manifest_path(companion)?,
+            })
+        })
+        .collect::<anyhow::Result<Vec<_>>>()?;
     Ok(Release {
         package: name.to_string(),
         version: package["version"]
             .as_str()
             .context("package has no version")?
             .to_string(),
-        exe: format!("{bin}.exe"),
-        pdb: format!("{}.pdb", bin.replace('-', "_")),
-        manifest_path: package["manifest_path"]
-            .as_str()
-            .context("package has no manifest_path")?
-            .into(),
+        exe,
+        pdb,
+        manifest_path: manifest_path(package)?,
         workspace_root: json["workspace_root"]
             .as_str()
             .context("metadata has no workspace_root")?
             .into(),
+        companions,
     })
 }
 
@@ -85,15 +138,18 @@ pub fn load() -> anyhow::Result<Release> {
     }
     let json: Value =
         serde_json::from_slice(&output.stdout).context("parsing cargo metadata output")?;
-    from_metadata(&json)
+    from_metadata(&json, COMPANIONS)
 }
 
 impl Release {
     /// Paths of the files a release archive contains, with `/` separators.
     pub fn expected_files(&self) -> Vec<String> {
-        vec![
-            self.exe.clone(),
-            self.pdb.clone(),
+        let mut files = vec![self.exe.clone(), self.pdb.clone()];
+        for companion in &self.companions {
+            files.push(companion.exe.clone());
+            files.push(companion.pdb.clone());
+        }
+        files.extend([
             "README.txt".into(),
             "LIESMICH.txt".into(),
             "LICENSE.txt".into(),
@@ -101,7 +157,8 @@ impl Release {
             "licenses/COPYING.LGPLv2.1.txt".into(),
             "licenses/CC-BY-SA-4.0.txt".into(),
             "licenses/THIRD-PARTY.txt".into(),
-        ]
+        ]);
+        files
     }
 }
 
@@ -135,7 +192,7 @@ mod tests {
             package("opennml-game", true, "opennml-game"),
             package("opennml-viewer", false, "opennml-viewer"),
         ]);
-        let r = from_metadata(&json).unwrap();
+        let r = from_metadata(&json, &[]).unwrap();
         assert_eq!(r.package, "opennml-game");
         assert_eq!(r.version, "1.2.3");
         assert_eq!(r.exe, "opennml-game.exe");
@@ -144,18 +201,57 @@ mod tests {
         assert!(r.expected_files().contains(&"CHANGELOG.txt".to_string()));
 
         let json = metadata(vec![package("opennml-game", true, "OpenNML")]);
-        let r = from_metadata(&json).unwrap();
+        let r = from_metadata(&json, &[]).unwrap();
         assert_eq!(r.exe, "OpenNML.exe");
         assert_eq!(r.pdb, "OpenNML.pdb");
 
-        assert!(from_metadata(&metadata(vec![package("a", false, "a")])).is_err());
+        assert!(r.companions.is_empty());
+
+        assert!(from_metadata(&metadata(vec![package("a", false, "a")]), &[]).is_err());
         assert!(
-            from_metadata(&metadata(vec![
-                package("a", true, "a"),
-                package("b", true, "b")
-            ]))
+            from_metadata(
+                &metadata(vec![package("a", true, "a"), package("b", true, "b")]),
+                &[]
+            )
             .is_err()
         );
+    }
+
+    #[test]
+    fn from_metadata_finds_the_companions() {
+        let json = metadata(vec![
+            package("opennml-game", true, "OpenNML"),
+            package("opennml-editor", false, "opennml-editor"),
+            package("opennml-viewer", false, "opennml-viewer"),
+        ]);
+        let r = from_metadata(&json, &["opennml-editor"]).unwrap();
+        assert_eq!(r.companions.len(), 1);
+        let editor = &r.companions[0];
+        assert_eq!(editor.package, "opennml-editor");
+        assert_eq!(editor.exe, "opennml-editor.exe");
+        assert_eq!(editor.pdb, "opennml_editor.pdb");
+        assert_eq!(
+            editor.manifest_path,
+            PathBuf::from("/w/opennml-editor/Cargo.toml")
+        );
+        let files = r.expected_files();
+        assert_eq!(files.len(), 11);
+        for name in ["OpenNML.exe", "opennml-editor.exe", "opennml_editor.pdb"] {
+            assert!(files.contains(&name.to_string()), "{name}");
+        }
+
+        // A missing companion, and one with two binary targets, are errors.
+        assert!(from_metadata(&json, &["opennml-missing"]).is_err());
+        let mut two = package("x", false, "x");
+        two["targets"] = json!([{"kind": ["bin"], "name": "a"}, {"kind": ["bin"], "name": "b"}]);
+        assert!(from_metadata(&metadata(vec![package("g", true, "g"), two]), &["x"]).is_err());
+    }
+
+    #[test]
+    fn metadata_of_this_workspace_ships_the_editor() {
+        let r = load().unwrap();
+        let exes: Vec<&str> = r.companions.iter().map(|c| c.exe.as_str()).collect();
+        assert_eq!(exes, ["opennml-editor.exe"]);
     }
 
     #[test]
@@ -205,18 +301,21 @@ mod tests {
             .iter()
             .map(|v| v.as_str().expect("`include` entry is a string"))
             .collect();
-        let pdb = format!("target/x86_64-pc-windows-msvc/dist/{}", r.pdb);
-        assert_eq!(
-            include,
-            [
-                "target/release-files/README.txt",
-                "target/release-files/LIESMICH.txt",
-                "target/release-files/LICENSE.txt",
-                "target/release-files/CHANGELOG.txt",
-                "target/release-files/licenses",
-                pdb.as_str(),
-            ]
-        );
+        // The companions lie where `opennml-release build` puts them: in the same profile and target folder.
+        let built = |file: &str| format!("target/x86_64-pc-windows-msvc/dist/{file}");
+        let mut expected = vec![
+            "target/release-files/README.txt".to_string(),
+            "target/release-files/LIESMICH.txt".into(),
+            "target/release-files/LICENSE.txt".into(),
+            "target/release-files/CHANGELOG.txt".into(),
+            "target/release-files/licenses".into(),
+            built(&r.pdb),
+        ];
+        for companion in &r.companions {
+            expected.push(built(&companion.exe));
+            expected.push(built(&companion.pdb));
+        }
+        assert_eq!(include, expected);
         assert_eq!(dist["cargo-dist-version"].as_str(), Some("0.34.0"));
         let targets: Vec<&str> = dist["targets"]
             .as_array()
