@@ -18,6 +18,7 @@ pub mod user_levels;
 
 pub use catalog::ObjectProperty;
 pub use command::{Command, CommandError, MoveObject, ObjectId, ObjectInfo, RotateObject};
+pub use command::{LevelDefaults, NATIONS, Resource, Resources, START_POSITION_GUID, Season};
 pub use document::NEUTRAL;
 pub use document::{Document, NamedFile, Origin, PlayerInfo, SaveError};
 pub use palette::{EntryKind, Palette, PaletteEntry};

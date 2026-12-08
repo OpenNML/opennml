@@ -192,6 +192,11 @@ mod tests {
         assert_eq!(in_range(99_200..99_300), 68, "editor");
         assert_eq!(in_range(99_300..99_350), 10, "editor: palette");
         assert_eq!(in_range(99_350..99_400), 17, "editor: properties");
+        assert_eq!(
+            in_range(99_400..99_450),
+            28,
+            "editor: players and level defaults"
+        );
         assert_eq!(en.len(), de.len());
         for (&(id, de), &(en_id, en)) in de.iter().zip(en) {
             assert_eq!(id, en_id, "same order");

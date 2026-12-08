@@ -12,7 +12,7 @@
 //! - `frames N`: `N` frames without input;
 //! - `close`: closing the window was requested (as by the close button of the window);
 //! - `shot FILE`: picture of the editor into `FILE` (relative to the folder of the script);
-//! - `state`: logs title, selection and objects of the document.
+//! - `state`: logs title, selection and objects of the document, the players and the level defaults.
 //!
 //! A frame lasts 25 ms.
 
@@ -287,4 +287,21 @@ fn log_state(editor: &Editor, at: &str) {
             }
         }
     }
+    for p in doc.players() {
+        log::info!(
+            "{at}: slot {} \"{}\" {} type {}, {}, start {:?}",
+            p.slot,
+            p.name,
+            p.nation,
+            p.kind,
+            crate::players::resources_text(&p.resources),
+            p.start_position
+        );
+    }
+    let defaults = doc.level_defaults();
+    log::info!(
+        "{at}: level defaults {}, season {:?}",
+        crate::players::resources_text(&defaults.resources),
+        defaults.season
+    );
 }
