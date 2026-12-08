@@ -173,3 +173,19 @@ fn own_levels_are_listed_from_the_user_levels_folder() {
     std::fs::create_dir_all(dir.path().join("user/levels/empty")).unwrap();
     assert_eq!(own_levels(&vfs), ["Alpha", "beta"]);
 }
+
+#[test]
+fn own_levels_are_the_levels_the_game_lists() {
+    let dir = tempfile::tempdir().unwrap();
+    let vfs = common::install(dir.path(), &[]);
+    let level = |folder: &str| {
+        let path = dir.path().join("user/levels").join(folder);
+        std::fs::create_dir_all(&path).unwrap();
+        std::fs::write(path.join(format!("{folder}.lvl")), b"x").unwrap();
+    };
+    level("beta");
+    // Folders whose names the game does not accept as own levels.
+    level("with space");
+    level("Grün");
+    assert_eq!(own_levels(&vfs), ["beta"]);
+}
