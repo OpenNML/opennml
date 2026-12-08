@@ -30,6 +30,21 @@ pub enum Command {
     RotateObjects { objects: Vec<RotateObject> },
     /// Deletes objects.
     DeleteObjects { objects: Vec<ObjectId> },
+    /// Places a new object of a [palette](crate::Palette) type at a ground position (height as for
+    /// [`Command::MoveObjects`]) with rotation about the vertical axis (radians) and owner: player slot 0-7, 8 =
+    /// neutral. The start position has its own command, [`Command::SetStartPosition`]. The new object gets a new id
+    /// ([`crate::Document::last_created`]); redo gives it the same id again.
+    PlaceObject {
+        guid: u32,
+        x: f32,
+        z: f32,
+        rotation_y: f32,
+        owner: i32,
+    },
+    /// Sets the start position of player slot `slot` (0-7) to a ground position: moves the start position object of
+    /// the slot (GUID 4200, owner = slot; the last one, which counts, if the level has several), or places one if the slot has
+    /// none. A slot thus never gets a second start position.
+    SetStartPosition { slot: i32, x: f32, z: f32 },
 }
 
 /// Target of one object of [`Command::MoveObjects`]: world position on the ground (`OBJ_POSITION` x and z).
@@ -81,6 +96,7 @@ impl Command {
             Self::MoveObjects { objects } => objects.iter().map(|o| o.id).collect(),
             Self::RotateObjects { objects } => objects.iter().map(|o| o.id).collect(),
             Self::DeleteObjects { objects } => objects.clone(),
+            Self::PlaceObject { .. } | Self::SetStartPosition { .. } => Vec::new(),
         }
     }
 }
@@ -96,6 +112,18 @@ pub enum CommandError {
     DuplicateObject(ObjectId),
     #[error("a position or rotation is not a finite number")]
     NotFinite,
+    /// The type is not in the palette of the level (not in its project file, or not created by the game).
+    #[error("type {0} is not in the palette")]
+    UnknownType(u32),
+    /// The start position is set with [`Command::SetStartPosition`] (one per player slot).
+    #[error("the start position is set with set_start_position")]
+    StartPositionByPlace,
+    /// Owner outside 0-8 (player slot or neutral).
+    #[error("owner {0} is no player slot 0-7 and not neutral (8)")]
+    InvalidOwner(i32),
+    /// Player slot outside 0-7.
+    #[error("{0} is no player slot 0-7")]
+    InvalidSlot(i32),
 }
 
 /// An object of the document as the queries give it (run-time view of its `[OBJECT]` block).
