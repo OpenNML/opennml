@@ -25,9 +25,10 @@ use opennml_view::egui_layer::EguiLayer;
 
 use crate::app::draw_view;
 use crate::editor::{Action, Editor, Pending};
+use crate::frame::{Passes, Stage, build_pane};
 use crate::preview::ModelPreview;
-use crate::test_play::{self, Host, TestSession};
-use crate::view::{MapPane, surface, view_options};
+use crate::test_play::TestSession;
+use crate::view::{MapPane, view_options};
 
 const FRAME_MS: f32 = 25.0;
 
@@ -46,30 +47,14 @@ struct Run {
 }
 
 impl Run {
-    fn build(&self, editor: &Editor) -> Result<Option<MapPane>> {
-        editor
-            .doc
-            .as_ref()
-            .map(|doc| {
-                MapPane::build(
-                    &self.device,
-                    &self.queue,
-                    CAPTURE_FORMAT,
-                    &editor.vfs,
-                    doc,
-                    &view_options(self.size.0),
-                )
-            })
-            .transpose()
-    }
-
-    /// One frame with `events`: a pass of the surface, its actions, camera and clock. `true` if the editor quits.
+    /// One frame with `events`: the passes of the surface and the rest of the frame as in the window
+    /// ([`crate::frame`]). `true` if the editor quits.
     fn frame(
         &mut self,
         editor: &mut Editor,
         pane: &mut Option<MapPane>,
         events: Vec<egui::Event>,
-    ) -> Result<bool> {
+    ) -> bool {
         let size = self.size;
         let input = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(
@@ -81,82 +66,31 @@ impl Run {
             ..Default::default()
         };
         self.time += f64::from(FRAME_MS) / 1000.0;
-        let mut result = (Vec::new(), Default::default());
+        let mut passes = Passes::default();
         let test = &mut self.test;
         self.egui.run_input(&self.device, &self.queue, input, |ui| {
-            // Several passes in one frame (a discarded pass): the actions of every pass count.
-            let (actions, camera) = surface(ui, editor, pane.as_mut(), test.as_mut(), size);
-            result.0.extend(actions);
-            result.1 = camera;
+            passes.pass(ui, editor, pane.as_mut(), test.as_mut(), size);
         });
-        let (actions, camera) = result;
-        let mut quit = false;
-        for action in actions {
-            match action {
-                Action::Reload => *pane = self.build(editor)?,
-                Action::ObjectsChanged => {
-                    if let (Some(pane), Some(doc)) = (pane.as_mut(), &editor.doc) {
-                        pane.refresh_objects(&self.device, &self.queue, &editor.vfs, doc)?;
-                    }
-                }
-                Action::ToggleFreeCamera => {
-                    if let Some(pane) = pane.as_mut() {
-                        pane.toggle_free_camera();
-                    }
-                }
-                Action::LookAt([x, z]) => {
-                    if let Some(pane) = pane.as_mut() {
-                        pane.look_at(x, z);
-                    }
-                }
-                Action::StartTestPlay(slot) => {
-                    let host = Host {
-                        device: &self.device,
-                        queue: &self.queue,
-                        egui: &mut self.egui,
-                    };
-                    if let Err(error) = test_play::start(&mut self.test, editor, host, slot, size) {
-                        log::warn!("test play not started: {error}");
-                    }
-                }
-                Action::TestPlay(action) => {
-                    if let Err(error) =
-                        test_play::act(&mut self.test, editor, &mut self.egui, action)
-                    {
-                        log::warn!("test play: {error}");
-                    }
-                }
-                Action::Quit => quit = true,
-            }
-        }
-        let host = Host {
+        let mut stage = Stage {
             device: &self.device,
             queue: &self.queue,
+            format: CAPTURE_FORMAT,
+            ui_width: size.0,
+            size,
             egui: &mut self.egui,
+            pane,
+            test: &mut self.test,
         };
-        test_play::frame(&mut self.test, editor, host, FRAME_MS);
-        editor.free_camera = pane.as_ref().is_some_and(MapPane::free_camera);
-        editor.camera_target = pane.as_ref().map(|pane| pane.map.camera.target.to_array());
-        if let Some(pane) = pane.as_mut() {
-            pane.advance(&editor.vfs, camera, size, FRAME_MS);
-        }
-        let model = editor.chosen_model();
-        self.preview.update(
-            &self.device,
-            &self.queue,
-            &editor.vfs,
-            model.as_deref(),
-            FRAME_MS,
-        );
-        editor.palette.preview = self.preview.texture_for(model.as_deref());
-        Ok(quit)
+        let quit = stage.step(editor, passes.actions, FRAME_MS);
+        stage.animate(editor, Some(&mut self.preview), passes.input, FRAME_MS);
+        quit
     }
 
     /// Picture of the editor into `file`.
     fn shot(&mut self, editor: &mut Editor, pane: &mut Option<MapPane>, file: &Path) -> Result<()> {
         // Two frames: egui lays out from the sizes of the previous pass.
-        self.frame(editor, pane, Vec::new())?;
-        self.frame(editor, pane, Vec::new())?;
+        self.frame(editor, pane, Vec::new());
+        self.frame(editor, pane, Vec::new());
         let (device, queue, size, vfs) = (&self.device, &self.queue, self.size, &editor.vfs);
         let (egui, preview, test) = (&mut self.egui, &mut self.preview, &mut self.test);
         let img = render_to_image(device, queue, size, CAPTURE_FORMAT, |encoder, view| {
@@ -192,7 +126,7 @@ pub fn run(
         modifiers: egui::Modifiers::NONE,
         test: None,
     };
-    let mut pane = run.build(editor)?;
+    let mut pane = build_pane(&run.device, &run.queue, CAPTURE_FORMAT, size.0, editor)?;
     let mut pointer = egui::Pos2::ZERO;
 
     for (number, line) in text.lines().enumerate() {
@@ -210,7 +144,7 @@ pub fn run(
         let quit = match step {
             "move" => {
                 pointer = egui::pos2(number_arg(0)?, number_arg(1)?);
-                run.frame(editor, &mut pane, vec![egui::Event::PointerMoved(pointer)])?
+                run.frame(editor, &mut pane, vec![egui::Event::PointerMoved(pointer)])
             }
             "press" | "release" => {
                 let event = egui::Event::PointerButton {
@@ -219,7 +153,7 @@ pub fn run(
                     pressed: step == "press",
                     modifiers: run.modifiers,
                 };
-                run.frame(editor, &mut pane, vec![event])?
+                run.frame(editor, &mut pane, vec![event])
             }
             "hold" => {
                 run.modifiers = match args.first().copied() {
@@ -229,7 +163,7 @@ pub fn run(
                     _ => bail!("{}: hold ctrl|shift|none", at()),
                 };
                 let event = egui::Event::ModifiersChanged(run.modifiers);
-                run.frame(editor, &mut pane, vec![event])?
+                run.frame(editor, &mut pane, vec![event])
             }
             "key" => {
                 let name = args.first().copied().unwrap_or("");
@@ -243,8 +177,8 @@ pub fn run(
                     repeat: false,
                     modifiers,
                 };
-                run.frame(editor, &mut pane, vec![event(true)])?
-                    || run.frame(editor, &mut pane, vec![event(false)])?
+                run.frame(editor, &mut pane, vec![event(true)])
+                    || run.frame(editor, &mut pane, vec![event(false)])
             }
             "text" => {
                 let typed = line.strip_prefix("text").unwrap_or("").trim_start();
@@ -252,12 +186,12 @@ pub fn run(
                     editor,
                     &mut pane,
                     vec![egui::Event::Text(typed.to_string())],
-                )?
+                )
             }
             "frames" => {
                 let mut quit = false;
                 for _ in 0..number_arg(0)? as usize {
-                    quit = quit || run.frame(editor, &mut pane, Vec::new())?;
+                    quit = quit || run.frame(editor, &mut pane, Vec::new());
                 }
                 quit
             }
@@ -272,7 +206,7 @@ pub fn run(
                         "warning about unsaved changes"
                     }
                 );
-                quit || run.frame(editor, &mut pane, Vec::new())?
+                quit || run.frame(editor, &mut pane, Vec::new())
             }
             "shot" => {
                 let name = args

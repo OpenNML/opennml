@@ -6,6 +6,7 @@ mod app;
 mod check_panel;
 mod control;
 mod editor;
+mod frame;
 mod palette_panel;
 mod players;
 mod preview;

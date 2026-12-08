@@ -10,7 +10,6 @@ use opennml_client::snapshot::png_data;
 use opennml_client::window::{WindowFrame, WindowMode, WindowShell};
 use opennml_control::{Command, HelloInfo, PROTOCOL_VERSION, Request, Response};
 use opennml_render::{BackendChoice, render_to_image};
-use opennml_view::camera::FrameInput;
 use opennml_view::egui_layer::EguiLayer;
 use winit::application::ApplicationHandler;
 use winit::event::WindowEvent;
@@ -18,9 +17,10 @@ use winit::event_loop::ActiveEventLoop;
 use winit::window::WindowId;
 
 use crate::editor::{Action, Editor, Pending};
+use crate::frame::{Passes, Stage};
 use crate::preview::ModelPreview;
 use crate::test_play::{self, Host, TestSession};
-use crate::view::{MapPane, clear, surface, view_options};
+use crate::view::{MapPane, clear, view_options};
 
 /// Inner size of the window at start (logical pixels).
 const WINDOW_SIZE: (u32, u32) = (1280, 800);
@@ -101,98 +101,27 @@ impl App {
         event_loop.exit();
     }
 
-    /// Builds the map view of the open document anew (after opening or saving under a new name).
+    /// Builds the map view of the open document anew ([`Stage::reload`]).
     fn reload(&mut self) {
-        let (Some(shell), Some(doc)) = (&self.shell, &self.editor.doc) else {
-            self.pane = None;
-            return;
-        };
-        let gpu = &shell.gpu;
-        let view = view_options(shell.ui_width());
-        let free = self.pane.as_ref().is_some_and(MapPane::free_camera);
-        match MapPane::build(
-            &gpu.device,
-            &gpu.queue,
-            gpu.surface_format(),
-            &self.editor.vfs,
-            doc,
-            &view,
-        ) {
-            Ok(mut pane) => {
-                if free {
-                    pane.toggle_free_camera();
-                }
-                self.pane = Some(pane);
+        match (&self.shell, &mut self.egui) {
+            (Some(shell), Some(egui)) => {
+                stage(shell, egui, &mut self.pane, &mut self.test).reload(&mut self.editor);
             }
-            Err(error) => {
-                log::error!("{error:#}");
-                self.pane = None;
-                self.editor.status = Some(
-                    self.editor
-                        .texts
-                        .fill(crate::texts::NOT_OPENED, &[&format!("{error:#}")]),
-                );
-            }
+            _ => self.pane = None,
         }
     }
 
-    /// Shows the objects of the document anew after a command, undo or redo.
-    fn refresh_objects(&mut self) {
-        let (Some(shell), Some(doc), Some(pane)) = (&self.shell, &self.editor.doc, &mut self.pane)
-        else {
-            return;
-        };
-        let gpu = &shell.gpu;
-        if let Err(error) = pane.refresh_objects(&gpu.device, &gpu.queue, &self.editor.vfs, doc) {
-            log::error!("{error:#}");
-            self.editor.status = Some(format!("{error:#}"));
-        }
-    }
-
+    /// Carries out `actions` ([`Stage::apply`]); quitting ends the event loop.
     fn apply(&mut self, event_loop: &ActiveEventLoop, actions: Vec<Action>) {
-        for action in actions {
-            match action {
-                Action::Reload => self.reload(),
-                Action::ObjectsChanged => self.refresh_objects(),
-                Action::ToggleFreeCamera => {
-                    if let Some(pane) = &mut self.pane {
-                        pane.toggle_free_camera();
-                    }
-                }
-                Action::LookAt([x, z]) => {
-                    if let Some(pane) = &mut self.pane {
-                        pane.look_at(x, z);
-                    }
-                }
-                Action::StartTestPlay(slot) => {
-                    if let (Some(shell), Some(egui)) = (&self.shell, &mut self.egui) {
-                        let host = Host {
-                            device: &shell.gpu.device,
-                            queue: &shell.gpu.queue,
-                            egui,
-                        };
-                        let size = shell.gpu.size();
-                        // The status line tells why it did not start.
-                        let _ =
-                            test_play::start(&mut self.test, &mut self.editor, host, slot, size);
-                    }
-                }
-                Action::TestPlay(action) => {
-                    if let Some(egui) = &mut self.egui
-                        && let Err(error) =
-                            test_play::act(&mut self.test, &mut self.editor, egui, action)
-                    {
-                        self.editor.status = Some(error);
-                    }
-                }
-                Action::Quit => event_loop.exit(),
+        let quit = match (&self.shell, &mut self.egui) {
+            (Some(shell), Some(egui)) => {
+                stage(shell, egui, &mut self.pane, &mut self.test).apply(&mut self.editor, actions)
             }
+            _ => actions.contains(&Action::Quit),
+        };
+        if quit {
+            event_loop.exit();
         }
-        self.editor.free_camera = self.pane.as_ref().is_some_and(MapPane::free_camera);
-        self.editor.camera_target = self
-            .pane
-            .as_ref()
-            .map(|pane| pane.map.camera.target.to_array());
     }
 
     fn frame(&mut self, event_loop: &ActiveEventLoop) {
@@ -203,37 +132,24 @@ impl App {
             .map_or(0.0, |last| (now - last).as_secs_f32() * 1000.0)
             .min(100.0);
         let now_ms = (now - self.started).as_secs_f64() * 1000.0;
-        let (Some(shell), Some(egui)) = (&mut self.shell, &mut self.egui) else {
+        let (Some(shell), Some(egui)) = (&self.shell, &mut self.egui) else {
             return;
         };
-        let mut actions = Vec::new();
-        let mut input = FrameInput::default();
+        let mut passes = Passes::default();
         {
             let editor = &mut self.editor;
             let (pane, test) = (&mut self.pane, &mut self.test);
             let gpu = &shell.gpu;
             let size = gpu.size();
             egui.run_ui(&shell.window, &gpu.device, &gpu.queue, now_ms, |ui| {
-                // egui may run several passes in one frame (a pass that changed the layout is discarded): the
-                // actions of every pass count, the camera input of the last.
-                let (pass, pass_input) = surface(ui, editor, pane.as_mut(), test.as_mut(), size);
-                actions.extend(pass);
-                input = pass_input;
+                passes.pass(ui, editor, pane.as_mut(), test.as_mut(), size);
             });
         }
-        self.apply(event_loop, actions);
-        if let (Some(shell), Some(egui)) = (&self.shell, &mut self.egui) {
-            let host = Host {
-                device: &shell.gpu.device,
-                queue: &shell.gpu.queue,
-                egui,
-            };
-            test_play::frame(&mut self.test, &mut self.editor, host, dt_ms);
+        let mut stage = stage(shell, egui, &mut self.pane, &mut self.test);
+        if stage.step(&mut self.editor, passes.actions, dt_ms) {
+            event_loop.exit();
         }
         let title = self.editor.title();
-        let (Some(shell), Some(egui)) = (&mut self.shell, &mut self.egui) else {
-            return;
-        };
         if title != self.title {
             shell.window.set_title(&title);
             self.title = title;
@@ -241,22 +157,10 @@ impl App {
         if shell.minimized() {
             return;
         }
-        let size = shell.gpu.size();
-        let vfs = &self.editor.vfs;
-        if let Some(pane) = &mut self.pane {
-            pane.advance(vfs, input, size, dt_ms);
-        }
-        let model = self.editor.chosen_model();
-        if let Some(preview) = &mut self.preview {
-            preview.update(
-                &shell.gpu.device,
-                &shell.gpu.queue,
-                vfs,
-                model.as_deref(),
-                dt_ms,
-            );
-            self.editor.palette.preview = preview.texture_for(model.as_deref());
-        }
+        stage.animate(&mut self.editor, self.preview.as_mut(), passes.input, dt_ms);
+        let (Some(shell), Some(egui)) = (&mut self.shell, &mut self.egui) else {
+            return;
+        };
         let vfs = &self.editor.vfs;
         let (pane, preview, test) = (&mut self.pane, &mut self.preview, &mut self.test);
         shell.gpu.render(|device, queue, encoder, target, size| {
@@ -266,6 +170,26 @@ impl App {
             draw_view(device, queue, vfs, encoder, target, size, pane, test);
             egui.paint(device, queue, encoder, target, size);
         });
+    }
+}
+
+/// The parts of the window a frame works on.
+fn stage<'a>(
+    shell: &'a WindowShell,
+    egui: &'a mut EguiLayer,
+    pane: &'a mut Option<MapPane>,
+    test: &'a mut Option<TestSession>,
+) -> Stage<'a> {
+    let gpu = &shell.gpu;
+    Stage {
+        device: &gpu.device,
+        queue: &gpu.queue,
+        format: gpu.surface_format(),
+        ui_width: shell.ui_width(),
+        size: gpu.size(),
+        egui,
+        pane,
+        test,
     }
 }
 
