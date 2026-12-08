@@ -116,6 +116,21 @@ Behavior of `crates/opennml-rda/src/vfs.rs`, matching the original:
   trims the whitespace here too, because `exists` uses the same normalization as `read`.
 - `Vfs::files` returns only archive files; `opennml-extract list` therefore shows no loose files.
 
+Additions of the reimplementation (no counterpart in the original; the installation is never written):
+
+- **User levels folder:** `Vfs::mount_user_levels(dir)` mounts the folder of the user's own levels under the virtual
+  prefix `userlevels:/`. The file `<dir>/<level>/<file>` has the path `userlevels:/<level>/<file>`;
+  `user_level_path(base)` gives `userlevels:/<base>/<base>.lvl`. Since the other files of a level (`.wld`, `.hlm`,
+  `.tlm`, level and dialog scripts) are found next to the `.lvl`, an own level loads like an original level. The
+  folder is looked up on every access, case-insensitively per segment, so levels copied in later are found; `..` finds
+  nothing. A path with the prefix is never looked for among loose files or in the archives, and no path of the
+  installation can contain a `:`, so the prefix covers no original file.
+- **Memory layer:** `Vfs::insert_memory_file` puts files held in memory above all other layers (also above the user
+  levels folder). Every value of the VFS has its own; a clone copies them.
+- `Vfs::read` therefore asks: memory layer, then (prefix `userlevels:/`) the user levels folder, otherwise loose file,
+  then archive. `Vfs::exists` follows the same order. The read recording (`Vfs::recording`, input of the rules
+  checksum) notes reads from every layer.
+
 Kept deliberately (no effect on the shipped data):
 
 - **Keys:** Rust also normalizes the archive paths (lowercase, `\` -> `/`) and therefore finds entries with uppercase

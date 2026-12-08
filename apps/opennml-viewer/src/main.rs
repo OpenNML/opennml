@@ -30,7 +30,9 @@ use opennml_client::control::{self, ControlEvent};
 use opennml_client::settings::settings_path_for;
 use opennml_client::window::WindowMode;
 use opennml_control::parse_control_addr;
-use opennml_rda::{Vfs, find_game_dir, read_remembered, remembered_file};
+use opennml_rda::{
+    USER_LEVELS_DIR, Vfs, find_game_dir, read_remembered, remembered_file, user_dir,
+};
 use opennml_render::{BackendChoice, CAPTURE_FORMAT, headless_device, render_to_image};
 use winit::event_loop::{ControlFlow, EventLoop};
 
@@ -533,8 +535,12 @@ fn main() -> Result<()> {
             .and_then(read_remembered),
     )?
     .path;
-    let vfs = Vfs::open_game_dir(&game_dir)
+    let mut vfs = Vfs::open_game_dir(&game_dir)
         .with_context(|| format!("opening archives in {}", game_dir.display()))?;
+    // Own levels (`userlevels:/<name>/<name>.lvl`): `levels` in the user folder, as in OpenNML; only read.
+    if let Some(user) = user_dir(cli.settings.as_deref(), false) {
+        vfs.mount_user_levels(user.join(USER_LEVELS_DIR));
+    }
     // Blood switch of the localisation (`BloodModeEnabled`, O-392): once per program, `bloodmode` toggles it.
     opennml_client::game::blood::init_from_localisation(&vfs, &config.language_tag);
     // `--mission`: level from campaign.ini; unknown names are an error before window and GPU.
