@@ -341,8 +341,9 @@ pub fn level_to_glb(
 mod tests {
     use super::*;
     use crate::model::tests::{game_dir, tga};
+    use opennml_formats::hlm::HlmFile;
     use opennml_formats::rdo::RdoLayout;
-    use opennml_formats::testutil::{flat_heightmap, sample_rdo, write_hlm, write_rdo, write_tlm};
+    use opennml_formats::testutil::{flat_heightmap, sample_rdo, write_rdo};
     use opennml_formats::tlm::TextureMap;
     use opennml_world::level::load_level;
 
@@ -357,14 +358,18 @@ mod tests {
             ("data/levels/test/test.lvl", LVL.as_bytes().to_vec()),
             ("data/projects/test.prj", PRJ.as_bytes().to_vec()),
             ("data/levels/test/test.wld", WLD.as_bytes().to_vec()),
-            ("data/levels/test/test.hlm", write_hlm(&heightmap)),
+            (
+                "data/levels/test/test.hlm",
+                HlmFile::from_heightmap(&heightmap).to_bytes(),
+            ),
             (
                 "data/levels/test/test.tlm",
-                write_tlm(&TextureMap {
+                TextureMap {
                     dim_x: 2,
                     dim_z: 2,
                     guids: vec![5; 4],
-                }),
+                }
+                .to_bytes(),
             ),
             (
                 "data/r3d/test/kiste.rdo",
