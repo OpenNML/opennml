@@ -4,6 +4,7 @@
 
 mod app;
 mod editor;
+mod properties;
 mod script;
 mod texts;
 mod view;

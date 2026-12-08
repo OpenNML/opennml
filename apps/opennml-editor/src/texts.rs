@@ -131,6 +131,9 @@ impl Texts {
             Command::MoveObjects { .. } => MOVE_OBJECTS,
             Command::RotateObjects { .. } => ROTATE_OBJECTS,
             Command::DeleteObjects { .. } => DELETE_OBJECTS,
+            Command::SetObjectProperty { .. } => crate::properties::ids::SET_PROPERTY,
+            Command::ResetObjectProperty { .. } => crate::properties::ids::RESET_PROPERTY,
+            Command::SetOwner { .. } => crate::properties::ids::SET_OWNER,
         })
     }
 

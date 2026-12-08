@@ -8,6 +8,7 @@
 //! - `hold ctrl|shift|none`: modifier keys held from now on, one frame;
 //! - `key NAME`: a key (egui name, e.g. `R`, `Delete`, `Escape`, `Z`) pressed and released with the held modifiers,
 //!   one frame;
+//! - `text TEXT`: the rest of the line typed (into the text field with the focus), one frame;
 //! - `frames N`: `N` frames without input;
 //! - `close`: closing the window was requested (as by the close button of the window);
 //! - `shot FILE`: picture of the editor into `FILE` (relative to the folder of the script);
@@ -195,6 +196,14 @@ pub fn run(
                 run.frame(editor, &mut pane, vec![event(true)])?
                     || run.frame(editor, &mut pane, vec![event(false)])?
             }
+            "text" => {
+                let typed = line.strip_prefix("text").unwrap_or("").trim_start();
+                run.frame(
+                    editor,
+                    &mut pane,
+                    vec![egui::Event::Text(typed.to_string())],
+                )?
+            }
             "frames" => {
                 let mut quit = false;
                 for _ in 0..number_arg(0)? as usize {
@@ -253,6 +262,15 @@ fn log_state(editor: &Editor, at: &str) {
     for &id in &editor.selection {
         if let Some(object) = doc.object(id) {
             log::info!("{at}: selected {object:?}");
+            for property in doc.object_properties(id).unwrap_or_default() {
+                log::info!(
+                    "{at}:   property {} \"{}\" value {:?} default {:?}",
+                    property.guid,
+                    property.label,
+                    property.value,
+                    property.default
+                );
+            }
         }
     }
 }
