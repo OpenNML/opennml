@@ -225,6 +225,58 @@ pub fn replace_extension(path: &str, ext: &str) -> String {
     }
 }
 
+/// An `[OBJECTFOLDER]` of the project file: a group of the editor's object list. Only the editor uses folders; the
+/// game skips them. The objects after the folder header belong to it until its `[CLOSE]`; folders nest.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ObjectFolder {
+    /// `OBJ_FOLDER_NAME` as stored (the shipped names are German, nation folders carry the nation abbreviation).
+    pub name: String,
+    /// `OBJ_FOLDER_NEUTRAL TRUE`: the types of the folder are neutral (nature, animals, resources ...).
+    pub neutral: bool,
+    /// `OBJ_FOLDER_FOR_ALL TRUE`: the types of the folder are available to all nations.
+    pub for_all: bool,
+    /// `OBJ_FOLDER_FILENAME` if `OBJ_FOLDER_USECFGFILE TRUE`: property file (`data\config\*.cfg`) of the types.
+    pub config_file: Option<String>,
+}
+
+/// Folder path of every object type of the project file: GUID -> folders from the outermost to the innermost (empty
+/// outside all folders). `[OBJECTFOLDER]` and `[UPGRADEFOLDER]` open a folder, `[CLOSE]` closes the last one; a
+/// later GUID overwrites an earlier one like in [`parse_project`].
+pub fn parse_object_folders(text: &str) -> Result<BTreeMap<u32, Vec<ObjectFolder>>, FormatError> {
+    let flag = |node: &Node, key: &str| {
+        node.child(key)
+            .and_then(|c| c.arg(0))
+            .is_some_and(|v| v.as_str().eq_ignore_ascii_case("TRUE"))
+    };
+    // `None`: an upgrade folder (closed by `[CLOSE]` like an object folder).
+    let mut open: Vec<Option<ObjectFolder>> = Vec::new();
+    let mut folders = BTreeMap::new();
+    for node in &parse_blocks(text)? {
+        match node.name().to_ascii_uppercase().as_str() {
+            "[OBJECTFOLDER]" => open.push(Some(ObjectFolder {
+                name: text_value(node, "OBJ_FOLDER_NAME")?.unwrap_or_default(),
+                neutral: flag(node, "OBJ_FOLDER_NEUTRAL"),
+                for_all: flag(node, "OBJ_FOLDER_FOR_ALL"),
+                config_file: if flag(node, "OBJ_FOLDER_USECFGFILE") {
+                    text_value(node, "OBJ_FOLDER_FILENAME")?
+                } else {
+                    None
+                },
+            })),
+            "[UPGRADEFOLDER]" => open.push(None),
+            "[CLOSE]" => {
+                open.pop();
+            }
+            "[OBJECT]" => {
+                let guid = required(node, "OBJ_GUID")?;
+                folders.insert(guid, open.iter().flatten().cloned().collect());
+            }
+            _ => {}
+        }
+    }
+    Ok(folders)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -343,5 +395,60 @@ mod tests {
             parse_project(text),
             Err(FormatError::Syntax { line: 1, .. })
         ));
+    }
+}
+
+#[cfg(test)]
+mod folder_tests {
+    use super::*;
+
+    /// Folders as in the shipped project file: a folder for all nations, a nation folder with a category, a neutral
+    /// folder with a category; upgrade folders close with `[CLOSE]` too.
+    const FOLDERS: &str = "PROJECTFILE V1.08f\r\n\r\n\
+[OBJECTFOLDER]\r\n{\r\n\tOBJ_FOLDER_NAME \"Alle V\u{f6}lker\"\r\n\tOBJ_FOLDER_NEUTRAL FALSE\r\n\tOBJ_FOLDER_FOR_ALL TRUE\r\n\tOBJ_FOLDER_USECFGFILE TRUE\r\n\tOBJ_FOLDER_FILENAME \"data\\config\\ding.cfg\"\r\n}\r\n\
+[OBJECT]\r\n{\r\n\tOBJ_NAME \"Start\"\r\n\tOBJ_GUID 4200\r\n}\r\n\
+[CLOSE]\r\n\
+[OBJECTFOLDER]\r\n{\r\n\tOBJ_FOLDER_NAME \"ENG\"\r\n\tOBJ_FOLDER_NEUTRAL FALSE\r\n\tOBJ_FOLDER_FOR_ALL FALSE\r\n\tOBJ_FOLDER_USECFGFILE FALSE\r\n\tOBJ_FOLDER_FILENAME \"FALSE\"\r\n}\r\n\
+[OBJECTFOLDER]\r\n{\r\n\tOBJ_FOLDER_NAME \"Einheiten\"\r\n\tOBJ_FOLDER_NEUTRAL FALSE\r\n\tOBJ_FOLDER_FOR_ALL FALSE\r\n\tOBJ_FOLDER_USECFGFILE TRUE\r\n\tOBJ_FOLDER_FILENAME \"data\\config\\einheiten.cfg\"\r\n}\r\n\
+[OBJECT]\r\n{\r\n\tOBJ_NAME \"Pionier\"\r\n\tOBJ_GUID 2000\r\n}\r\n\
+[OBJECT]\r\n{\r\n\tOBJ_NAME \"Wache\"\r\n\tOBJ_GUID 2003\r\n}\r\n\
+[CLOSE]\r\n\
+[CLOSE]\r\n\
+[OBJECTFOLDER]\r\n{\r\n\tOBJ_FOLDER_NAME \"Nature\"\r\n\tOBJ_FOLDER_NEUTRAL TRUE\r\n\tOBJ_FOLDER_FOR_ALL FALSE\r\n\tOBJ_FOLDER_USECFGFILE FALSE\r\n\tOBJ_FOLDER_FILENAME \"FALSE\"\r\n}\r\n\
+[OBJECTFOLDER]\r\n{\r\n\tOBJ_FOLDER_NAME \"Palmen\"\r\n\tOBJ_FOLDER_NEUTRAL FALSE\r\n\tOBJ_FOLDER_FOR_ALL FALSE\r\n\tOBJ_FOLDER_USECFGFILE TRUE\r\n\tOBJ_FOLDER_FILENAME \"data\\config\\rohstoffe.cfg\"\r\n}\r\n\
+[OBJECT]\r\n{\r\n\tOBJ_NAME \"Palme\"\r\n\tOBJ_GUID 3639\r\n}\r\n\
+[CLOSE]\r\n\
+[CLOSE]\r\n\
+[UPGRADEFOLDER]\r\n{\r\n\tUPG_FOLDER_NAME \"U\"\r\n}\r\n\
+[UPGRADE]\r\n{\r\n\tUPG_NAME \"Holz\"\r\n\tUPG_GUID 2800\r\n}\r\n\
+[CLOSE]\r\n\
+[OBJECT]\r\n{\r\n\tOBJ_NAME \"Lose\"\r\n\tOBJ_GUID 9\r\n}\r\n";
+
+    fn names(folders: &[ObjectFolder]) -> Vec<&str> {
+        folders.iter().map(|f| f.name.as_str()).collect()
+    }
+
+    #[test]
+    fn object_folders_give_every_type_its_folder_path() {
+        let folders = parse_object_folders(FOLDERS).unwrap();
+        assert_eq!(names(&folders[&4200]), ["Alle V\u{f6}lker"]);
+        assert_eq!(names(&folders[&2000]), ["ENG", "Einheiten"]);
+        assert_eq!(names(&folders[&2003]), ["ENG", "Einheiten"]);
+        assert_eq!(names(&folders[&3639]), ["Nature", "Palmen"]);
+        // After all folders are closed: no folder.
+        assert_eq!(names(&folders[&9]), Vec::<&str>::new());
+        assert_eq!(folders.len(), 5);
+
+        let all = &folders[&4200][0];
+        assert!(all.for_all && !all.neutral);
+        assert_eq!(all.config_file.as_deref(), Some(r"data\config\ding.cfg"));
+        let nature = &folders[&3639];
+        assert!(nature[0].neutral && !nature[1].neutral);
+        // `OBJ_FOLDER_USECFGFILE FALSE`: no property file.
+        assert_eq!(nature[0].config_file, None);
+        assert_eq!(
+            nature[1].config_file.as_deref(),
+            Some(r"data\config\rohstoffe.cfg")
+        );
     }
 }

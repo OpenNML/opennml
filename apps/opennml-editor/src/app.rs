@@ -12,6 +12,7 @@ use winit::event_loop::ActiveEventLoop;
 use winit::window::WindowId;
 
 use crate::editor::{Action, Editor, Pending};
+use crate::preview::ModelPreview;
 use crate::view::{MapPane, clear, surface, view_options};
 
 /// Inner size of the window at start (logical pixels).
@@ -30,6 +31,8 @@ pub struct App {
     shell: Option<WindowShell>,
     egui: Option<EguiLayer>,
     pane: Option<MapPane>,
+    /// Model preview of the palette.
+    preview: Option<ModelPreview>,
     title: String,
     started: Instant,
     last_frame: Option<Instant>,
@@ -44,6 +47,7 @@ impl App {
             shell: None,
             egui: None,
             pane: None,
+            preview: None,
             title: String::new(),
             started: Instant::now(),
             last_frame: None,
@@ -165,8 +169,23 @@ impl App {
         if let Some(pane) = &mut self.pane {
             pane.advance(vfs, input, size, dt_ms);
         }
-        let pane = &mut self.pane;
+        let model = self.editor.chosen_model();
+        if let Some(preview) = &mut self.preview {
+            preview.update(
+                &shell.gpu.device,
+                &shell.gpu.queue,
+                vfs,
+                model.as_deref(),
+                dt_ms,
+            );
+            self.editor.palette.preview = preview.texture_for(model.as_deref());
+        }
+        let vfs = &self.editor.vfs;
+        let (pane, preview) = (&mut self.pane, &mut self.preview);
         shell.gpu.render(|device, queue, encoder, target, size| {
+            if let Some(preview) = preview {
+                preview.render(device, queue, vfs, encoder);
+            }
             match pane {
                 Some(pane) => pane.render(device, queue, vfs, encoder, target, size),
                 None => clear(encoder, target),
@@ -194,11 +213,13 @@ impl ApplicationHandler for App {
             Err(error) => return self.fail(event_loop, error),
         };
         shell.apply_mode(event_loop);
-        self.egui = Some(EguiLayer::new(
-            &shell.window,
+        let mut egui = EguiLayer::new(&shell.window, &shell.gpu.device, shell.gpu.surface_format());
+        self.preview = Some(ModelPreview::new(
             &shell.gpu.device,
-            shell.gpu.surface_format(),
+            &mut egui,
+            &view_options(0).language_tag,
         ));
+        self.egui = Some(egui);
         self.shell = Some(shell);
         self.reload();
     }

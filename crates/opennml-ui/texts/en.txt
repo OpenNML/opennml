@@ -101,3 +101,13 @@
 99265=move objects
 99266=rotate objects
 99267=delete objects
+99300=Palette
+99301=Without nation
+99302=Start position
+99303=Ambient effect
+99304=Click on the map to place it. Esc ends placing.
+99305=Choose a type, then click on the map to place it.
+99306=place object
+99307=set start position
+99308=%d types
+99309=No preview

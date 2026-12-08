@@ -185,7 +185,8 @@ mod tests {
     #[test]
     fn both_columns_have_the_same_placeholders() {
         let (de, en) = tables();
-        assert_eq!(de.len(), 99);
+        // Texts before the palette of the editor (99 300 on).
+        assert_eq!(de.iter().filter(|(id, _)| *id < 99_300).count(), 99);
         assert_eq!(en.len(), de.len());
         for (&(id, de), &(en_id, en)) in de.iter().zip(en) {
             assert_eq!(id, en_id, "same order");

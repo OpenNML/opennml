@@ -8,6 +8,7 @@
 //! - `hold ctrl|shift|none`: modifier keys held from now on, one frame;
 //! - `key NAME`: a key (egui name, e.g. `R`, `Delete`, `Escape`, `Z`) pressed and released with the held modifiers,
 //!   one frame;
+//! - `text WORDS`: the words (joined with spaces) typed into the field with the focus, one frame;
 //! - `frames N`: `N` frames without input;
 //! - `close`: closing the window was requested (as by the close button of the window);
 //! - `shot FILE`: picture of the editor into `FILE` (relative to the folder of the script);
@@ -22,6 +23,7 @@ use opennml_render::{BackendChoice, CAPTURE_FORMAT, headless_device, render_to_i
 use opennml_view::egui_layer::EguiLayer;
 
 use crate::editor::{Action, Editor, Pending};
+use crate::preview::ModelPreview;
 use crate::view::{MapPane, clear, surface, view_options};
 
 const FRAME_MS: f32 = 25.0;
@@ -31,6 +33,7 @@ struct Run {
     device: wgpu::Device,
     queue: wgpu::Queue,
     egui: EguiLayer,
+    preview: ModelPreview,
     size: (u32, u32),
     /// egui time in seconds.
     time: f64,
@@ -99,6 +102,15 @@ impl Run {
         if let Some(pane) = pane.as_mut() {
             pane.advance(&editor.vfs, camera, size, FRAME_MS);
         }
+        let model = editor.chosen_model();
+        self.preview.update(
+            &self.device,
+            &self.queue,
+            &editor.vfs,
+            model.as_deref(),
+            FRAME_MS,
+        );
+        editor.palette.preview = self.preview.texture_for(model.as_deref());
         Ok(quit)
     }
 
@@ -108,8 +120,9 @@ impl Run {
         self.frame(editor, pane, Vec::new())?;
         self.frame(editor, pane, Vec::new())?;
         let (device, queue, size, vfs) = (&self.device, &self.queue, self.size, &editor.vfs);
-        let egui = &mut self.egui;
+        let (egui, preview) = (&mut self.egui, &mut self.preview);
         let img = render_to_image(device, queue, size, CAPTURE_FORMAT, |encoder, view| {
+            preview.render(device, queue, vfs, encoder);
             match pane {
                 Some(pane) => pane.render(device, queue, vfs, encoder, view, size),
                 None => clear(encoder, view),
@@ -132,11 +145,13 @@ pub fn run(
         std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?;
     let folder = path.parent().unwrap_or(Path::new("."));
     let (device, queue, _) = headless_device(backend)?;
-    let egui = EguiLayer::headless(&device, CAPTURE_FORMAT);
+    let mut egui = EguiLayer::headless(&device, CAPTURE_FORMAT);
+    let preview = ModelPreview::new(&device, &mut egui, &view_options(0).language_tag);
     let mut run = Run {
         device,
         queue,
         egui,
+        preview,
         size,
         time: 0.0,
         modifiers: egui::Modifiers::NONE,
@@ -194,6 +209,10 @@ pub fn run(
                 };
                 run.frame(editor, &mut pane, vec![event(true)])?
                     || run.frame(editor, &mut pane, vec![event(false)])?
+            }
+            "text" => {
+                let event = egui::Event::Text(args.join(" "));
+                run.frame(editor, &mut pane, vec![event])?
             }
             "frames" => {
                 let mut quit = false;

@@ -188,6 +188,17 @@ impl EguiLayer {
         output.platform_output
     }
 
+    /// Registers a texture the caller draws into itself (for example a model preview), to be shown with an
+    /// [`egui::Image`]; it stays registered as long as the layer lives.
+    pub fn register_native_texture(
+        &mut self,
+        device: &wgpu::Device,
+        view: &wgpu::TextureView,
+    ) -> egui::TextureId {
+        self.renderer
+            .register_native_texture(device, view, wgpu::FilterMode::Linear)
+    }
+
     /// Paints the last pass over `target` (size in physical pixels).
     pub fn paint(
         &mut self,

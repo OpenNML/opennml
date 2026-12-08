@@ -15,6 +15,7 @@ use opennml_view::camera::{
     toggle_free_camera,
 };
 use opennml_view::map::{MapLoad, MapView};
+use opennml_world::level::START_POINT_GUID;
 
 use crate::editor::{Action, Editor};
 
@@ -48,6 +49,8 @@ pub struct MapPane {
     preview_base: Option<Vec<Affine3A>>,
     /// The Delete key went down while objects were selected: it deletes and does not turn the camera.
     delete_deletes: bool,
+    /// Ground point under the mouse pointer while a palette type is chosen (where a click places it).
+    place_target: Option<Vec3>,
 }
 
 /// Dragging the selection with the left mouse button.
@@ -100,6 +103,7 @@ impl MapPane {
             drag: None,
             preview_base: None,
             delete_deletes: false,
+            place_target: None,
         })
     }
 
@@ -168,6 +172,21 @@ impl MapPane {
         });
         let params = self.params(size);
         let cursor = pos.map(|p| (f64::from(p.x * ppp), f64::from(p.y * ppp)));
+        // Placing a palette type: a click on the ground places it, objects are not selected.
+        self.place_target = None;
+        if editor.placing() && self.drag.is_none() {
+            self.hovered = None;
+            self.place_target = cursor
+                .filter(|_| free)
+                .and_then(|c| self.map.ground_point(&params, c, size));
+            if let Some(press) = press.filter(|_| free) {
+                let at = (f64::from(press.x * ppp), f64::from(press.y * ppp));
+                if let Some(point) = self.map.ground_point(&params, at, size) {
+                    return editor.place_at(point.x, point.z);
+                }
+            }
+            return Vec::new();
+        }
         self.hovered = cursor
             .filter(|_| free && self.drag.is_none())
             .and_then(|c| self.map.hovered(&params, c, size));
@@ -315,6 +334,34 @@ impl MapPane {
                 painter.add(egui::Shape::line(points, stroke));
             }
         };
+        // Start positions are no objects of the scene: a ring with the slot.
+        let start = egui::Stroke::new(2.0, egui::Color32::from_rgb(80, 200, 255));
+        for object in doc.objects().iter().filter(|o| o.guid == START_POINT_GUID) {
+            let center = Vec3::from(object.position);
+            ring(center, start);
+            if let Some(slot) = object.owner {
+                let clip = view_projection * center.extend(1.0);
+                if clip.w > 0.0 {
+                    let ndc = clip.truncate() / clip.w;
+                    painter.text(
+                        egui::pos2(
+                            (ndc.x + 1.0) * 0.5 * size.0 as f32 / ppp,
+                            (1.0 - ndc.y) * 0.5 * size.1 as f32 / ppp,
+                        ),
+                        egui::Align2::CENTER_CENTER,
+                        slot.to_string(),
+                        egui::FontId::proportional(16.0),
+                        start.color,
+                    );
+                }
+            }
+        }
+        if let Some(target) = self.place_target {
+            ring(
+                target,
+                egui::Stroke::new(2.0, egui::Color32::from_rgb(120, 255, 120)),
+            );
+        }
         if let Some(k) = self.hovered {
             let object = &self.map.scene.objects[k];
             ring(
