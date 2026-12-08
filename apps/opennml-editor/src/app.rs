@@ -159,6 +159,11 @@ impl App {
                         pane.toggle_free_camera();
                     }
                 }
+                Action::LookAt([x, z]) => {
+                    if let Some(pane) = &mut self.pane {
+                        pane.look_at(x, z);
+                    }
+                }
                 Action::StartTestPlay(slot) => {
                     if let (Some(shell), Some(egui)) = (&self.shell, &mut self.egui) {
                         let host = Host {

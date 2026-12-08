@@ -126,6 +126,13 @@ den Nebel ausschalten und auf einen anderen Platz wechseln. Beenden Sie die
 Probe, kehren Sie in den Editor zurück, und das Level bleibt, wie es war.
 Das Probespielen startet nicht, solange die Prüfung des Levels Fehler meldet.
 
+Prüfung: F7 (auch im Menü Probespielen) prüft das Level und listet Fehler
+und Warnungen; ein Klick auf einen Befund zeigt das Objekt oder den
+Spielerplatz. Fehler sind, was das Spiel ablehnen würde, etwa ein
+Spielerplatz ohne Startposition; sie sperren das Probespielen, nicht aber
+das Speichern. Warnungen zeigen, was das Spiel weglässt, etwa ein Objekt
+außerhalb der Karte.
+
 
 Entfernen
 ---------

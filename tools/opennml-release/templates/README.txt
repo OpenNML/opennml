@@ -118,6 +118,12 @@ another slot. Ending the test play returns to the editor, and the level stays
 as it was. Test play does not start while the check of the level reports
 errors.
 
+Check: F7 (also in the menu Test play) checks the level and lists errors and
+warnings; a click on a finding shows the object or the player slot. Errors
+are what the game would reject, for example a player slot without start
+position; they block the test play, but not saving. Warnings mark what the
+game leaves out, for example an object outside the map.
+
 
 Removing
 --------

@@ -2537,7 +2537,7 @@ panels and dialogs, after two frames so that the panels show the last change; `o
 | `editor_save` | `name` (optional) | with `name` saved as own level `name` into the user levels folder, without it an own level under its name (an original level: error, it needs a name); the document plus `folder` |
 | `editor_close` | - | like the close button of the window: without unsaved changes the editor quits, otherwise it shows the warning about unsaved changes. `{"quit", ...}` plus the fields of `editor_query` `editor` |
 | `editor_dialog` | `answer`: `save`/`discard`/`cancel` | answers the warning: `save` saves (an original level opens "Save level as") and quits, `discard` quits without saving, `cancel` closes the warning; `cancel` also closes the dialogs "Open level" and "Save level as". Result like `editor_close`; error if no warning is open |
-| `editor_test_start` | `slot` (optional, 0-7), `paused` (default `false`) | starts a test play of the working state (below); `slot` is the player's slot, without it the first human player of the level. The window runs the match in real time; with `paused` it waits at step 0, so that `editor_test_step` counts from there. Result: the report. Error if one runs already or the match cannot start |
+| `editor_test_start` | `slot` (optional, 0-7), `paused` (default `false`) | starts a test play of the working state (below); `slot` is the player's slot, without it the first human player of the level. The window runs the match in real time; with `paused` it waits at step 0, so that `editor_test_step` counts from there. Result: the report. Error if one runs already, the check of the level reports errors (`check` below) or the match cannot start |
 | `editor_test_step` | `steps` (1-20000) | runs the test play exactly `steps` simulation steps without input, also while it is paused (one frame of 50 ms game time per step); the speed of the panel stays. Result: the report |
 | `editor_test_report` | - | the report of the running test play, `{"running": false}` without one |
 | `editor_test_set` | `paused`, `speed` (0-19), `fog_off`, `slot` (0-7) - at least one | settings as in the panel of the test play: pause of the game, game speed, fog of war off, the slot played (an occupied slot: view, selection and commands; its control stays). Result: the report |
@@ -2579,6 +2579,18 @@ in the VFS), `modified`, `undo` and `redo` (the next command in its JSON form or
 | `palette` | `nation` (abbreviation, `none` = types without nation), `category` (prefix), `name` (part, any case), `entry` (`object`, `start_position`, `ambient`), `limit` - all optional | `{"total", "entries"}`: the types that can be placed in palette order (nation, category, name), per type `guid`, `name`, `kind`, `nation`, `category`, `neutral`, `model`, `on_water`, `default_rotation_y`, `random_rotation` |
 | `catalog` | `guid` (object type) | the property catalog of the type: `guid`, `config_file`, `properties` with `guid`, `label`, `kind` (`{"type": "slider", "min", "max"}` or `{"type": "dropdown", "options"}`) and `default` |
 | `properties` | `id` (object) | the properties of the object: per property `guid`, `label`, `kind` (`null` for an entry the catalog does not know), `default`, `value` (`null` = the default applies) |
+| `check` | - | the check of the working state (below), run anew: `errors`, `warnings` (counts) and `findings`, errors first, per finding `severity` (`error`/`warning`), `kind`, `text_id`, `args` (the values in the text), `object` (id or `null`), `slot` (or `null`) and `message` (the text in the language of the editor) |
+
+**Check.** Errors are what the game would reject: the file set goes through the memory layer into the level loader,
+the rules and the start of the match a test play starts (`level_rejected`, `match_rejected`, with the cause), a slot
+taken by several players (`duplicate_slot`) and a slot without start position (`no_start_position`; a level with a
+level script and no start position at all needs none: it starts its players through placed objects and the script,
+as the campaign missions do). Warnings: an object outside the map (`outside_map`, the game does not create it), a type
+the game does not create (`unknown_type`, no entry in `property.ini`), the name of a deleted object that a script of
+the level uses (`deleted_script_name`, deleted since the level was opened) and an object owned by a slot without
+player (`owner_without_player`). Errors block the test play (`editor_test_start` answers with the error `the check of
+the level reports N error(s): ...`), not saving. The surface shows the same check in the panel "Check" (F7), a click
+on a finding selects its object or opens its slot.
 
 **Document commands** (`editor_command`, field `op`; an unknown `op` is an error that names the known ones). They are
 the commands of the editor document, in the JSON form the document defines; the control channel passes them through

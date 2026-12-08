@@ -3,6 +3,7 @@
 //! level itself is the editor document (`opennml_document`); this program is the surface around it.
 
 mod app;
+mod check_panel;
 mod control;
 mod editor;
 mod palette_panel;

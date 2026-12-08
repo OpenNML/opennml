@@ -11,7 +11,7 @@ use opennml_client::game_session::{GameSession, SessionGpu};
 use opennml_client::keys::{InputEvent, KeyCode, MouseButton};
 use opennml_client::ui_layer::{UiLayer, screen_of};
 use opennml_client::vk::{HeldVk, MOUSE_LEFT, MOUSE_MIDDLE, MOUSE_RIGHT, vk_of_layout};
-use opennml_document::{Document, TestPlay, TestPlayKind};
+use opennml_document::{Document, TestPlay, TestPlayError, TestPlayKind};
 use opennml_rda::Vfs;
 use opennml_render::{CAPTURE_FORMAT, UiRenderer};
 use opennml_sim::state::Control;
@@ -671,7 +671,16 @@ pub fn start(
         Err(error) => {
             let cause = format!("{error:#}");
             log::error!("Test play not started: {cause}");
-            editor.status = Some(editor.texts.fill(crate::texts::TEST_NOT_STARTED, &[&cause]));
+            // Blocked by the check: its errors in the language of the editor, and the panel shows all findings.
+            let shown = match error.downcast_ref::<TestPlayError>() {
+                Some(TestPlayError::Blocked(errors)) => {
+                    let shown = editor.blocked_cause(errors);
+                    editor.run_check();
+                    shown
+                }
+                _ => cause.clone(),
+            };
+            editor.status = Some(editor.texts.fill(crate::texts::TEST_NOT_STARTED, &[&shown]));
             Err(cause)
         }
     }

@@ -465,4 +465,114 @@ mod tests {
         );
         assert!(missing.contains("no object"), "{missing}");
     }
+
+    /// An agent reads the check: a map without findings, then the start position of a slot deleted (an error) and
+    /// an object placed for a slot without player (a warning); choosing a finding in the surface shows its object.
+    #[test]
+    fn an_agent_reads_the_check_of_the_working_state() {
+        let dir = tempfile::tempdir().unwrap();
+        let Some(mut editor) = editor(dir.path()) else {
+            return;
+        };
+        ok(
+            &mut editor,
+            json!({"id": 1, "cmd": "editor_open", "level": RIVER}),
+        );
+        let query = json!({"id": 2, "cmd": "editor_query", "query": {"kind": "check"}});
+        let clean = ok(&mut editor, query.clone()).value;
+        assert_eq!(
+            clean,
+            json!({"errors": 0, "warnings": 0, "findings": []}),
+            "{clean}"
+        );
+
+        // The second player loses its start position; an object goes to a slot without player.
+        let players = ok(
+            &mut editor,
+            json!({"id": 3, "cmd": "editor_query", "query": {"kind": "players"}}),
+        )
+        .value;
+        let slots: Vec<i64> = players
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|p| p["slot"].as_i64().unwrap())
+            .collect();
+        let slot = slots[1];
+        let empty = (0..8).find(|s| !slots.contains(s)).unwrap();
+        let starts = ok(
+            &mut editor,
+            json!({"id": 3, "cmd": "editor_query", "query": {"kind": "objects", "guid": 4200}}),
+        )
+        .value;
+        let start = starts["objects"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|o| o["owner"] == slot)
+            .expect("start position of the second player")
+            .clone();
+        ok(
+            &mut editor,
+            json!({"id": 4, "cmd": "editor_command",
+                   "command": {"op": "delete_objects", "objects": [start["id"]]}}),
+        );
+        let palm = ok(
+            &mut editor,
+            json!({"id": 6, "cmd": "editor_query", "query": {"kind": "palette", "entry": "object", "limit": 1}}),
+        )
+        .value["entries"][0]["guid"]
+            .clone();
+        let crate_ = ok(
+            &mut editor,
+            json!({"id": 7, "cmd": "editor_command",
+                   "command": {"op": "place_object", "guid": palm, "x": 1000.0, "z": 1000.0,
+                               "rotation_y": 0.0, "owner": empty}}),
+        )
+        .value["changed"][0]["id"]
+            .clone();
+
+        let check = ok(&mut editor, query).value;
+        assert_eq!(check["errors"], 1, "{check}");
+        let error = &check["findings"][0];
+        assert_eq!(error["severity"], "error");
+        assert_eq!(error["kind"], "no_start_position");
+        assert_eq!(error["slot"], slot);
+        let message = format!("Slot {slot} has no start position.");
+        assert_eq!(error["message"], message.as_str());
+        let warning = check["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|f| f["kind"] == "owner_without_player")
+            .unwrap_or_else(|| panic!("{check}"));
+        assert_eq!(warning["severity"], "warning");
+        assert_eq!(warning["object"], crate_);
+        assert_eq!(warning["slot"], empty);
+
+        // The surface: the check in the panel, a click on the warning selects the object and moves the camera.
+        editor.run_check();
+        let (_, findings) = editor.check.result.clone().unwrap();
+        let chosen = findings
+            .iter()
+            .find(|f| f.kind == opennml_document::FindingKind::OwnerWithoutPlayer)
+            .unwrap();
+        let actions = editor.show_finding(chosen);
+        assert_eq!(actions, [Action::LookAt([1000.0, 1000.0])]);
+        assert_eq!(
+            editor.selection.iter().map(|id| id.0).collect::<Vec<_>>(),
+            [crate_.as_u64().unwrap() as u32]
+        );
+        // A click on the error opens the slot (it has no start position to look at).
+        let missing = findings
+            .iter()
+            .find(|f| f.kind == opennml_document::FindingKind::NoStartPosition)
+            .unwrap();
+        assert!(editor.show_finding(missing).is_empty());
+        assert_eq!(editor.players.reveal, Some(slot as i32));
+        assert_eq!(
+            editor.blocked_cause(&findings[..1]),
+            format!("the check of the level reports errors (1): {message}")
+        );
+    }
 }

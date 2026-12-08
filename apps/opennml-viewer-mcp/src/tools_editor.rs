@@ -71,8 +71,9 @@ pub struct EditorQueryParams {
     /// 1 AI, 2 passive AI, resources, start_position), {"kind": "level_defaults"} (resources, season),
     /// {"kind": "palette", "nation": "SPA", "category": "...", "name": "palme", "entry": "object", "limit": 200}
     /// (types to place; without limit at most 200), {"kind": "catalog", "guid": 1001} (properties of a type),
-    /// {"kind": "properties", "id": 3} (properties of an object). An unknown kind is an error that names all kinds
-    /// the editor knows.
+    /// {"kind": "properties", "id": 3} (properties of an object), {"kind": "check"} (the check of the working state:
+    /// errors, warnings, findings with severity, kind, args, object, slot and message; errors block the test play).
+    /// An unknown kind is an error that names all kinds the editor knows.
     pub query: Value,
 }
 

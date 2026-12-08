@@ -1143,7 +1143,7 @@ impl ViewerServer {
     }
 
     #[tool(
-        description = "Queries the editor: query = {\"kind\": ...} with editor (surface: title, dialog, status, selection, camera_target = point the game camera looks at), document (origin, modified, undo/redo, counts, files), objects (filters ids, guid, area [x0, z0, x1, z1], limit; default limit 200; total = number found), players (with resources and start_position), level_defaults (resources, season), palette (types to place: filters nation, category, name, entry object/start_position/ambient, limit; default limit 200), catalog (guid: properties of a type with kind, range or options and default) or properties (id: properties of an object with default and value). Further kinds pass through to the editor; an unknown kind is an error that lists the kinds the editor knows. Result as JSON."
+        description = "Queries the editor: query = {\"kind\": ...} with editor (surface: title, dialog, status, selection, camera_target = point the game camera looks at), document (origin, modified, undo/redo, counts, files), objects (filters ids, guid, area [x0, z0, x1, z1], limit; default limit 200; total = number found), players (with resources and start_position), level_defaults (resources, season), palette (types to place: filters nation, category, name, entry object/start_position/ambient, limit; default limit 200), catalog (guid: properties of a type with kind, range or options and default), properties (id: properties of an object with default and value) or check (the check of the working state: errors and warnings with kind, object or slot and message; errors block the test play). Further kinds pass through to the editor; an unknown kind is an error that lists the kinds the editor knows. Result as JSON."
     )]
     async fn editor_query(
         &self,
@@ -1234,7 +1234,7 @@ impl ViewerServer {
     }
 
     #[tool(
-        description = "Starts a test play of the level as it is in the editor, without saving: the match loads the working state through the memory layer like a match from a file and runs embedded in the editor window with the game UI. slot = the player's slot (default: the first human player); the other slots follow their type. A map plays in free play without its level script, a scenario (level script with victory or defeat) like a campaign level with its script. The window runs the match in real time; paused = true starts it paused at step 0, so that editor_test_step gives exactly the steps asked for. Result: the report as editor_test_report."
+        description = "Starts a test play of the level as it is in the editor, without saving: the match loads the working state through the memory layer like a match from a file and runs embedded in the editor window with the game UI. slot = the player's slot (default: the first human player); the other slots follow their type. A map plays in free play without its level script, a scenario (level script with victory or defeat) like a campaign level with its script. The window runs the match in real time; paused = true starts it paused at step 0, so that editor_test_step gives exactly the steps asked for. Errors of the check of the level (editor_query check) block it: the error names them. Result: the report as editor_test_report."
     )]
     async fn editor_test_start(
         &self,
