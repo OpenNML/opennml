@@ -19,12 +19,26 @@ pub fn normalize_path(path: &str) -> String {
         .to_lowercase()
 }
 
-/// All archives of an installation plus loose files in the game directory.
+/// First segment of the virtual paths of the user levels folder ([`Vfs::mount_user_levels`]): the file
+/// `<folder>/<level>/<file>` has the path `userlevels:/<level>/<file>`. A `:` never occurs in a path of the
+/// installation, so the prefix covers no original file.
+pub const USER_LEVELS_ROOT: &str = "userlevels:";
+
+/// Normalized path of the `.lvl` of the own level with base name `base` in the user levels folder:
+/// `userlevels:/<base>/<base>.lvl`. The other files of the level (`.wld`, `.hlm`, `.tlm`, scripts) lie next to it,
+/// so the level loads like an original level.
+pub fn user_level_path(base: &str) -> String {
+    normalize_path(&format!("{USER_LEVELS_ROOT}/{base}/{base}.lvl"))
+}
+
+/// All archives of an installation plus loose files in the game directory, the user levels folder and the
+/// memory layer.
 ///
 /// Rules as in the original (`docs/formats/rda.md`): archives `nml0.rda`, `nml1.rda`, ... are
 /// loaded in ascending order up to the first missing number, a later archive overrides
 /// earlier entries with the same path, and a loose file on disk takes precedence over all
-/// archives.
+/// archives. Additions of the reimplementation: the user levels folder lies under its own prefix
+/// ([`USER_LEVELS_ROOT`]) beside them, and the memory layer lies above everything. Nothing is ever written.
 #[derive(Debug, Clone)]
 pub struct Vfs {
     archives: Vec<Archive>,
@@ -32,6 +46,11 @@ pub struct Vfs {
     /// Loose files in the game directory (normalized path -> file), read once when opening;
     /// empty for [`Vfs::from_archives`].
     loose: BTreeMap<String, PathBuf>,
+    /// Folder mounted under [`USER_LEVELS_ROOT`] ([`Vfs::mount_user_levels`]); looked up on every access.
+    user_levels: Option<PathBuf>,
+    /// Memory layer: files held in memory (normalized path -> bytes), above all other layers. Each value of the
+    /// VFS has its own; a clone copies the map and shares the bytes.
+    memory: BTreeMap<String, Arc<[u8]>>,
     /// Set in clones made by [`Vfs::recording`]: every [`Vfs::read`] is noted in each of them (a recording of a
     /// recording notes in both logs).
     logs: Vec<ReadLog>,
@@ -131,6 +150,8 @@ impl Vfs {
             archives,
             index,
             loose: BTreeMap::new(),
+            user_levels: None,
+            memory: BTreeMap::new(),
             logs: Vec::new(),
         }
     }
@@ -163,13 +184,49 @@ impl Vfs {
         self.loose.get(&normalize_path(path)).cloned()
     }
 
-    /// Does the file exist, loose or in an archive?
+    /// Does the file exist in one of the layers (memory, user levels folder, loose or archive)?
     pub fn exists(&self, path: &str) -> bool {
         let key = normalize_path(path);
-        self.loose.contains_key(&key) || self.index.contains_key(&key)
+        if self.memory.contains_key(&key) {
+            return true;
+        }
+        match user_levels_rest(&key) {
+            Some(rest) => self.user_level_file(rest).is_some(),
+            None => self.loose.contains_key(&key) || self.index.contains_key(&key),
+        }
     }
 
-    /// Reads a file: first loose from disk, otherwise from the effective archive.
+    /// Mounts the folder `dir` (the user's own levels, one subfolder per level) under [`USER_LEVELS_ROOT`],
+    /// replacing an earlier mount. The folder need not exist; it is looked up on every access (case-insensitive
+    /// per path segment), so levels copied in or saved later are found. Paths that would leave the folder (`..`)
+    /// find nothing.
+    pub fn mount_user_levels(&mut self, dir: impl Into<PathBuf>) {
+        self.user_levels = Some(dir.into());
+    }
+
+    /// The folder mounted with [`Vfs::mount_user_levels`].
+    pub fn user_levels_dir(&self) -> Option<&Path> {
+        self.user_levels.as_deref()
+    }
+
+    /// Puts a file into the memory layer (added or replaced). It covers a file of the same path in every other
+    /// layer and is read like one; nothing is written to disk.
+    pub fn insert_memory_file(&mut self, path: &str, bytes: impl Into<Arc<[u8]>>) {
+        self.memory.insert(normalize_path(path), bytes.into());
+    }
+
+    /// Removes a file from the memory layer; `false` if there was none. A covered file is visible again.
+    pub fn remove_memory_file(&mut self, path: &str) -> bool {
+        self.memory.remove(&normalize_path(path)).is_some()
+    }
+
+    /// Empties the memory layer.
+    pub fn clear_memory_files(&mut self) {
+        self.memory.clear();
+    }
+
+    /// Reads a file: first from the memory layer, then a path under [`USER_LEVELS_ROOT`] only from the user levels
+    /// folder, any other path loose from disk, otherwise from the effective archive.
     pub fn read(&self, path: &str) -> Result<Vec<u8>, RdaError> {
         let result = self.read_unrecorded(path);
         if !self.logs.is_empty() {
@@ -213,7 +270,39 @@ impl Vfs {
         vfs
     }
 
+    /// File on disk for the part `rest` of a path under [`USER_LEVELS_ROOT`]: per segment the entry of the folder
+    /// whose lowercase name equals the segment (the smallest path if several differ only in case), the last one a
+    /// file. `..` and `.` never match an entry.
+    fn user_level_file(&self, rest: &str) -> Option<PathBuf> {
+        let mut current = self.user_levels.clone()?;
+        let segments: Vec<&str> = rest.split('/').collect();
+        for (i, segment) in segments.iter().enumerate() {
+            let last = i + 1 == segments.len();
+            current = std::fs::read_dir(&current)
+                .ok()?
+                .flatten()
+                .filter(|item| item.file_name().to_string_lossy().to_lowercase() == *segment)
+                .map(|item| item.path())
+                .filter(|path| {
+                    std::fs::metadata(path)
+                        .is_ok_and(|m| if last { m.is_file() } else { m.is_dir() })
+                })
+                .min()?;
+        }
+        Some(current)
+    }
+
     fn read_unrecorded(&self, path: &str) -> Result<Vec<u8>, RdaError> {
+        let key = normalize_path(path);
+        if let Some(bytes) = self.memory.get(&key) {
+            return Ok(bytes.to_vec());
+        }
+        if let Some(rest) = user_levels_rest(&key) {
+            let file = self
+                .user_level_file(rest)
+                .ok_or_else(|| RdaError::NotFound(path.to_string()))?;
+            return std::fs::read(&file).map_err(|source| RdaError::Io { path: file, source });
+        }
         if let Some(file) = self.loose_file(path) {
             return std::fs::read(&file).map_err(|source| RdaError::Io { path: file, source });
         }
@@ -230,6 +319,12 @@ impl Vfs {
             (archive, &archive.entries()[ei])
         })
     }
+}
+
+/// The part after `userlevels:/` of a normalized path, `None` for a path outside the user levels folder (or the
+/// bare root).
+fn user_levels_rest(key: &str) -> Option<&str> {
+    key.strip_prefix(USER_LEVELS_ROOT)?.strip_prefix('/')
 }
 
 /// Reads all files under `dir` recursively (key: normalized path relative to `dir`).
@@ -599,6 +694,151 @@ mod tests {
             assert_eq!(copy.read(path).unwrap(), vfs.read(path).unwrap());
         }
         assert_eq!(copy.len(), vfs.len());
+    }
+
+    #[test]
+    fn memory_file_covers_archive_and_loose_file() {
+        let (dir, _) = two_files();
+        std::fs::create_dir(dir.path().join("Data")).unwrap();
+        std::fs::write(dir.path().join("Data").join("A.TXT"), b"loose a").unwrap();
+        let mut vfs = Vfs::open_game_dir(dir.path()).unwrap();
+        vfs.insert_memory_file(r".\Data\A.txt", b"memory a".to_vec());
+        vfs.insert_memory_file("data/b.txt", b"memory b".to_vec());
+        vfs.insert_memory_file("Test/New.LVL", b"new".to_vec());
+        assert_eq!(vfs.read("data/a.txt").unwrap(), b"memory a");
+        assert_eq!(vfs.read("DATA/B.TXT").unwrap(), b"memory b");
+        assert_eq!(vfs.read("test/new.lvl").unwrap(), b"new");
+        assert!(vfs.exists("test/new.lvl"));
+
+        assert!(vfs.remove_memory_file("data/a.txt"));
+        assert!(!vfs.remove_memory_file("data/a.txt"));
+        assert_eq!(vfs.read("data/a.txt").unwrap(), b"loose a");
+        vfs.clear_memory_files();
+        assert_eq!(vfs.read("data/b.txt").unwrap(), b"beta");
+        assert!(!vfs.exists("test/new.lvl"));
+    }
+
+    #[test]
+    fn memory_files_belong_to_their_vfs_value() {
+        let (_dir, vfs) = two_files();
+        let mut changed = vfs.clone();
+        changed.insert_memory_file("data/a.txt", b"memory".to_vec());
+        let copy = changed.clone();
+        changed.insert_memory_file("data/a.txt", b"later".to_vec());
+        assert_eq!(vfs.read("data/a.txt").unwrap(), b"alpha");
+        assert_eq!(copy.read("data/a.txt").unwrap(), b"memory");
+        assert_eq!(changed.read("data/a.txt").unwrap(), b"later");
+    }
+
+    /// Installation with `data/a.txt` and `data/b.txt` plus a user folder whose `levels` holds the level `Mine`
+    /// (`.lvl` and a dialog script), mounted.
+    struct UserLevels {
+        game: tempfile::TempDir,
+        user: tempfile::TempDir,
+        vfs: Vfs,
+    }
+
+    impl UserLevels {
+        fn levels(&self) -> PathBuf {
+            self.user.path().join("levels")
+        }
+    }
+
+    fn with_user_levels() -> UserLevels {
+        let (game, mut vfs) = two_files();
+        let user = tempfile::tempdir().unwrap();
+        let mine = user.path().join("levels").join("Mine");
+        std::fs::create_dir_all(&mine).unwrap();
+        std::fs::write(mine.join("Mine.LVL"), b"own level").unwrap();
+        std::fs::write(mine.join("dialog1.abl"), b"own dialog").unwrap();
+        vfs.mount_user_levels(user.path().join("levels"));
+        UserLevels { game, user, vfs }
+    }
+
+    #[test]
+    fn user_levels_prefix_reads_files_of_the_user_folder() {
+        let u = with_user_levels();
+        let (levels, vfs) = (u.levels(), &u.vfs);
+        assert_eq!(user_level_path("Mine"), "userlevels:/mine/mine.lvl");
+        assert_eq!(vfs.read(&user_level_path("Mine")).unwrap(), b"own level");
+        assert_eq!(
+            vfs.read(r"USERLEVELS:\mine\Dialog1.ABL").unwrap(),
+            b"own dialog"
+        );
+        assert!(vfs.exists("userlevels:/mine/mine.lvl"));
+        assert!(!vfs.exists("userlevels:/mine"));
+        assert!(!vfs.exists("userlevels:/mine/absent.abl"));
+        assert!(matches!(
+            vfs.read("userlevels:/mine/absent.abl"),
+            Err(RdaError::NotFound(_))
+        ));
+        assert_eq!(vfs.user_levels_dir(), Some(levels.as_path()));
+
+        // A level copied in later is found without mounting again.
+        let later = levels.join("later");
+        std::fs::create_dir(&later).unwrap();
+        std::fs::write(later.join("later.lvl"), b"later").unwrap();
+        assert_eq!(vfs.read(&user_level_path("later")).unwrap(), b"later");
+    }
+
+    #[test]
+    fn user_levels_prefix_leaves_original_paths_alone() {
+        let u = with_user_levels();
+        let vfs = &u.vfs;
+        let data = u.levels().join("data");
+        std::fs::create_dir(&data).unwrap();
+        std::fs::write(data.join("a.txt"), b"user a").unwrap();
+        assert_eq!(vfs.read("data/a.txt").unwrap(), b"alpha");
+        assert_eq!(vfs.read("userlevels:/data/a.txt").unwrap(), b"user a");
+        assert_eq!(vfs.len(), 2, "the archive index is unchanged");
+        assert!(vfs.files().all(|(_, e)| !e.path.contains("userlevels")));
+        assert!(vfs.overriding_loose_files().is_empty());
+    }
+
+    #[test]
+    fn user_levels_prefix_stays_inside_the_user_folder() {
+        let u = with_user_levels();
+        let vfs = &u.vfs;
+        std::fs::write(u.user.path().join("outside.txt"), b"x").unwrap();
+        assert!(vfs.read("userlevels:/../outside.txt").is_err());
+        assert!(vfs.read("userlevels:/mine/../mine/mine.lvl").is_err());
+        assert!(!vfs.exists("userlevels:/../outside.txt"));
+        // Without a mount the prefix finds nothing.
+        let unmounted = Vfs::open_game_dir(u.game.path()).unwrap();
+        assert!(unmounted.user_levels_dir().is_none());
+        assert!(!unmounted.exists(&user_level_path("mine")));
+        assert!(unmounted.read(&user_level_path("mine")).is_err());
+    }
+
+    #[test]
+    fn memory_file_covers_user_level_file() {
+        let mut u = with_user_levels();
+        let vfs = &mut u.vfs;
+        vfs.insert_memory_file("userlevels:/mine/mine.lvl", b"in memory".to_vec());
+        assert_eq!(vfs.read(&user_level_path("mine")).unwrap(), b"in memory");
+    }
+
+    #[test]
+    fn recording_notes_reads_from_memory_and_user_folder() {
+        let mut u = with_user_levels();
+        let vfs = &mut u.vfs;
+        vfs.insert_memory_file("data/a.txt", b"memory".to_vec());
+        let (rec, log) = vfs.recording();
+        rec.read("data/a.txt").unwrap();
+        rec.read(&user_level_path("mine")).unwrap();
+        assert_eq!(
+            log.take(),
+            [
+                ReadEntry {
+                    path: "data/a.txt".into(),
+                    hash: Some(fnv1a64(b"memory")),
+                },
+                ReadEntry {
+                    path: "userlevels:/mine/mine.lvl".into(),
+                    hash: Some(fnv1a64(b"own level")),
+                },
+            ]
+        );
     }
 
     #[test]
