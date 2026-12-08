@@ -1,5 +1,6 @@
 //! The document of one opened level: files in their file models, the file set, saving.
 
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -114,6 +115,10 @@ pub struct Document {
     palette: Palette,
     /// Properties of the object types (game data; read, not part of the file set).
     catalog: Arc<PropertyCatalog>,
+    /// Type data of the game (`property.ini`, `translate.ini`): which types the game creates.
+    types: Arc<ObjectTypes>,
+    /// Script names of the objects when the document was opened (the check finds deleted ones).
+    opened_script_names: BTreeSet<String>,
     /// Id of every object of the `.wld`, in file order.
     ids: Vec<ObjectId>,
     /// Executed commands for undo and redo.
@@ -146,11 +151,12 @@ impl Document {
         let project_text = decode_cp1252(&read(&project_path)?);
         let project =
             parse_project(&project_text).with_context(|| format!("parsing {project_path}"))?;
+        let types = Arc::new(ObjectTypes::load(vfs));
         let palette = Palette::new(
             &project,
             &parse_object_folders(&project_text)
                 .with_context(|| format!("parsing {project_path}"))?,
-            &ObjectTypes::load(vfs),
+            &types,
         );
         let wld_path = format!("{base}.wld");
         let wld = WldFile::parse(&read(&wld_path)?);
@@ -176,7 +182,7 @@ impl Document {
                 dialogs.push((name, bytes));
             }
         }
-        Ok(Self {
+        let mut doc = Self {
             origin: origin.clone(),
             lvl,
             hlm,
@@ -188,12 +194,16 @@ impl Document {
             terrain,
             palette,
             catalog: Arc::new(PropertyCatalog::load(vfs, &project_path)),
+            types,
+            opened_script_names: BTreeSet::new(),
             ids: (0..wld.object_count() as u32).map(ObjectId).collect(),
             history: History::new(wld.object_count() as u32),
             wld,
             revision: 0,
             saved_revision: 0,
-        })
+        };
+        doc.opened_script_names = doc.script_names();
+        Ok(doc)
     }
 
     /// Where the document was opened from (after saving: the own level it was saved as).
@@ -244,6 +254,31 @@ impl Document {
         self.level_script.as_deref()
     }
 
+    /// Bytes of the level script and of the dialog scripts.
+    pub(crate) fn scripts(&self) -> impl Iterator<Item = &[u8]> {
+        self.level_script
+            .as_deref()
+            .into_iter()
+            .chain(self.dialogs.iter().map(|(_, bytes)| bytes.as_slice()))
+    }
+
+    /// Script names of the objects when the document was opened.
+    pub(crate) fn opened_script_names(&self) -> &BTreeSet<String> {
+        &self.opened_script_names
+    }
+
+    /// Does the game create objects of type `guid`: has it (or has every part a rider translates to) an entry in
+    /// `property.ini`? `GameWorld_CreateObject` creates nothing otherwise.
+    pub(crate) fn creates(&self, guid: u32) -> bool {
+        !self.types.parts(guid).is_empty()
+    }
+
+    /// Width and depth of the map in world units.
+    pub(crate) fn map_size(&self) -> (f32, f32) {
+        let params = &self.terrain.params;
+        (params.width(), params.depth())
+    }
+
     /// The players of the level in file order.
     pub fn players(&self) -> Vec<PlayerInfo> {
         // Checked when opening; the file model only changes through its own setters.
@@ -270,6 +305,12 @@ impl Document {
     /// Are there changes that have not been saved?
     pub fn is_modified(&self) -> bool {
         self.revision != self.saved_revision
+    }
+
+    /// Revision of the state: every executed command gives a new one, undo and redo return to the revision of their
+    /// state (for results that belong to one state, like the findings of the check).
+    pub fn revision(&self) -> u64 {
+        self.revision
     }
 
     /// Name of the own level the document is (`None` for an original level).

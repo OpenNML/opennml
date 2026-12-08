@@ -1,0 +1,123 @@
+//! The check of the level on the shipped levels: no original level has errors (the game loads every one and starts a
+//! match on it), and errors that only real game data can show - the start of a match rejecting a level script, a map
+//! losing a start position - block the test play. Checks the first installation and, if set, the second one
+//! (`NML_GAME_DIR_SECOND`).
+
+use std::collections::BTreeSet;
+use std::path::PathBuf;
+
+use opennml_document::{Command, Document, Finding, FindingKind, Origin, Severity, TestPlayError};
+use opennml_rda::Vfs;
+use opennml_rda::testutil::corpus_game_dir;
+use opennml_world::level::level_paths;
+
+const RIVER: &str = "data/levels/multiplayer/[2players]-tintebariver.lvl";
+const MISSION: &str = "data/levels/kampagne1/kamp1-1/kamp1-1.lvl";
+
+fn installations() -> Vec<PathBuf> {
+    let second = std::env::var_os("NML_GAME_DIR_SECOND")
+        .map(PathBuf::from)
+        .filter(|dir| dir.is_dir());
+    corpus_game_dir().into_iter().chain(second).collect()
+}
+
+fn errors(findings: &[Finding]) -> Vec<&Finding> {
+    findings
+        .iter()
+        .filter(|f| f.severity == Severity::Error)
+        .collect()
+}
+
+#[test]
+fn no_original_level_has_errors() {
+    for dir in installations() {
+        let vfs = Vfs::open_game_dir(&dir).unwrap();
+        let mut levels = 0;
+        let mut unknown_types = BTreeSet::new();
+        let mut unknown_objects = 0;
+        for lvl in level_paths(&vfs) {
+            let doc = Document::open(&vfs, &Origin::Original(lvl.clone())).unwrap();
+            let findings = doc.check(&vfs);
+            assert!(errors(&findings).is_empty(), "{lvl}: {findings:#?}");
+            // The only warnings: objects of the project types 0 (barrel) and 1 (rock), which have no entry in
+            // `property.ini` - the game leaves them out.
+            for finding in &findings {
+                assert_eq!(finding.kind, FindingKind::UnknownType, "{lvl}: {finding:?}");
+                unknown_types.insert(finding.args[2].clone());
+                unknown_objects += 1;
+            }
+            levels += 1;
+        }
+        assert_eq!(levels, 55, "{}", dir.display());
+        assert_eq!(
+            unknown_types,
+            BTreeSet::from(["0".to_string(), "1".to_string()]),
+            "{}",
+            dir.display()
+        );
+        assert_eq!(
+            unknown_objects,
+            67,
+            "{}: 20 barrels, 47 rocks",
+            dir.display()
+        );
+    }
+}
+
+#[test]
+fn a_level_script_the_match_rejects_blocks_the_test_play() {
+    for dir in installations() {
+        let mut vfs = Vfs::open_game_dir(&dir).unwrap();
+        // Victory (13), then "halt AI" of slot 9 (beyond the slots): the rules load the level, the start of the
+        // match with the level script rejects it.
+        vfs.insert_memory_file(
+            "data/levels/kampagne1/kamp1-1/kamp1-1.abl",
+            b"{\r\n[BESCHREIBUNG=s]\r\n[AKTION=n13;0:Zahl]\r\n[AKTION=n37;9:Spieler]\r\n}\r\n"
+                .to_vec(),
+        );
+        let doc = Document::open(&vfs, &Origin::Original(MISSION.into())).unwrap();
+        let findings = doc.check(&vfs);
+        let errors = errors(&findings);
+        assert_eq!(errors.len(), 1, "{}: {findings:#?}", dir.display());
+        assert_eq!(errors[0].kind, FindingKind::MatchRejected);
+        assert!(
+            errors[0].args[0].contains("kamp1-1.abl"),
+            "the cause names the script: {:?}",
+            errors[0].args
+        );
+        assert!(matches!(
+            doc.test_play(&vfs, None),
+            Err(TestPlayError::Blocked(blocking)) if blocking.len() == 1
+        ));
+    }
+}
+
+#[test]
+fn a_map_slot_without_start_position_blocks_the_test_play_until_it_has_one() {
+    for dir in installations() {
+        let vfs = Vfs::open_game_dir(&dir).unwrap();
+        let mut doc = Document::open(&vfs, &Origin::Original(RIVER.into())).unwrap();
+        let slot = doc.players()[1].slot;
+        let start = doc
+            .objects()
+            .into_iter()
+            .rev()
+            .find(|o| o.guid == 4200 && o.owner == Some(slot))
+            .unwrap();
+        doc.execute(Command::delete_objects([start.id])).unwrap();
+
+        let findings = doc.check(&vfs);
+        let found = errors(&findings);
+        assert_eq!(found.len(), 1, "{}: {findings:#?}", dir.display());
+        assert_eq!(found[0].kind, FindingKind::NoStartPosition);
+        assert_eq!(found[0].slot, Some(slot));
+        let blocked = doc.test_play(&vfs, None).unwrap_err();
+        assert!(matches!(blocked, TestPlayError::Blocked(_)));
+
+        let [x, _, z] = start.position;
+        doc.execute(Command::SetStartPosition { slot, x, z })
+            .unwrap();
+        assert!(errors(&doc.check(&vfs)).is_empty());
+        assert!(doc.test_play(&vfs, None).is_ok());
+    }
+}

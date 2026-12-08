@@ -159,6 +159,11 @@ impl App {
                         pane.toggle_free_camera();
                     }
                 }
+                Action::LookAt([x, z]) => {
+                    if let Some(pane) = &mut self.pane {
+                        pane.look_at(x, z);
+                    }
+                }
                 Action::StartTestPlay(slot) => {
                     if let (Some(shell), Some(egui)) = (&self.shell, &mut self.egui) {
                         let host = Host {
@@ -209,7 +214,11 @@ impl App {
             let gpu = &shell.gpu;
             let size = gpu.size();
             egui.run_ui(&shell.window, &gpu.device, &gpu.queue, now_ms, |ui| {
-                (actions, input) = surface(ui, editor, pane.as_mut(), test.as_mut(), size);
+                // egui may run several passes in one frame (a pass that changed the layout is discarded): the
+                // actions of every pass count, the camera input of the last.
+                let (pass, pass_input) = surface(ui, editor, pane.as_mut(), test.as_mut(), size);
+                actions.extend(pass);
+                input = pass_input;
             });
         }
         self.apply(event_loop, actions);

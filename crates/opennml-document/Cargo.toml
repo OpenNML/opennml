@@ -10,6 +10,7 @@ opennml-rda.workspace = true
 opennml-formats.workspace = true
 opennml-world.workspace = true
 opennml-sim.workspace = true
+opennml-ui.workspace = true
 anyhow.workspace = true
 serde.workspace = true
 thiserror.workspace = true

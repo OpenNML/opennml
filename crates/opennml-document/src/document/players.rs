@@ -52,7 +52,7 @@ impl Document {
     }
 
     /// Position of the start position of `slot`: the last start position object it owns (the one the game uses).
-    pub(super) fn start_position(&self, slot: i32) -> Option<[f32; 3]> {
+    pub(crate) fn start_position(&self, slot: i32) -> Option<[f32; 3]> {
         let index = self.start_position_index(slot)?;
         self.wld.object(index).ok().map(|o| o.position)
     }

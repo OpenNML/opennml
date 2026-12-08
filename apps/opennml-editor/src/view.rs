@@ -425,6 +425,17 @@ impl MapPane {
         toggle_free_camera(&mut self.map.free, &self.map.camera);
     }
 
+    /// Moves the game camera to look at the ground point `(x, z)` (distance and angles stay); the free camera, if
+    /// active, starts anew from there.
+    pub fn look_at(&mut self, x: f32, z: f32) {
+        let map = &mut self.map;
+        map.camera.move_to_keeping_offset(x, z, &map.scene.terrain);
+        if map.free.is_some() {
+            map.free = None;
+            toggle_free_camera(&mut map.free, &map.camera);
+        }
+    }
+
     /// Camera inputs of a frame from egui: keys only if no text field has the focus, mouse wheel and look only if
     /// the pointer is over the map (not over a panel or dialog). The Delete key turns the game camera (as in the
     /// viewer) unless it went down while objects were selected (`selected`, before the pass): then it deletes them.

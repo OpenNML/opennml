@@ -1,11 +1,15 @@
 //! Surface of the test play: the menu entries to start it (with the slot to play), and while it runs its panel
 //! (kind, slot switch, pause, game speed, fog off, steps, checksum, end) beside the picture of the match.
 
+use opennml_document::Severity;
+
+use crate::check_panel::ids;
 use crate::editor::{Action, Editor};
 use crate::test_play::TestAction;
 use crate::texts;
 
-/// Entries of the menu "Test play": start (F5) and the slot to play.
+/// Entries of the menu "Test play": start (F5), the check of the level (F7; the number of its errors if they block
+/// the test play) and the slot to play.
 pub fn start_menu(editor: &mut Editor, ui: &mut egui::Ui) -> Vec<Action> {
     let t = editor.texts;
     let mut actions = Vec::new();
@@ -31,6 +35,27 @@ pub fn start_menu(editor: &mut Editor, ui: &mut egui::Ui) -> Vec<Action> {
     if ui.add(start).clicked() {
         actions.push(Action::StartTestPlay(editor.test_slot));
         ui.close();
+    }
+    let check = egui::Button::new(t.get(ids::CHECK_LEVEL)).shortcut_text("F7");
+    if ui.add(check).clicked() {
+        editor.run_check();
+        ui.close();
+    }
+    // A check of this state with errors: they block the test play.
+    let counts = editor
+        .doc
+        .as_ref()
+        .and_then(|doc| editor.check.current(doc))
+        .map(|findings| {
+            let errors = findings
+                .iter()
+                .filter(|f| f.severity == Severity::Error)
+                .count();
+            (errors, findings.len() - errors)
+        });
+    if let Some((errors, warnings)) = counts.filter(|&(errors, _)| errors > 0) {
+        let counts = t.fill(ids::COUNTS, &[&errors.to_string(), &warnings.to_string()]);
+        ui.colored_label(ui.visuals().error_fg_color, counts);
     }
     ui.separator();
     ui.label(t.get(texts::PLAY_AS));

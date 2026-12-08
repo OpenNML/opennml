@@ -9,6 +9,7 @@ use opennml_document::{Command, Document, ObjectId, Origin};
 use opennml_rda::Vfs;
 use opennml_world::level::level_paths;
 
+use crate::check_panel::CheckPanel;
 use crate::players::{self, PlayersPanel, PlayersView};
 use crate::test_play::{TestAction, TestStatus};
 use crate::texts::{self, Texts};
@@ -17,7 +18,7 @@ use crate::texts::{self, Texts};
 pub const ROTATE_STEP: f32 = 15.0;
 
 /// What the host does after a pass.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Action {
     /// A new document is open (or the document was saved under a new name): rebuild the map view.
     Reload,
@@ -25,6 +26,8 @@ pub enum Action {
     ObjectsChanged,
     /// Switch between the game camera and the free camera.
     ToggleFreeCamera,
+    /// Move the game camera to look at the ground point `[x, z]` (a finding of the check was chosen).
+    LookAt([f32; 2]),
     /// Start a test play of the working state with the player on the slot (`None`: the first human player).
     StartTestPlay(Option<u8>),
     /// Pause, speed, fog, slot or end of the running test play.
@@ -88,6 +91,8 @@ pub struct Editor {
     pub test_slot: Option<u8>,
     /// Where the picture of the test play lies in the last pass (points), and its size in pixels.
     pub test_area: Option<(egui::Rect, (u32, u32))>,
+    /// The panel of the check and its findings.
+    pub check: CheckPanel,
 }
 
 impl Editor {
@@ -113,6 +118,7 @@ impl Editor {
             test: None,
             test_slot: None,
             test_area: None,
+            check: CheckPanel::default(),
         }
     }
 
@@ -126,6 +132,7 @@ impl Editor {
                 self.players = PlayersPanel::default();
                 self.test_slot = None;
                 self.status = None;
+                self.check.result = None;
                 Ok(())
             }
             Err(error) => {
@@ -375,6 +382,7 @@ impl Editor {
         actions.extend(self.shortcuts(ui.ctx()));
         actions.extend(self.menu(ui));
         self.status_line(ui);
+        actions.extend(crate::check_panel::panel(self, ui));
         actions.extend(self.level_panel(ui));
         self.palette_panel(ui);
         actions.extend(crate::properties::panel(self, ui));
@@ -387,7 +395,7 @@ impl Editor {
         actions
     }
 
-    /// Ctrl+O, Ctrl+S, Ctrl+Shift+S, F2 (not while a dialog is open).
+    /// Ctrl+O, Ctrl+S, Ctrl+Shift+S, F2, F5 (test play), F7 (check) (not while a dialog is open).
     fn shortcuts(&mut self, ctx: &egui::Context) -> Vec<Action> {
         use egui::{Key, KeyboardShortcut, Modifiers};
         if self.open_dialog.is_some() || self.save_as.is_some() || self.unsaved.is_some() {
@@ -418,6 +426,9 @@ impl Editor {
         }
         if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::F5)) && self.doc.is_some() {
             actions.push(Action::StartTestPlay(self.test_slot));
+        }
+        if ctx.input_mut(|i| i.consume_key(Modifiers::NONE, Key::F7)) && self.doc.is_some() {
+            self.run_check();
         }
         actions.extend(self.edit_shortcuts(ctx));
         actions
@@ -520,6 +531,13 @@ impl Editor {
                     {
                         actions.push(Action::ToggleFreeCamera);
                     }
+                    ui.add_enabled(
+                        enabled,
+                        egui::Checkbox::new(
+                            &mut self.check.shown,
+                            t.get(crate::check_panel::ids::CHECK),
+                        ),
+                    );
                 });
             });
         });

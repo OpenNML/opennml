@@ -12,7 +12,8 @@
 //! - `frames N`: `N` frames without input;
 //! - `close`: closing the window was requested (as by the close button of the window);
 //! - `shot FILE`: picture of the editor into `FILE` (relative to the folder of the script);
-//! - `state`: logs title, selection and objects of the document, the players and the level defaults.
+//! - `state`: logs title, selection and objects of the document, the players, the level defaults, the status line and
+//!   the findings of the last check.
 //!
 //! A frame lasts 25 ms.
 
@@ -83,7 +84,10 @@ impl Run {
         let mut result = (Vec::new(), Default::default());
         let test = &mut self.test;
         self.egui.run_input(&self.device, &self.queue, input, |ui| {
-            result = surface(ui, editor, pane.as_mut(), test.as_mut(), size);
+            // Several passes in one frame (a discarded pass): the actions of every pass count.
+            let (actions, camera) = surface(ui, editor, pane.as_mut(), test.as_mut(), size);
+            result.0.extend(actions);
+            result.1 = camera;
         });
         let (actions, camera) = result;
         let mut quit = false;
@@ -98,6 +102,11 @@ impl Run {
                 Action::ToggleFreeCamera => {
                     if let Some(pane) = pane.as_mut() {
                         pane.toggle_free_camera();
+                    }
+                }
+                Action::LookAt([x, z]) => {
+                    if let Some(pane) = pane.as_mut() {
+                        pane.look_at(x, z);
                     }
                 }
                 Action::StartTestPlay(slot) => {
@@ -127,6 +136,7 @@ impl Run {
         };
         test_play::frame(&mut self.test, editor, host, FRAME_MS);
         editor.free_camera = pane.as_ref().is_some_and(MapPane::free_camera);
+        editor.camera_target = pane.as_ref().map(|pane| pane.map.camera.target.to_array());
         if let Some(pane) = pane.as_mut() {
             pane.advance(&editor.vfs, camera, size, FRAME_MS);
         }
@@ -330,4 +340,27 @@ fn log_state(editor: &Editor, at: &str) {
         crate::players::resources_text(&defaults.resources),
         defaults.season
     );
+    log::info!(
+        "{at}: status {:?}, camera target {:?}",
+        editor.status,
+        editor.camera_target
+    );
+    if let Some((revision, findings)) = &editor.check.result {
+        let current = if *revision == doc.revision() {
+            "current"
+        } else {
+            "outdated"
+        };
+        log::info!("{at}: check ({current}): {} findings", findings.len());
+        for finding in findings {
+            log::info!(
+                "{at}:   {:?} {:?} object {:?} slot {:?}: {}",
+                finding.severity,
+                finding.kind,
+                finding.object.map(|id| id.0),
+                finding.slot,
+                finding.message(editor.texts.version)
+            );
+        }
+    }
 }

@@ -2,7 +2,7 @@
 //! A new kind is one variant of [`Query`] and one arm in [`answer`]; the protocol and the MCP server pass every
 //! kind through unchanged (`docs/viewer-control.md`, section "Editor (`editor_*`)").
 
-use opennml_document::{Document, ObjectId, ObjectInfo, Origin};
+use opennml_document::{Document, ObjectId, ObjectInfo, Origin, Severity};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
@@ -53,6 +53,9 @@ pub enum Query {
     /// The properties of object `id`: catalog properties of its type with default and set value, then entries of its
     /// `[CONFIG]` the catalog does not know.
     Properties { id: ObjectId },
+    /// The check of the working state: counts of errors and warnings, the findings (errors first) with severity,
+    /// kind, text ID, arguments, object, slot and the text in the language of the editor. Runs the check anew.
+    Check,
 }
 
 /// An object as the queries give it: the document's view plus the name of its type.
@@ -160,8 +163,31 @@ pub fn answer(editor: &Editor, query: Value) -> Result<Value, String> {
                 .ok_or_else(|| format!("no object {id}"))?;
             to_value(properties)?
         }
+        Query::Check => check(editor, doc()?)?,
     };
     Ok(value)
+}
+
+/// Result of `editor_query` `check`.
+fn check(editor: &Editor, doc: &Document) -> Result<Value, String> {
+    let findings = doc.check(&editor.vfs);
+    let errors = findings
+        .iter()
+        .filter(|f| f.severity == Severity::Error)
+        .count();
+    let rows = findings
+        .iter()
+        .map(|finding| {
+            let mut row = to_value(finding)?;
+            row["message"] = json!(finding.message(editor.texts.version));
+            Ok(row)
+        })
+        .collect::<Result<Vec<Value>, String>>()?;
+    Ok(json!({
+        "errors": errors,
+        "warnings": findings.len() - errors,
+        "findings": rows,
+    }))
 }
 
 /// Error of every query and command that needs an open level.

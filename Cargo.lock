@@ -2267,6 +2267,7 @@ dependencies = [
  "opennml-formats",
  "opennml-rda",
  "opennml-sim",
+ "opennml-ui",
  "opennml-world",
  "serde",
  "serde_json",

@@ -16,6 +16,8 @@ const MAX_AMOUNT: u32 = 100_000;
 pub struct PlayersPanel {
     /// Slot whose start position the next click on the map sets.
     pub placing_start: Option<i32>,
+    /// Slot to open and scroll to in the next pass (a finding of the check about it was chosen).
+    pub reveal: Option<i32>,
     /// Slot whose removal waits for confirmation.
     confirm_remove: Option<i32>,
     /// Text of a field while it has the focus (it applies when the field loses it).
@@ -175,118 +177,126 @@ fn player(
         t.player_kind(info.kind)
     );
     let mut command = None;
-    egui::CollapsingHeader::new(egui::RichText::new(title).color(egui::Color32::from_rgb(r, g, b)))
-        .id_salt(("player", slot))
-        .show(ui, |ui| {
-            egui::Grid::new(("player_fields", slot))
-                .num_columns(2)
-                .show(ui, |ui| {
-                    ui.label(t.get(texts::NAME));
-                    if let Some(name) = name_field(ui, slot, &info.name, &mut panel.text_edit) {
-                        command = Some(Command::SetPlayer {
-                            slot,
-                            name: Some(name),
-                            nation: None,
-                            kind: None,
-                        });
-                    }
-                    ui.end_row();
-                    ui.label(t.get(texts::NATION));
-                    egui::ComboBox::from_id_salt(("nation", slot))
-                        .selected_text(&info.nation)
-                        .show_ui(ui, |ui| {
-                            for nation in NATIONS {
-                                let selected = info.nation == nation;
-                                if ui.selectable_label(selected, nation).clicked() && !selected {
-                                    command = Some(Command::SetPlayer {
-                                        slot,
-                                        name: None,
-                                        nation: Some(nation.to_string()),
-                                        kind: None,
-                                    });
-                                }
+    let reveal = panel.reveal == Some(slot);
+    let response = egui::CollapsingHeader::new(
+        egui::RichText::new(title).color(egui::Color32::from_rgb(r, g, b)),
+    )
+    .id_salt(("player", slot))
+    .open(reveal.then_some(true))
+    .show(ui, |ui| {
+        egui::Grid::new(("player_fields", slot))
+            .num_columns(2)
+            .show(ui, |ui| {
+                ui.label(t.get(texts::NAME));
+                if let Some(name) = name_field(ui, slot, &info.name, &mut panel.text_edit) {
+                    command = Some(Command::SetPlayer {
+                        slot,
+                        name: Some(name),
+                        nation: None,
+                        kind: None,
+                    });
+                }
+                ui.end_row();
+                ui.label(t.get(texts::NATION));
+                egui::ComboBox::from_id_salt(("nation", slot))
+                    .selected_text(&info.nation)
+                    .show_ui(ui, |ui| {
+                        for nation in NATIONS {
+                            let selected = info.nation == nation;
+                            if ui.selectable_label(selected, nation).clicked() && !selected {
+                                command = Some(Command::SetPlayer {
+                                    slot,
+                                    name: None,
+                                    nation: Some(nation.to_string()),
+                                    kind: None,
+                                });
                             }
-                        });
-                    ui.end_row();
-                    ui.label(t.get(texts::KIND));
-                    egui::ComboBox::from_id_salt(("kind", slot))
-                        .selected_text(t.player_kind(info.kind))
-                        .show_ui(ui, |ui| {
-                            for kind in 0..=2 {
-                                let selected = info.kind == kind;
-                                if ui.selectable_label(selected, t.player_kind(kind)).clicked()
-                                    && !selected
-                                {
-                                    command = Some(Command::SetPlayer {
-                                        slot,
-                                        name: None,
-                                        nation: None,
-                                        kind: Some(kind),
-                                    });
-                                }
-                            }
-                        });
-                    ui.end_row();
-                    ui.strong(t.get(texts::STARTING_RESOURCES));
-                    ui.end_row();
-                    for resource in Resource::ALL {
-                        ui.label(t.resource(resource));
-                        let field = Field::StartResource(slot, resource);
-                        let current = info.resources.get(resource);
-                        if let Some(amount) =
-                            amount_field(ui, field, current, &mut panel.amount_edit)
-                        {
-                            command = Some(Command::SetStartResource {
-                                slot,
-                                resource,
-                                amount,
-                            });
-                        }
-                        ui.end_row();
-                    }
-                    ui.label(t.get(texts::START_POSITION));
-                    ui.horizontal(|ui| {
-                        match info.start_position {
-                            Some([x, _, z]) => ui.label(format!("{x:.0}, {z:.0}")),
-                            None => ui.label(t.get(texts::NONE)),
-                        };
-                        let placing = panel.placing_start == Some(slot);
-                        if ui
-                            .selectable_label(placing, t.get(texts::SET_ON_MAP))
-                            .clicked()
-                        {
-                            panel.placing_start = (!placing).then_some(slot);
                         }
                     });
+                ui.end_row();
+                ui.label(t.get(texts::KIND));
+                egui::ComboBox::from_id_salt(("kind", slot))
+                    .selected_text(t.player_kind(info.kind))
+                    .show_ui(ui, |ui| {
+                        for kind in 0..=2 {
+                            let selected = info.kind == kind;
+                            if ui.selectable_label(selected, t.player_kind(kind)).clicked()
+                                && !selected
+                            {
+                                command = Some(Command::SetPlayer {
+                                    slot,
+                                    name: None,
+                                    nation: None,
+                                    kind: Some(kind),
+                                });
+                            }
+                        }
+                    });
+                ui.end_row();
+                ui.strong(t.get(texts::STARTING_RESOURCES));
+                ui.end_row();
+                for resource in Resource::ALL {
+                    ui.label(t.resource(resource));
+                    let field = Field::StartResource(slot, resource);
+                    let current = info.resources.get(resource);
+                    if let Some(amount) = amount_field(ui, field, current, &mut panel.amount_edit) {
+                        command = Some(Command::SetStartResource {
+                            slot,
+                            resource,
+                            amount,
+                        });
+                    }
                     ui.end_row();
-                });
-            if panel.placing_start == Some(slot) {
-                ui.colored_label(
-                    ui.visuals().warn_fg_color,
-                    t.fill(texts::PLACING_START, &[&slot.to_string()]),
-                );
-            }
-            if panel.confirm_remove == Some(slot) {
-                ui.label(t.fill(
-                    texts::REMOVE_PLAYER_QUESTION,
-                    &[&slot.to_string(), &row.objects.to_string()],
-                ));
-                ui.horizontal(|ui| {
-                    if ui.button(t.get(texts::REMOVE)).clicked() {
-                        panel.confirm_remove = None;
-                        command = Some(Command::RemovePlayer { slot });
-                    }
-                    if ui.button(t.get(texts::CANCEL)).clicked() {
-                        panel.confirm_remove = None;
-                    }
-                });
-            } else {
-                let remove = egui::Button::new(t.get(texts::REMOVE_PLAYER));
-                if ui.add_enabled(count > 1, remove).clicked() {
-                    panel.confirm_remove = Some(slot);
                 }
+                ui.label(t.get(texts::START_POSITION));
+                ui.horizontal(|ui| {
+                    match info.start_position {
+                        Some([x, _, z]) => ui.label(format!("{x:.0}, {z:.0}")),
+                        None => ui.label(t.get(texts::NONE)),
+                    };
+                    let placing = panel.placing_start == Some(slot);
+                    if ui
+                        .selectable_label(placing, t.get(texts::SET_ON_MAP))
+                        .clicked()
+                    {
+                        panel.placing_start = (!placing).then_some(slot);
+                    }
+                });
+                ui.end_row();
+            });
+        if panel.placing_start == Some(slot) {
+            ui.colored_label(
+                ui.visuals().warn_fg_color,
+                t.fill(texts::PLACING_START, &[&slot.to_string()]),
+            );
+        }
+        if panel.confirm_remove == Some(slot) {
+            ui.label(t.fill(
+                texts::REMOVE_PLAYER_QUESTION,
+                &[&slot.to_string(), &row.objects.to_string()],
+            ));
+            ui.horizontal(|ui| {
+                if ui.button(t.get(texts::REMOVE)).clicked() {
+                    panel.confirm_remove = None;
+                    command = Some(Command::RemovePlayer { slot });
+                }
+                if ui.button(t.get(texts::CANCEL)).clicked() {
+                    panel.confirm_remove = None;
+                }
+            });
+        } else {
+            let remove = egui::Button::new(t.get(texts::REMOVE_PLAYER));
+            if ui.add_enabled(count > 1, remove).clicked() {
+                panel.confirm_remove = Some(slot);
             }
-        });
+        }
+    });
+    if reveal {
+        response
+            .header_response
+            .scroll_to_me(Some(egui::Align::Center));
+        panel.reveal = None;
+    }
     command
 }
 

@@ -1,0 +1,204 @@
+//! Panel "Check": the findings of the check of the level ([`Document::check`]), errors before warnings. The check runs
+//! on request (button, F7, menu) and before every test play; a click on a finding selects its object and moves the
+//! camera there, or opens its player slot in the level panel. The list belongs to the state it was made for: after a
+//! change it is marked as outdated until the next check.
+
+use opennml_document::{Document, Finding, Severity};
+
+use crate::editor::{Action, Editor};
+
+/// Text IDs of the panel (99 530-99 549; the texts of the findings themselves follow from 99 550 on, their IDs come
+/// from the document: `FindingKind::text_id`).
+pub mod ids {
+    pub const CHECK: i32 = 99_530;
+    /// `%s`: errors, `%s`: warnings.
+    pub const COUNTS: i32 = 99_531;
+    pub const NO_FINDINGS: i32 = 99_532;
+    pub const ERROR: i32 = 99_533;
+    pub const WARNING: i32 = 99_534;
+    /// Cause of a blocked test play: `%s` number of errors, `%s` their texts.
+    pub const BLOCKED: i32 = 99_535;
+    pub const HINT: i32 = 99_536;
+    pub const CHECK_LEVEL: i32 = 99_537;
+    pub const OUTDATED: i32 = 99_538;
+}
+
+/// State of the panel between passes.
+#[derive(Debug, Default)]
+pub struct CheckPanel {
+    /// The panel is shown.
+    pub shown: bool,
+    /// The findings of the last check and the revision of the document they belong to.
+    pub result: Option<(u64, Vec<Finding>)>,
+}
+
+impl CheckPanel {
+    /// The findings of the last check if they belong to the state of `doc`.
+    pub fn current(&self, doc: &Document) -> Option<&[Finding]> {
+        self.result
+            .as_ref()
+            .filter(|(revision, _)| *revision == doc.revision())
+            .map(|(_, findings)| findings.as_slice())
+    }
+}
+
+impl Editor {
+    /// Checks the open level and shows the findings in the panel.
+    pub fn run_check(&mut self) {
+        let Some(doc) = &self.doc else {
+            return;
+        };
+        let findings = doc.check(&self.vfs);
+        log::info!(
+            "Check of {}: {} errors, {} warnings",
+            doc.base_name(),
+            count(&findings, Severity::Error),
+            count(&findings, Severity::Warning)
+        );
+        self.check.result = Some((doc.revision(), findings));
+        self.check.shown = true;
+    }
+
+    /// Shows what `finding` is about: its object selected and in the middle of the view, or its player slot opened in
+    /// the level panel (and its start position in the middle of the view, if it has one).
+    pub fn show_finding(&mut self, finding: &Finding) -> Vec<Action> {
+        let Some(doc) = &self.doc else {
+            return Vec::new();
+        };
+        if let Some(object) = finding.object.and_then(|id| doc.object(id)) {
+            self.selection = std::iter::once(object.id).collect();
+            let [x, _, z] = object.position;
+            return vec![Action::LookAt([x, z])];
+        }
+        let Some(slot) = finding.slot else {
+            return Vec::new();
+        };
+        self.players.reveal = Some(slot);
+        doc.players()
+            .iter()
+            .find(|p| p.slot == slot)
+            .and_then(|p| p.start_position)
+            .map_or_else(Vec::new, |[x, _, z]| vec![Action::LookAt([x, z])])
+    }
+
+    /// Cause of a test play the check blocks: the number of errors and their texts.
+    pub fn blocked_cause(&self, errors: &[Finding]) -> String {
+        let messages: Vec<String> = errors
+            .iter()
+            .map(|f| f.message(self.texts.version))
+            .collect();
+        self.texts.fill(
+            ids::BLOCKED,
+            &[&errors.len().to_string(), &messages.join(" ")],
+        )
+    }
+}
+
+fn count(findings: &[Finding], severity: Severity) -> usize {
+    findings.iter().filter(|f| f.severity == severity).count()
+}
+
+/// The panel at the bottom of the window, above the status line (if shown and a level is open).
+pub fn panel(editor: &mut Editor, ui: &mut egui::Ui) -> Vec<Action> {
+    let Some(doc) = &editor.doc else {
+        return Vec::new();
+    };
+    if !editor.check.shown {
+        return Vec::new();
+    }
+    let t = editor.texts;
+    let outdated = editor
+        .check
+        .result
+        .as_ref()
+        .is_some_and(|_| editor.check.current(doc).is_none());
+    let findings: Vec<Finding> = editor
+        .check
+        .result
+        .as_ref()
+        .map(|(_, f)| f.clone())
+        .unwrap_or_default();
+    let checked = editor.check.result.is_some();
+    let mut check = false;
+    let mut close = false;
+    let mut chosen = None;
+    egui::Panel::bottom("check")
+        .resizable(true)
+        .default_size(170.0)
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.heading(t.get(ids::CHECK));
+                check = ui
+                    .add(egui::Button::new(t.get(ids::CHECK_LEVEL)).shortcut_text("F7"))
+                    .clicked();
+                if checked {
+                    let errors = count(&findings, Severity::Error);
+                    let warnings = count(&findings, Severity::Warning);
+                    if findings.is_empty() {
+                        ui.label(t.get(ids::NO_FINDINGS));
+                    } else {
+                        let text =
+                            t.fill(ids::COUNTS, &[&errors.to_string(), &warnings.to_string()]);
+                        let color = if errors > 0 {
+                            ui.visuals().error_fg_color
+                        } else {
+                            ui.visuals().warn_fg_color
+                        };
+                        ui.colored_label(color, text);
+                    }
+                }
+                if outdated {
+                    ui.colored_label(ui.visuals().warn_fg_color, t.get(ids::OUTDATED));
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    close = ui.small_button("x").clicked();
+                });
+            });
+            ui.small(t.get(ids::HINT));
+            ui.separator();
+            egui::ScrollArea::vertical()
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    for (index, finding) in findings.iter().enumerate() {
+                        ui.horizontal(|ui| {
+                            let (label, color) = match finding.severity {
+                                Severity::Error => (ids::ERROR, ui.visuals().error_fg_color),
+                                Severity::Warning => (ids::WARNING, ui.visuals().warn_fg_color),
+                            };
+                            ui.colored_label(color, t.get(label));
+                            let row = ui.selectable_label(false, finding.message(t.version));
+                            if row.clicked() {
+                                chosen = Some(index);
+                            }
+                        });
+                    }
+                });
+        });
+    if close {
+        editor.check.shown = false;
+    }
+    if check {
+        editor.run_check();
+    }
+    match chosen.and_then(|index| findings.get(index)) {
+        Some(finding) => editor.show_finding(finding),
+        None => Vec::new(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use opennml_rda::GameVersion;
+    use opennml_ui::own_texts;
+
+    use super::ids;
+
+    #[test]
+    fn every_text_of_the_panel_exists_in_both_languages() {
+        for version in [GameVersion::German, GameVersion::English] {
+            for id in ids::CHECK..=ids::OUTDATED {
+                assert!(own_texts::text(id, version).is_some(), "{id} {version:?}");
+            }
+        }
+    }
+}
