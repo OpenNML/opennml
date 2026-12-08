@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 
 use opennml_document::catalog::{ObjectProperty, PropertyKind};
-use opennml_document::{Command, NEUTRAL, ObjectId};
+use opennml_document::{Command, NEUTRAL, ObjectId, START_POSITION_GUID};
 
 use crate::editor::{Action, Editor};
 
@@ -31,9 +31,6 @@ pub mod ids {
     pub const PROPERTY: i32 = 99_365;
     pub const DEFAULT_APPLIES: i32 = 99_366;
 }
-
-/// Object type of the start positions (their owner is their player slot).
-const START_POSITION: u32 = 4200;
 
 /// Text of the value fields of the shown object per property: the value of the document it started from, and the
 /// text as typed. A field follows the document again when that value changes (command, undo, redo, agent).
@@ -66,7 +63,7 @@ pub fn panel(editor: &mut Editor, ui: &mut egui::Ui) -> Vec<Action> {
     }
     let t = editor.texts;
     let ids: Vec<ObjectId> = objects.iter().map(|o| o.id).collect();
-    let starts = objects.iter().any(|o| o.guid == START_POSITION);
+    let starts = objects.iter().any(|o| o.guid == START_POSITION_GUID);
     let owners: Vec<i32> = objects.iter().map(|o| o.owner.unwrap_or(NEUTRAL)).collect();
     let owner = owners.iter().all(|&o| o == owners[0]).then_some(owners[0]);
     let shown = match objects.as_slice() {

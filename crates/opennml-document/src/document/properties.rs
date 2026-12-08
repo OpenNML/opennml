@@ -5,10 +5,7 @@ use opennml_formats::wld::ObjectBlock;
 
 use super::Document;
 use crate::catalog::ObjectProperty;
-use crate::command::{CommandError, ObjectId};
-
-/// Object type of the start positions: their owner is the player slot they stand for (own command per slot).
-pub(crate) const START_POSITION: u32 = 4200;
+use crate::command::{CommandError, ObjectId, START_POSITION_GUID};
 
 /// Owner value for "no player" (`OBJ_COLOR 8`).
 pub const NEUTRAL: i32 = 8;
@@ -131,7 +128,7 @@ impl Document {
             if self
                 .wld
                 .object(index)
-                .is_ok_and(|o| o.guid == START_POSITION)
+                .is_ok_and(|o| o.guid == START_POSITION_GUID)
             {
                 return Err(CommandError::StartPosition(self.ids[index]));
             }
