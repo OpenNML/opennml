@@ -646,7 +646,9 @@ fn own_texts_resolve_per_edition() {
         assert_eq!(own_texts::text(id, English), Some(en));
     }
     assert_eq!(own_texts::text(99_131, German), None);
-    assert_eq!(own_texts::all(English).count(), 31);
+    // The editor's texts follow from 99 200 on.
+    let game_texts = own_texts::all(English).filter(|&(id, _)| id < 99_200);
+    assert_eq!(game_texts.count(), 31);
 
     let mut texts = Texts::from_entries(&[(99_101, "Own")]);
     texts.add_own_texts(English);

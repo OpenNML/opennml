@@ -1,7 +1,7 @@
 //! Own texts of the reimplementation: IDs from 99 100 on for elements and rows that the original does not have - the
 //! network rows in `LEVELINFO` (the selection field `TURNRASTER` in `LAN3` was dropped), the messages when hosting
 //! from a network savegame, and the messages of the game data check in the lobby and of a failed network start
-//! (re/multiplayer-menus L.18). Placeholders `%s` and `%d` are filled in order when a text is shown ([`fill`]). One
+//! (re/multiplayer-menus L.18). From 99 200 on follow the texts of the editor (`opennml-editor`). Placeholders `%s` and `%d` are filled in order when a text is shown ([`fill`]). One
 //! text per edition (German, English) in `texts/de.txt` and `texts/en.txt`; [`crate::assets::Texts::load`] inserts
 //! the texts of the detected edition into the table (only numbers that the installation does not occupy itself),
 //! afterwards [`crate::assets::Texts::resolve`] resolves them like texts from `localisation.*`. Without a detected
@@ -185,7 +185,7 @@ mod tests {
     #[test]
     fn both_columns_have_the_same_placeholders() {
         let (de, en) = tables();
-        assert_eq!(de.len(), 31);
+        assert_eq!(de.len(), 78);
         assert_eq!(en.len(), de.len());
         for (&(id, de), &(en_id, en)) in de.iter().zip(en) {
             assert_eq!(id, en_id, "same order");

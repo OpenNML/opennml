@@ -1,0 +1,148 @@
+//! Texts of the editor: own texts of the reimplementation from 99 200 on (`crates/opennml-ui/texts/*.txt`), in the
+//! language of the edition like the other own texts, or the language chosen with `--language`.
+
+use opennml_document::SaveError;
+use opennml_document::name::{MAX_NAME_LEN, NameError};
+use opennml_rda::GameVersion;
+use opennml_ui::own_texts;
+
+pub const FILE: i32 = 99_200;
+pub const OPEN_LEVEL_MENU: i32 = 99_201;
+pub const SAVE: i32 = 99_202;
+pub const SAVE_AS_MENU: i32 = 99_203;
+pub const QUIT: i32 = 99_204;
+pub const VIEW: i32 = 99_205;
+pub const FREE_CAMERA_MENU: i32 = 99_206;
+pub const LEVEL: i32 = 99_207;
+pub const NAME: i32 = 99_208;
+/// `%s`: path of the original level.
+pub const ORIGINAL_LEVEL: i32 = 99_209;
+pub const OWN_LEVEL: i32 = 99_210;
+pub const PLAYERS: i32 = 99_211;
+pub const SLOT: i32 = 99_212;
+pub const NATION: i32 = 99_213;
+pub const KIND: i32 = 99_214;
+pub const HUMAN: i32 = 99_215;
+pub const AI: i32 = 99_216;
+pub const PASSIVE_AI: i32 = 99_217;
+pub const FILES: i32 = 99_218;
+pub const UNSAVED_STATUS: i32 = 99_219;
+pub const OPEN_LEVEL: i32 = 99_220;
+pub const ORIGINAL_LEVELS: i32 = 99_221;
+pub const OWN_LEVELS: i32 = 99_222;
+pub const FILTER: i32 = 99_223;
+pub const OPEN: i32 = 99_224;
+pub const CANCEL: i32 = 99_225;
+pub const SAVE_LEVEL_AS: i32 = 99_226;
+pub const OWN_LEVEL_NAME: i32 = 99_227;
+pub const ORIGINAL_NEEDS_NAME: i32 = 99_228;
+pub const NAME_EMPTY: i32 = 99_229;
+/// `%d`: the longest name.
+pub const NAME_TOO_LONG: i32 = 99_230;
+/// `%s`: the first character that is not allowed.
+pub const NAME_CHARACTER: i32 = 99_231;
+pub const NAME_RESERVED: i32 = 99_232;
+pub const NAME_TAKEN: i32 = 99_233;
+pub const NAME_ORIGINAL: i32 = 99_234;
+pub const NAME_DIALOG: i32 = 99_235;
+/// `%s`: the base name.
+pub const SAVED_AS: i32 = 99_236;
+/// `%s`: the cause.
+pub const NOT_SAVED: i32 = 99_237;
+pub const NO_USER_FOLDER: i32 = 99_238;
+pub const UNSAVED_TITLE: i32 = 99_239;
+pub const UNSAVED_QUESTION: i32 = 99_240;
+pub const DISCARD: i32 = 99_241;
+/// `%s`: the cause.
+pub const NOT_OPENED: i32 = 99_242;
+pub const NO_LEVEL: i32 = 99_243;
+pub const GAME_CAMERA: i32 = 99_244;
+pub const FREE_CAMERA: i32 = 99_245;
+/// `%s`: the folder.
+pub const USER_FOLDER: i32 = 99_246;
+
+/// The texts of one language.
+#[derive(Debug, Clone, Copy)]
+pub struct Texts {
+    pub version: GameVersion,
+}
+
+impl Texts {
+    /// The text `id`; an unknown ID shows as its number.
+    pub fn get(&self, id: i32) -> String {
+        own_texts::text(id, self.version).map_or_else(|| format!("#{id}"), str::to_string)
+    }
+
+    /// The text `id` with its placeholders filled ([`own_texts::fill`]).
+    pub fn fill(&self, id: i32, args: &[&str]) -> String {
+        own_texts::fill(&self.get(id), args)
+    }
+
+    /// Message for a name that cannot be used.
+    pub fn name_error(&self, error: &NameError) -> String {
+        match error {
+            NameError::Empty => self.get(NAME_EMPTY),
+            NameError::TooLong => self.fill(NAME_TOO_LONG, &[&MAX_NAME_LEN.to_string()]),
+            NameError::InvalidCharacter(c) => self.fill(NAME_CHARACTER, &[&c.to_string()]),
+            NameError::Reserved => self.get(NAME_RESERVED),
+            NameError::Taken => self.get(NAME_TAKEN),
+            NameError::ShadowsOriginal => self.get(NAME_ORIGINAL),
+            NameError::ClashesWithDialog => self.get(NAME_DIALOG),
+        }
+    }
+
+    /// Message for a failed save.
+    pub fn save_error(&self, error: &SaveError) -> String {
+        let cause = match error {
+            SaveError::NameRequired => self.get(ORIGINAL_NEEDS_NAME),
+            SaveError::Name(error) => self.name_error(error),
+            SaveError::NoUserFolder => self.get(NO_USER_FOLDER),
+            SaveError::Io { .. } => error.to_string(),
+        };
+        self.fill(NOT_SAVED, &[&cause])
+    }
+
+    /// Name of a player type (`PLAYER_TYPE`).
+    pub fn player_kind(&self, kind: u32) -> String {
+        match kind {
+            0 => self.get(HUMAN),
+            1 => self.get(AI),
+            2 => self.get(PASSIVE_AI),
+            other => other.to_string(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every ID of the editor has a text in both languages, the placeholders as documented here.
+    #[test]
+    fn every_editor_text_exists_in_both_languages() {
+        for version in [GameVersion::German, GameVersion::English] {
+            for id in FILE..=USER_FOLDER {
+                assert!(own_texts::text(id, version).is_some(), "{id} {version:?}");
+            }
+        }
+        let texts = Texts {
+            version: GameVersion::English,
+        };
+        assert_eq!(
+            texts.name_error(&NameError::InvalidCharacter(' ')),
+            "The name can only contain the letters A-Z, digits, - and _ (not \" \")."
+        );
+        assert_eq!(
+            texts.name_error(&NameError::TooLong),
+            "The name can have at most 64 characters."
+        );
+        let german = Texts {
+            version: GameVersion::German,
+        };
+        assert_eq!(
+            german.save_error(&SaveError::NameRequired),
+            "Das Level konnte nicht gespeichert werden: Ein Originallevel wird als eigenes Level unter neuem Namen \
+             gespeichert."
+        );
+    }
+}

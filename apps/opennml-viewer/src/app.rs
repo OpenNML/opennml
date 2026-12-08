@@ -34,7 +34,7 @@ use winit::event_loop::ActiveEventLoop;
 use winit::window::WindowId;
 
 use crate::config::{Config, MAX_SHADOW_QUALITY, Mission, apply_config, match_setup};
-use crate::debug_ui::{DebugView, EguiLayer};
+use crate::debug_ui::DebugView;
 use crate::dialogs::{self, DialogLayer, DialogMenu, KeyRoute};
 use crate::hud_view::{self, HudLayer, OriginalKeys, vk_of_source};
 use crate::snapshot::{
@@ -58,6 +58,7 @@ use opennml_client::winit_input::{key_code as winit_key_code, wheel_up};
 use opennml_view::browser::{BrowserView, sound_line, step_index};
 use opennml_view::camera::{camera_state, free_camera_state, toggle_free_camera};
 use opennml_view::effect_browser::EffectBrowser;
+use opennml_view::egui_layer::EguiLayer;
 use opennml_view::map::{MapLoad, MapView};
 use opennml_view::pick::{describe_object, object_state};
 use opennml_view::state::{effect_state, shadow_state};
