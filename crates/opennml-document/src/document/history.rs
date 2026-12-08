@@ -19,6 +19,18 @@ pub(super) struct History {
     applied: usize,
     /// Last revision given to an edit.
     last_revision: u64,
+    /// Id for the next object a command adds.
+    pub(super) next_id: u32,
+}
+
+impl History {
+    /// Empty history of a document with `objects` objects (ids `0..objects`).
+    pub(super) fn new(objects: u32) -> Self {
+        Self {
+            next_id: objects,
+            ..Self::default()
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -33,11 +45,13 @@ struct Edit {
 
 /// What puts the state before a command back.
 #[derive(Debug, Clone)]
-enum Undo {
+pub(super) enum Undo {
     /// The blocks of the edited objects (index in the `.wld`) before the edit.
     Blocks(Vec<(usize, ObjectBlock)>),
     /// The removed objects in the order of removal.
     Removed(Vec<(ObjectId, RemovedObject)>),
+    /// Commands on players, start positions and level defaults ([`super::players`]).
+    Players(super::players::PlayersUndo),
 }
 
 impl Document {
@@ -206,6 +220,9 @@ impl Document {
 
     /// Carries out `command` and returns how to undo it; checks everything before changing anything.
     fn apply(&mut self, command: &Command) -> Result<Undo, CommandError> {
+        if let Some(result) = self.apply_players(command) {
+            return result;
+        }
         let indices = self.indices(&command.object_ids())?;
         match command {
             Command::MoveObjects { objects } => {
@@ -245,6 +262,7 @@ impl Document {
                     .collect();
                 Ok(Undo::Removed(removed))
             }
+            _ => unreachable!("applied above: {command:?}"),
         }
     }
 
@@ -262,6 +280,7 @@ impl Document {
                     self.ids.insert(index, id);
                 }
             }
+            Undo::Players(undo) => self.revert_players(undo),
         }
     }
 }

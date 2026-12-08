@@ -30,6 +30,137 @@ pub enum Command {
     RotateObjects { objects: Vec<RotateObject> },
     /// Deletes objects.
     DeleteObjects { objects: Vec<ObjectId> },
+    /// Adds a player on the free slot `slot` (0-7). Starting resources, configuration and upgrades come from the last
+    /// player of the same nation (or else the last player).
+    AddPlayer {
+        slot: i32,
+        name: String,
+        /// One of [`NATIONS`].
+        nation: String,
+        /// `PLAYER_TYPE`: 0 human, 1 AI, 2 passive AI.
+        kind: u32,
+    },
+    /// Removes the player on `slot` together with all objects it owns (its start position too), as one step. The
+    /// last player cannot be removed.
+    RemovePlayer { slot: i32 },
+    /// Sets name, nation and/or type of the player on `slot`; fields left out stay.
+    SetPlayer {
+        slot: i32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        nation: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        kind: Option<u32>,
+    },
+    /// Sets a starting resource of the player on `slot`.
+    SetStartResource {
+        slot: i32,
+        resource: Resource,
+        amount: u32,
+    },
+    /// Sets a default starting resource of the level (level `[RESOURCES]`).
+    SetLevelResource { resource: Resource, amount: u32 },
+    /// Sets the season and time of day of the level.
+    SetSeason { season: Season },
+    /// Sets the start position of the player on `slot` to a ground position: moves its start position object
+    /// (type [`START_POSITION_GUID`]; the last one if there are several), or adds one if the slot has none. The
+    /// height follows the terrain.
+    SetStartPosition { slot: i32, x: f32, z: f32 },
+}
+
+/// Nations of `PLAYER_PLAYER` in the order of the game (`dropdown.ini`, list 0).
+pub const NATIONS: [&str; 6] = ["WID", "PRI", "SPA", "SID", "ENG", "PAT"];
+
+/// Type of the start position objects (`OBJ_GUID`); their owner is the player slot.
+pub const START_POSITION_GUID: u32 = 4200;
+
+/// A resource of the starting resources (`CONFIG_GUID` 0, 1, 2 of `[RESOURCES]`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Resource {
+    Wood,
+    Food,
+    Gold,
+}
+
+impl Resource {
+    pub const ALL: [Self; 3] = [Self::Wood, Self::Food, Self::Gold];
+
+    /// `CONFIG_GUID` of the resource in `[RESOURCES]`.
+    pub fn config_guid(self) -> i32 {
+        match self {
+            Self::Wood => 0,
+            Self::Food => 1,
+            Self::Gold => 2,
+        }
+    }
+}
+
+/// Season and time of day of a level (`CONFIG_GUID` 40 of the level `[RESOURCES]`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Season {
+    SummerDay,
+    SummerNight,
+    WinterDay,
+    WinterNight,
+}
+
+impl Season {
+    pub const ALL: [Self; 4] = [
+        Self::SummerDay,
+        Self::SummerNight,
+        Self::WinterDay,
+        Self::WinterNight,
+    ];
+
+    /// `CONFIG_GUID` of the season in the level `[RESOURCES]`.
+    pub const CONFIG_GUID: i32 = 40;
+
+    /// The value in the `.lvl`: the entry of the dropdown list in `data/config/levelresources.cfg`.
+    pub fn lvl_value(self) -> &'static str {
+        match self {
+            Self::SummerDay => "Sommer Tag",
+            Self::SummerNight => "Sommer Nacht",
+            Self::WinterDay => "Winter Tag",
+            Self::WinterNight => "Winter Nacht",
+        }
+    }
+
+    /// The season of a value in the `.lvl` (the game compares without case).
+    pub fn from_lvl_value(value: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|s| s.lvl_value().eq_ignore_ascii_case(value.trim()))
+    }
+}
+
+/// Starting resources as a `[RESOURCES]` block holds them (`None`: no entry; a player then starts with the level
+/// default).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+pub struct Resources {
+    pub wood: Option<i32>,
+    pub food: Option<i32>,
+    pub gold: Option<i32>,
+}
+
+impl Resources {
+    pub fn get(&self, resource: Resource) -> Option<i32> {
+        match resource {
+            Resource::Wood => self.wood,
+            Resource::Food => self.food,
+            Resource::Gold => self.gold,
+        }
+    }
+}
+
+/// The level defaults (level `[RESOURCES]`).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+pub struct LevelDefaults {
+    pub resources: Resources,
+    /// `None` if the level has no or an unknown value.
+    pub season: Option<Season>,
 }
 
 /// Target of one object of [`Command::MoveObjects`]: world position on the ground (`OBJ_POSITION` x and z).
@@ -81,6 +212,7 @@ impl Command {
             Self::MoveObjects { objects } => objects.iter().map(|o| o.id).collect(),
             Self::RotateObjects { objects } => objects.iter().map(|o| o.id).collect(),
             Self::DeleteObjects { objects } => objects.clone(),
+            _ => Vec::new(),
         }
     }
 }
@@ -96,6 +228,26 @@ pub enum CommandError {
     DuplicateObject(ObjectId),
     #[error("a position or rotation is not a finite number")]
     NotFinite,
+    #[error("slot {0} is not a player slot (0-7)")]
+    InvalidSlot(i32),
+    #[error("slot {0} already has a player")]
+    SlotTaken(i32),
+    #[error("slot {0} has no player")]
+    NoPlayer(i32),
+    #[error("the last player cannot be removed")]
+    LastPlayer,
+    #[error("unknown nation \"{0}\"")]
+    UnknownNation(String),
+    #[error("unknown player type {0}")]
+    UnknownKind(u32),
+    /// A text the `.lvl` cannot hold (`"`, line break, a character outside cp1252).
+    #[error("the level file cannot hold the text \"{0}\"")]
+    InvalidText(String),
+    #[error("the command changes nothing")]
+    NothingToChange,
+    /// The file does not have the layout the command needs (e.g. no `[RESOURCES]` block).
+    #[error("{0}")]
+    File(String),
 }
 
 /// An object of the document as the queries give it (run-time view of its `[OBJECT]` block).

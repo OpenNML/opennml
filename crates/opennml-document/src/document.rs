@@ -14,10 +14,11 @@ use opennml_rda::{Vfs, normalize_path, user_level_path};
 use opennml_world::level::{LevelScene, load_level};
 use opennml_world::terrain::Terrain;
 
-use crate::command::ObjectId;
+use crate::command::{ObjectId, Resources};
 use crate::name::{NameError, check_available};
 
 mod history;
+mod players;
 
 use history::History;
 
@@ -53,7 +54,7 @@ pub struct NamedFile {
 }
 
 /// A player of the level (`[PLAYER]` of the `.lvl`), in file order.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize)]
 pub struct PlayerInfo {
     /// Player slot 0-7 (`PLAYER_COLOR`).
     pub slot: i32,
@@ -63,6 +64,10 @@ pub struct PlayerInfo {
     pub nation: String,
     /// `PLAYER_TYPE`: 0 human, 1 AI opponent, 2 passive AI.
     pub kind: u32,
+    /// Starting resources of the player's own `[RESOURCES]` block.
+    pub resources: Resources,
+    /// Position of the start position object of the slot (the last one counts), `None` without one.
+    pub start_position: Option<[f32; 3]>,
 }
 
 /// Why a document could not be saved.
@@ -162,8 +167,8 @@ impl Document {
             project,
             terrain,
             ids: (0..wld.object_count() as u32).map(ObjectId).collect(),
+            history: History::new(wld.object_count() as u32),
             wld,
-            history: History::default(),
             revision: 0,
             saved_revision: 0,
         })
@@ -209,10 +214,14 @@ impl Document {
             project_file: String::new(),
             players: Vec::new(),
         });
+        let resources = self.player_resources();
         level
             .players
             .into_iter()
-            .map(|p| PlayerInfo {
+            .enumerate()
+            .map(|(index, p)| PlayerInfo {
+                resources: resources.get(index).copied().unwrap_or_default(),
+                start_position: self.start_position(p.color),
                 slot: p.color,
                 name: p.name,
                 nation: p.nation,
