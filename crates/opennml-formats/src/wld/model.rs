@@ -3,67 +3,9 @@
 
 use super::{World, WorldObject, parse_object, parse_world};
 use crate::FormatError;
-use crate::text::{decode_cp1252, encode_cp1252, parse_blocks};
-
-/// Line ending like `str::lines` of the run-time parser sees it: `\n` with or without a preceding `\r`.
-/// A lone `\r` stays part of the line text.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum LineEnd {
-    CrLf,
-    Lf,
-    /// Last line without a terminator.
-    None,
-}
-
-impl LineEnd {
-    fn bytes(self) -> &'static [u8] {
-        match self {
-            LineEnd::CrLf => b"\r\n",
-            LineEnd::Lf => b"\n",
-            LineEnd::None => b"",
-        }
-    }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-struct Line {
-    /// Text without line ending (cp1252 decoded).
-    text: String,
-    end: LineEnd,
-}
-
-fn split_lines(bytes: &[u8]) -> Vec<Line> {
-    let mut lines = Vec::new();
-    let mut start = 0;
-    for (i, &b) in bytes.iter().enumerate() {
-        if b == b'\n' {
-            let (stop, end) = if i > start && bytes[i - 1] == b'\r' {
-                (i - 1, LineEnd::CrLf)
-            } else {
-                (i, LineEnd::Lf)
-            };
-            lines.push(Line {
-                text: decode_cp1252(&bytes[start..stop]),
-                end,
-            });
-            start = i + 1;
-        }
-    }
-    if start < bytes.len() {
-        lines.push(Line {
-            text: decode_cp1252(&bytes[start..]),
-            end: LineEnd::None,
-        });
-    }
-    lines
-}
-
-fn write_lines(lines: &[Line], out: &mut Vec<u8>) {
-    for line in lines {
-        out.extend_from_slice(&encode_cp1252(&line.text));
-        out.extend_from_slice(line.end.bytes());
-    }
-}
+use crate::abl::LineEnd;
+use crate::lines::{Line, Quote, format_value, split_lines, write_lines};
+use crate::text::{decode_cp1252, parse_blocks};
 
 /// Token of a line as the tokenizer of [`crate::text::parse_blocks`] sees it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -172,7 +114,7 @@ fn line_style(text: &str) -> (String, String) {
 }
 
 /// The statement line with a new value; indentation, key, separator and trailing whitespace stay.
-fn with_value(text: &str, value: &str) -> String {
+fn replace_args(text: &str, value: &str) -> String {
     let (indent, key, sep, rest) = split_statement(text);
     let trailing = &rest[rest.trim_end().len()..];
     format!("{indent}{key}{sep}{value}{trailing}")
@@ -324,17 +266,6 @@ fn object_end(lines: &[Line], start: usize) -> Option<usize> {
         }
     }
     None
-}
-
-/// Rejects text that cannot stand in a quoted value of one line.
-fn quoted_text(text: &str) -> Result<String, FormatError> {
-    if text.contains(['"', '\r', '\n']) {
-        return Err(FormatError::Invalid(format!(
-            "{text:?}: quotation marks and line breaks are not allowed"
-        )));
-    }
-    // What the file will hold: characters outside cp1252 become `?`.
-    Ok(decode_cp1252(&encode_cp1252(text)))
 }
 
 /// A new object for [`WldFile::add_object`].
@@ -511,8 +442,8 @@ impl WldFile {
         value: &str,
         label: Option<&str>,
     ) -> Result<(), FormatError> {
-        let value = quoted_text(value)?;
-        let label = label.map(quoted_text).transpose()?;
+        let value = format_value(value, Quote::Str)?;
+        let label = label.map(|l| format_value(l, Quote::Str)).transpose()?;
         let (block, style) = self.edit(index);
         block.set_config(guid, Some(&value), label.as_deref(), style)
     }
@@ -746,7 +677,7 @@ impl ObjectBlock {
 
     fn set_value(&mut self, key: &str, value: &str, style: &Style) {
         match self.find_value_line(key) {
-            Some(k) => self.lines[k].text = with_value(&self.lines[k].text, value),
+            Some(k) => self.lines[k].text = replace_args(&self.lines[k].text, value),
             None => {
                 let (indent, sep) = self
                     .key_style()
@@ -839,7 +770,7 @@ impl ObjectBlock {
             )
     }
 
-    /// Sets (`Some`) or resets (`None`) property `guid`; every other property reads as before.
+    /// Sets (`Some`, quoted) or resets (`None`) property `guid`; every other property reads as before.
     fn set_config(
         &mut self,
         guid: u32,
@@ -870,10 +801,10 @@ impl ObjectBlock {
         let (i2, i3) = (unit.repeat(2), unit.repeat(3));
         let mut texts = vec![format!("{i2}CONFIG_GUID {guid}"), format!("{i2}{{")];
         if let Some(label) = label {
-            texts.push(format!("{i3}CONFIG_LABEL{sep}\"{label}\""));
+            texts.push(format!("{i3}CONFIG_LABEL{sep}{label}"));
         }
         texts.push(format!("{i3}CONFIG_ENABLE{sep}TRUE"));
-        texts.push(format!("{i3}CONFIG_VALUE{sep}\"{value}\""));
+        texts.push(format!("{i3}CONFIG_VALUE{sep}{value}"));
         texts.push(format!("{i2}}}"));
         for (i, text) in texts.into_iter().enumerate() {
             self.insert(config.close + i, text);
@@ -898,8 +829,8 @@ impl ObjectBlock {
             for &(k, enable) in &entry.body {
                 let text = &self.lines[k].text;
                 match (enable, value) {
-                    (Some(_), _) => self.lines[k].text = with_value(text, state),
-                    (None, Some(v)) => self.lines[k].text = with_value(text, &format!("\"{v}\"")),
+                    (Some(_), _) => self.lines[k].text = replace_args(text, state),
+                    (None, Some(v)) => self.lines[k].text = replace_args(text, v),
                     (None, None) => {}
                 }
             }
@@ -912,7 +843,7 @@ impl ObjectBlock {
                 } else {
                     indent_of(&self.lines[entry.open].text).to_string() + &self.unit(style)
                 };
-                self.insert(entry.close, format!("{indent}CONFIG_VALUE{sep}\"{v}\""));
+                self.insert(entry.close, format!("{indent}CONFIG_VALUE{sep}{v}"));
             }
             let config = self.existing_config()?;
             let entry = &config.entries[target];
@@ -1163,10 +1094,11 @@ mod tests {
     }
 
     #[test]
-    fn config_text_must_fit_in_quotation_marks() {
+    fn config_text_must_fit_in_quotation_marks_and_cp1252() {
         let mut file = WldFile::parse(SAMPLE.as_bytes());
         assert!(file.set_object_config(0, 14, "1\"2", None).is_err());
         assert!(file.set_object_config(0, 14, "1", Some("a\r\nb")).is_err());
+        assert!(file.set_object_config(0, 14, "\u{4E2D}", None).is_err());
         assert_eq!(text(&file), SAMPLE);
     }
 
