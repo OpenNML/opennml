@@ -1,6 +1,7 @@
 # Level `.lvl` and composition of a level
 
-Rust: `opennml_formats::lvl::parse_level` (project file, players); composition `opennml_world::level`.
+Rust: `opennml_formats::lvl::parse_level` (run-time view: project file, players); lossless file model with writer
+`opennml_formats::lvl::parse_lvl` (see [Lossless model](#lossless-model)); composition `opennml_world::level`.
 
 A level consists of several files with the same base name. The `.lvl` is the entry point
 (text file, bracket grammar from [text.md](text.md), cp1252, CRLF): it names the project file and
@@ -136,6 +137,27 @@ objects with `OBJ_GUID 4200` in the `.wld`; coordinates and axes in [wld.md](wld
 | `PLAYER_LINETOOL` | not a key of the `.lvl` reader |
 | `CONFIG_LABEL` | Editor display; what is read is `CONFIG_GUID`/`CONFIG_ENABLE`/`CONFIG_VALUE` |
 | `CONFIG_ENABLE` in the player `[RESOURCES]` | not queried |
+
+## Lossless model
+
+`parse_lvl` reads the `.lvl` into `LvlFile`: every line with its text (cp1252) and line ending, plus the tree of
+statements and blocks. Writing an unchanged file gives the same bytes; the corpus test `tests/corpus_lvl.rs` checks
+this for all 55 levels of both editions. The model also reads what the run-time view skips (`LEVELFILE`,
+`PLAYER_LINETOOL`, `CONFIG_LABEL`, `[NEUTRAL]`, `[CONFIGDATA]`, `[UPGRADES]`, `[PATTERNS]`) and derives the
+run-time view (`LvlFile::runtime`, equal to `parse_level`).
+
+Each line holds one statement or a lone brace, as in all shipped files; other layouts are rejected. Edits keep the
+notation of their surroundings, which matters because the game reads values at fixed columns:
+
+- A changed value replaces only the arguments of its line; indentation, the white space after the key and the
+  quoting stay.
+- A missing `CONFIG_GUID` entry in `[RESOURCES]` is inserted in GUID order as a copy of the layout of a neighbouring
+  entry (label from the level `[RESOURCES]`, `CONFIG_ENABLE TRUE`), in an empty block in the layout of the shipped
+  files.
+- An added player is a copy of the block of the last player of the same nation (else of the last player) with the
+  new name, nation, type and slot, appended after the last player. In a level without players the block gets the
+  layout of the shipped files with the level `[RESOURCES]` as starting resources and empty configuration sections.
+- Removing a player removes the lines of its block.
 
 ## Validation
 

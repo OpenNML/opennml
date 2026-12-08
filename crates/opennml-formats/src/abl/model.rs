@@ -13,7 +13,7 @@ pub enum LineEnd {
 }
 
 impl LineEnd {
-    fn bytes(self) -> &'static [u8] {
+    pub(crate) fn bytes(self) -> &'static [u8] {
         match self {
             LineEnd::CrLf => b"\r\n",
             LineEnd::Lf => b"\n",
