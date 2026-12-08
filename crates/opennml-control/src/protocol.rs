@@ -838,10 +838,14 @@ pub enum Command {
         answer: crate::EditorAnswer,
     },
     /// Level editor only: start a test play of the working state, without saving; `slot` is the player's slot
-    /// (default: the first human player of the level). Response: the report of `editor_test_report`.
+    /// (default: the first human player of the level); with `paused` the match waits at step 0 (for
+    /// `editor_test_step`: the window runs a running match on in real time). Response: the report of
+    /// `editor_test_report`.
     EditorTestStart {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         slot: Option<u8>,
+        #[serde(default)]
+        paused: bool,
     },
     /// Level editor only: run the test play `steps` simulation steps without input (also while it is paused), then
     /// the report.

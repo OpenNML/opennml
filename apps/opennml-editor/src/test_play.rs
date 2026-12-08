@@ -279,23 +279,29 @@ impl TestSession {
     }
 
     /// Runs exactly `steps` simulation steps without input, also while paused: frames of one step each at speed 10
-    /// (the speed of the panel stays).
+    /// as if the match ran (also the fades and messages of the UI); pause and speed of the panel stay.
     pub fn step(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, steps: u32) {
-        let gpu = gpu(device, queue);
         let speed = self.speed();
+        let pause = std::mem::take(&mut self.session.pause);
         if let Some(sim) = self.session.sim_mut() {
             sim.game_speed = STEP_SPEED;
         }
         let target = self.session.steps() + u64::from(steps);
-        while self.session.steps() < target {
+        // The first frame of a session has no frame time; after that every frame is one step.
+        let mut idle = 0;
+        while self.session.steps() < target && idle < 2 {
             let before = self.session.steps();
-            self.session
-                .advance_by(&gpu, &self.play.vfs, STEP_FRAME_MS, true, None);
-            if self.session.steps() == before {
-                log::warn!("Test play: a step frame computed no step");
-                break;
-            }
+            self.advance(device, queue, STEP_FRAME_MS);
+            idle = if self.session.steps() == before {
+                idle + 1
+            } else {
+                0
+            };
         }
+        if self.session.steps() < target {
+            log::warn!("Test play: step frames computed no step");
+        }
+        self.session.pause = pause;
         if let Some(sim) = self.session.sim_mut() {
             sim.game_speed = speed;
         }
@@ -719,7 +725,19 @@ pub fn control(
 ) -> Option<Result<Value, String>> {
     use opennml_control::Command as C;
     let result = match *command {
-        C::EditorTestStart { slot } => start(test, editor, host, slot, size).map(|()| report(test)),
+        C::EditorTestStart { slot, paused } => {
+            let again = Host {
+                device: host.device,
+                queue: host.queue,
+                egui: &mut *host.egui,
+            };
+            start(test, editor, again, slot, size)
+                .and_then(|()| match paused {
+                    true => act(test, editor, host.egui, TestAction::SetPaused(true)),
+                    false => Ok(()),
+                })
+                .map(|()| report(test))
+        }
         C::EditorTestStep { steps } => match test.as_mut() {
             Some(session) => {
                 session.step(host.device, host.queue, steps);

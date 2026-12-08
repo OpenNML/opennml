@@ -1234,13 +1234,16 @@ impl ViewerServer {
     }
 
     #[tool(
-        description = "Starts a test play of the level as it is in the editor, without saving: the match loads the working state through the memory layer like a match from a file and runs embedded in the editor window with the game UI. slot = the player's slot (default: the first human player); the other slots follow their type. A map plays in free play without its level script, a scenario (level script with victory or defeat) like a campaign level with its script. Result: the report as editor_test_report."
+        description = "Starts a test play of the level as it is in the editor, without saving: the match loads the working state through the memory layer like a match from a file and runs embedded in the editor window with the game UI. slot = the player's slot (default: the first human player); the other slots follow their type. A map plays in free play without its level script, a scenario (level script with victory or defeat) like a campaign level with its script. The window runs the match in real time; paused = true starts it paused at step 0, so that editor_test_step gives exactly the steps asked for. Result: the report as editor_test_report."
     )]
     async fn editor_test_start(
         &self,
         Parameters(p): Parameters<EditorTestStartParams>,
     ) -> Result<CallToolResult, McpError> {
-        let command = Command::EditorTestStart { slot: p.slot };
+        let command = Command::EditorTestStart {
+            slot: p.slot,
+            paused: p.paused,
+        };
         let mut session = self.session.lock().await;
         Ok(reply(crate::tools_editor::run(&mut session, command).await))
     }

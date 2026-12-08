@@ -37,7 +37,7 @@ fn check_slot(slot: Option<u8>) -> Result<(), String> {
 /// Checks the parameters of the `editor_*` commands that can be checked without the editor.
 pub(crate) fn validate(command: &Command) -> Result<(), String> {
     match command {
-        Command::EditorTestStart { slot } => check_slot(*slot),
+        Command::EditorTestStart { slot, .. } => check_slot(*slot),
         Command::EditorTestStep { steps } if !(1..=MAX_TEST_STEPS).contains(steps) => Err(format!(
             "steps = {steps} invalid: allowed 1 to {MAX_TEST_STEPS}"
         )),
@@ -188,12 +188,28 @@ mod tests {
     #[test]
     fn test_play_commands_round_trip() {
         round_trip(
-            json!({"id": 7, "cmd": "editor_test_start", "slot": 3}),
-            Command::EditorTestStart { slot: Some(3) },
+            json!({"id": 7, "cmd": "editor_test_start", "slot": 3, "paused": true}),
+            Command::EditorTestStart {
+                slot: Some(3),
+                paused: true,
+            },
         );
         round_trip(
-            json!({"id": 7, "cmd": "editor_test_start"}),
-            Command::EditorTestStart { slot: None },
+            json!({"id": 7, "cmd": "editor_test_start", "paused": false}),
+            Command::EditorTestStart {
+                slot: None,
+                paused: false,
+            },
+        );
+        // `paused` may be left out (default: the match runs).
+        let request: Request =
+            serde_json::from_value(json!({"id": 1, "cmd": "editor_test_start"})).unwrap();
+        assert_eq!(
+            request.command,
+            Command::EditorTestStart {
+                slot: None,
+                paused: false
+            }
         );
         round_trip(
             json!({"id": 7, "cmd": "editor_test_step", "steps": 200}),
@@ -237,7 +253,10 @@ mod tests {
             slot,
         };
         for command in [
-            Command::EditorTestStart { slot: Some(7) },
+            Command::EditorTestStart {
+                slot: Some(7),
+                paused: false,
+            },
             Command::EditorTestStep { steps: 1 },
             Command::EditorTestStep {
                 steps: MAX_TEST_STEPS,
@@ -249,7 +268,13 @@ mod tests {
             assert_eq!(command.validate(), Ok(()), "{command:?}");
         }
         let error = |command: Command| command.validate().unwrap_err();
-        assert!(error(Command::EditorTestStart { slot: Some(8) }).contains("slot"));
+        assert!(
+            error(Command::EditorTestStart {
+                slot: Some(8),
+                paused: false
+            })
+            .contains("slot")
+        );
         assert!(error(Command::EditorTestStep { steps: 0 }).contains("steps"));
         assert!(
             error(Command::EditorTestStep {

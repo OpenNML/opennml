@@ -2537,7 +2537,7 @@ panels and dialogs, after two frames so that the panels show the last change; `o
 | `editor_save` | `name` (optional) | with `name` saved as own level `name` into the user levels folder, without it an own level under its name (an original level: error, it needs a name); the document plus `folder` |
 | `editor_close` | - | like the close button of the window: without unsaved changes the editor quits, otherwise it shows the warning about unsaved changes. `{"quit", ...}` plus the fields of `editor_query` `editor` |
 | `editor_dialog` | `answer`: `save`/`discard`/`cancel` | answers the warning: `save` saves (an original level opens "Save level as") and quits, `discard` quits without saving, `cancel` closes the warning; `cancel` also closes the dialogs "Open level" and "Save level as". Result like `editor_close`; error if no warning is open |
-| `editor_test_start` | `slot` (optional, 0-7) | starts a test play of the working state (below); `slot` is the player's slot, without it the first human player of the level. Result: the report. Error if one runs already or the match cannot start |
+| `editor_test_start` | `slot` (optional, 0-7), `paused` (default `false`) | starts a test play of the working state (below); `slot` is the player's slot, without it the first human player of the level. The window runs the match in real time; with `paused` it waits at step 0, so that `editor_test_step` counts from there. Result: the report. Error if one runs already or the match cannot start |
 | `editor_test_step` | `steps` (1-20000) | runs the test play exactly `steps` simulation steps without input, also while it is paused (one frame of 50 ms game time per step); the speed of the panel stays. Result: the report |
 | `editor_test_report` | - | the report of the running test play, `{"running": false}` without one |
 | `editor_test_set` | `paused`, `speed` (0-19), `fog_off`, `slot` (0-7) - at least one | settings as in the panel of the test play: pause of the game, game speed, fog of war off, the slot played (an occupied slot: view, selection and commands; its control stays). Result: the report |
@@ -2646,7 +2646,7 @@ stdio server; manages at most one viewer. It finds the repo root through `NML_RE
 | `editor_save` | `name` (optional) | `editor_save` |
 | `editor_screenshot` | `max_size` (default 1280, `0` = full size) | `screenshot` of the editor window as image content, plus size and checksum |
 | `editor_close` | `answer` (optional: `save`/`discard`/`cancel`) | without `answer` `editor_close`, with `answer` `editor_dialog` |
-| `editor_test_start` | `slot` (optional) | `editor_test_start` |
+| `editor_test_start` | `slot` (optional), `paused` (default `false`) | `editor_test_start` |
 | `editor_test_step` | `steps` | `editor_test_step` |
 | `editor_test_report` | - | `editor_test_report` |
 | `editor_test_set` | `paused`, `speed`, `fog_off`, `slot` (optional) | `editor_test_set` |

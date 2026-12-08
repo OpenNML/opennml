@@ -124,6 +124,9 @@ pub struct EditorCloseParams {
 pub struct EditorTestStartParams {
     /// Player slot 0-7 to play (default: the first human player of the level); the other slots follow their type
     pub slot: Option<u8>,
+    /// Start paused at step 0 (default false: the match runs in real time in the window)
+    #[serde(default)]
+    pub paused: bool,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
