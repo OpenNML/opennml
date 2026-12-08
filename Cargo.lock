@@ -2266,6 +2266,7 @@ dependencies = [
  "log",
  "opennml-formats",
  "opennml-rda",
+ "opennml-sim",
  "opennml-world",
  "serde",
  "serde_json",

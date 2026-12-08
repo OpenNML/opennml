@@ -14,6 +14,7 @@ pub mod command;
 mod document;
 pub mod name;
 pub mod palette;
+mod test_play;
 pub mod user_levels;
 
 pub use catalog::ObjectProperty;
@@ -22,3 +23,4 @@ pub use command::{LevelDefaults, NATIONS, Resource, Resources, START_POSITION_GU
 pub use document::NEUTRAL;
 pub use document::{Document, NamedFile, Origin, PlayerInfo, SaveError};
 pub use palette::{EntryKind, Palette, PaletteEntry};
+pub use test_play::{TestPlay, TestPlayError, TestPlayKind};
