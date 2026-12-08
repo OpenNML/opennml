@@ -2549,7 +2549,7 @@ in the VFS), `modified`, `undo` and `redo` (the next command in its JSON form or
 
 | `kind` | Parameters | Answer |
 |---|---|---|
-| `editor` | - | `title`, `level` (base name or `null`), `dialog` (`open`, `save_as`, `unsaved` or `null`), `status` (status line), `selection` (object ids), `free_camera` |
+| `editor` | - | `title`, `level` (base name or `null`), `dialog` (`open`, `save_as`, `unsaved` or `null`), `status` (status line), `selection` (object ids), `free_camera`, `camera_target` (`[x, y, z]`, the point the game camera looks at, world coordinates; `null` without a map) |
 | `document` | - | the document (above) |
 | `objects` | `ids`, `guid`, `area` (`[x0, z0, x1, z1]`, world coordinates, inclusive), `limit` - all optional | `{"total", "objects"}`: the objects found in file order (`total` before `limit`), per object `id`, `guid`, `type_name`, `position` `[x, y, z]`, `rotation_y` (radians), `owner` (slot 0-7, 8 neutral, `null`), `script_name` |
 | `players` | - | the players of the level in file order: `slot`, `name` (as stored, a text ID is not resolved), `nation`, `kind` (0 human, 1 AI, 2 passive AI) |

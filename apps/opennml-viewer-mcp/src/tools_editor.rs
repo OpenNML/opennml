@@ -62,7 +62,8 @@ pub struct EditorOpenParams {
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct EditorQueryParams {
     /// Object with the field kind and the parameters of the kind: {"kind": "editor"} (title, open dialog, status
-    /// line, selection, camera), {"kind": "document"} (origin, name, modified, next undo and redo, counts, files),
+    /// line, selection, free_camera, camera_target = point the game camera looks at), {"kind": "document"} (origin,
+    /// name, modified, next undo and redo, counts, files),
     /// {"kind": "objects", "ids": [..], "guid": 4200, "area": [x0, z0, x1, z1], "limit": 200} (objects in file order
     /// with id, guid, type_name, position [x, y, z], rotation_y in radians, owner 0-7 or 8 neutral, script_name;
     /// total = number found; without limit at most 200), {"kind": "players"} (slot, name, nation, kind 0 human,

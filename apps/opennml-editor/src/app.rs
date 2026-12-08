@@ -155,6 +155,10 @@ impl App {
             }
         }
         self.editor.free_camera = self.pane.as_ref().is_some_and(MapPane::free_camera);
+        self.editor.camera_target = self
+            .pane
+            .as_ref()
+            .map(|pane| pane.map.camera.target.to_array());
     }
 
     fn frame(&mut self, event_loop: &ActiveEventLoop) {

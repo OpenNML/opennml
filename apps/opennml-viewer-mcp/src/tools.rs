@@ -1142,7 +1142,7 @@ impl ViewerServer {
     }
 
     #[tool(
-        description = "Queries the editor: query = {\"kind\": ...} with editor (surface: title, dialog, status, selection), document (origin, modified, undo/redo, counts, files), objects (filters ids, guid, area [x0, z0, x1, z1], limit; default limit 200; total = number found) or players. Further kinds pass through to the editor; an unknown kind is an error that lists the kinds the editor knows. Result as JSON."
+        description = "Queries the editor: query = {\"kind\": ...} with editor (surface: title, dialog, status, selection, camera_target = point the game camera looks at), document (origin, modified, undo/redo, counts, files), objects (filters ids, guid, area [x0, z0, x1, z1], limit; default limit 200; total = number found) or players. Further kinds pass through to the editor; an unknown kind is an error that lists the kinds the editor knows. Result as JSON."
     )]
     async fn editor_query(
         &self,

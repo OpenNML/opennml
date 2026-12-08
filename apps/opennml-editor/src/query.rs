@@ -12,7 +12,7 @@ use crate::editor::Editor;
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Query {
-    /// The surface: title, open dialog, status line, selection, camera.
+    /// The surface: title, open dialog, status line, selection, camera (free camera on, target of the game camera).
     Editor,
     /// The open level: origin, name, unsaved changes, next undo and redo, counts, files.
     Document,
@@ -120,6 +120,7 @@ pub fn editor_state(editor: &Editor) -> Value {
         "status": editor.status,
         "selection": editor.selection,
         "free_camera": editor.free_camera,
+        "camera_target": editor.camera_target,
     })
 }
 

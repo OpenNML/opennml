@@ -64,6 +64,8 @@ pub struct Editor {
     pub status: Option<String>,
     /// The free camera is active (mirrors the map view, for the menu).
     pub free_camera: bool,
+    /// Point the game camera looks at (mirrors the map view, for the control channel); `None` without a map.
+    pub camera_target: Option<[f32; 3]>,
     /// Selected objects of the document.
     pub selection: BTreeSet<ObjectId>,
     /// Player names as text IDs resolved (`29081 RED`): the texts of the installation.
@@ -84,6 +86,7 @@ impl Editor {
             unsaved: None,
             status: None,
             free_camera: false,
+            camera_target: None,
             selection: BTreeSet::new(),
             game_texts,
         }
