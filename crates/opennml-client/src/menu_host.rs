@@ -48,11 +48,9 @@ use opennml_ui::input::{MouseButton as UiButton, UiInput};
 use opennml_ui::msg::{DisplayMode, UiEffect};
 use opennml_ui::version_line::draw_version_line;
 use opennml_ui::video::{VIDEO_TEXTURE, speech_path};
-use winit::keyboard::KeyCode;
-use winit::window::Window;
 
 use crate::game::pointer::{POINTER_COUNT, PointerChoice};
-use crate::keys::{InputEvent, MouseButton};
+use crate::keys::{InputEvent, KeyCode, MouseButton};
 use crate::pointer_model::{MOUSE_MODEL_PATH, PointerModel, PointerModelData};
 use crate::save_files::FsSaveFiles;
 use crate::settings::{load_profiles, profiles_path, save_profiles, save_settings, savegame_dir};
@@ -461,7 +459,8 @@ pub struct MenuHost {
 
 impl MenuHost {
     /// Builds the UI on `layer` with the settings `config` (`settings::load_settings`) and loads pointer 7. Music
-    /// lengths as in `build_app`; `opts.display_modes` are the raw modes ([`Self::raw_display_modes`]). `settings` is
+    /// lengths as in `build_app`; `opts.display_modes` are the raw modes of the host (the window programs:
+    /// [`crate::window::raw_display_modes`]; an embedding host without a monitor of its own passes none). `settings` is
     /// a location checked with `settings::settings_path_for` (never in the installation); `None` keeps the settings
     /// only in memory (`WriteSettings` and [`Self::shutdown`] then write nothing). With a settings file the host reads
     /// the profiles from `profiles.ini` next to it (`settings::load_profiles`, replaces `opts.profiles`; missing or
@@ -635,22 +634,6 @@ impl MenuHost {
             phase_ms: data.phase_ms,
             software: !self.app.config().hardware_cursor,
         })
-    }
-
-    /// Raw display modes of the monitor the window is on (winit, order of the system); `VIDEOOPTIONS` filters them
-    /// like the original (`opennml_ui::screens::filter_display_modes`).
-    pub fn raw_display_modes(window: &Window) -> Vec<DisplayMode> {
-        let Some(monitor) = window.current_monitor() else {
-            return Vec::new();
-        };
-        monitor
-            .video_modes()
-            .map(|m| DisplayMode {
-                width: i32::try_from(m.size().width).unwrap_or(i32::MAX),
-                height: i32::try_from(m.size().height).unwrap_or(i32::MAX),
-                bits: i32::from(m.bit_depth()),
-            })
-            .collect()
     }
 
     /// Location of the settings file; `None`: memory only.
@@ -1723,8 +1706,8 @@ mod tests {
         assert_eq!(name(&h, now).as_deref(), Some("N\u{e4}"));
         // Key without a VK and without a character: nothing; focus loss releases everything.
         h.on_key(
-            KeyCode::Fn,
-            vk_of_german(KeyCode::Fn),
+            KeyCode::Other,
+            vk_of_german(KeyCode::Other),
             true,
             None,
             S1024,

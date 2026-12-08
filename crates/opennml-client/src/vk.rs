@@ -1,9 +1,9 @@
-//! Keys of the menu UI as in the original (re/menu-system 12.7): virtual key codes (VK) from the physical keys of
-//! winit, the table of held keys in press order and the character as cp1252.
+//! Keys of the menu UI as in the original (re/menu-system 12.7): virtual key codes (VK) from the physical keys
+//! ([`KeyCode`]), the table of held keys in press order and the character as cp1252.
 //!
 //! The original gets the VK from `WM_KEYDOWN`/`WM_SYSKEYDOWN` (`FUN_0042C1D0`). Shift, Ctrl and Alt report the general
 //! codes `0x10`/`0x11`/`0x12` there (not the left/right form); this is how names like `SHIFT N` arise (chord name
-//! `FUN_0049C340`, `opennml_ui::keys::chord_name`). winit delivers the physical key in US naming. Two mappings exist:
+//! `FUN_0049C340`, `opennml_ui::keys::chord_name`). [`KeyCode`] names the physical key in US naming. Two mappings exist:
 //!
 //! - [`vk_of_layout`] (window input): the VK that Windows reports for this key under the **active layout**, as the
 //!   original (`FUN_0042C1D0` passes `wParam` on, re/menu-system 12.7); elsewhere the German table.
@@ -11,7 +11,7 @@
 //!   that (`0xBB` "+", `0xBF` "#", `0xDB` sharp s, `0xDC` "GRAVE" = `^`), so test scripts run independent of the
 //!   layout of the machine.
 
-use winit::keyboard::KeyCode;
+use crate::keys::KeyCode;
 
 /// VK of the physical key `code` under the active keyboard layout (window input, as the original's `wParam`).
 ///
@@ -28,71 +28,70 @@ pub fn vk_of_layout(code: KeyCode) -> Option<u8> {
 /// The active layout's VK of a layout-dependent key; `None` for other keys or if Windows has no VK for it.
 #[cfg(windows)]
 fn windows_layout_vk(code: KeyCode) -> Option<u8> {
-    use KeyCode as K;
     use windows::Win32::UI::Input::KeyboardAndMouse::{
         GetKeyboardLayout, MAPVK_VSC_TO_VK, MapVirtualKeyExW,
     };
-    use winit::keyboard::PhysicalKey;
-    use winit::platform::scancode::PhysicalKeyExtScancode;
-    let layout_key = matches!(
-        code,
-        K::KeyA
-            | K::KeyB
-            | K::KeyC
-            | K::KeyD
-            | K::KeyE
-            | K::KeyF
-            | K::KeyG
-            | K::KeyH
-            | K::KeyI
-            | K::KeyJ
-            | K::KeyK
-            | K::KeyL
-            | K::KeyM
-            | K::KeyN
-            | K::KeyO
-            | K::KeyP
-            | K::KeyQ
-            | K::KeyR
-            | K::KeyS
-            | K::KeyT
-            | K::KeyU
-            | K::KeyV
-            | K::KeyW
-            | K::KeyX
-            | K::KeyY
-            | K::KeyZ
-            | K::Digit0
-            | K::Digit1
-            | K::Digit2
-            | K::Digit3
-            | K::Digit4
-            | K::Digit5
-            | K::Digit6
-            | K::Digit7
-            | K::Digit8
-            | K::Digit9
-            | K::Semicolon
-            | K::Equal
-            | K::Comma
-            | K::Minus
-            | K::Period
-            | K::Slash
-            | K::Backquote
-            | K::BracketLeft
-            | K::Backslash
-            | K::BracketRight
-            | K::Quote
-            | K::IntlBackslash
-    );
-    if !layout_key {
-        return None;
-    }
-    // None of these keys is extended, so the scancode carries no 0xE0 prefix.
-    let scancode = PhysicalKey::Code(code).to_scancode()?;
+    let scancode = layout_scancode(code)?;
     // SAFETY: plain query of the calling thread's layout and a table lookup; no pointers are passed.
     let vk = unsafe { MapVirtualKeyExW(scancode, MAPVK_VSC_TO_VK, Some(GetKeyboardLayout(0))) };
     u8::try_from(vk).ok().filter(|&v| v != 0)
+}
+
+/// Scancode (set 1, as Windows reports it in `WM_KEYDOWN`) of a layout-dependent key: letters, main-block digits and
+/// the OEM keys; `None` for all other keys. None of these keys is extended, so the scancode carries no 0xE0 prefix.
+pub fn layout_scancode(code: KeyCode) -> Option<u32> {
+    use KeyCode as K;
+    Some(match code {
+        K::Digit1 => 0x02,
+        K::Digit2 => 0x03,
+        K::Digit3 => 0x04,
+        K::Digit4 => 0x05,
+        K::Digit5 => 0x06,
+        K::Digit6 => 0x07,
+        K::Digit7 => 0x08,
+        K::Digit8 => 0x09,
+        K::Digit9 => 0x0A,
+        K::Digit0 => 0x0B,
+        K::Minus => 0x0C,
+        K::Equal => 0x0D,
+        K::KeyQ => 0x10,
+        K::KeyW => 0x11,
+        K::KeyE => 0x12,
+        K::KeyR => 0x13,
+        K::KeyT => 0x14,
+        K::KeyY => 0x15,
+        K::KeyU => 0x16,
+        K::KeyI => 0x17,
+        K::KeyO => 0x18,
+        K::KeyP => 0x19,
+        K::BracketLeft => 0x1A,
+        K::BracketRight => 0x1B,
+        K::KeyA => 0x1E,
+        K::KeyS => 0x1F,
+        K::KeyD => 0x20,
+        K::KeyF => 0x21,
+        K::KeyG => 0x22,
+        K::KeyH => 0x23,
+        K::KeyJ => 0x24,
+        K::KeyK => 0x25,
+        K::KeyL => 0x26,
+        K::Semicolon => 0x27,
+        K::Quote => 0x28,
+        K::Backquote => 0x29,
+        K::Backslash => 0x2B,
+        K::KeyZ => 0x2C,
+        K::KeyX => 0x2D,
+        K::KeyC => 0x2E,
+        K::KeyV => 0x2F,
+        K::KeyB => 0x30,
+        K::KeyN => 0x31,
+        K::KeyM => 0x32,
+        K::Comma => 0x33,
+        K::Period => 0x34,
+        K::Slash => 0x35,
+        K::IntlBackslash => 0x56,
+        _ => return None,
+    })
 }
 
 /// VK of the physical key `code` under the German layout; `None` for keys without a VK in the original.
@@ -214,7 +213,7 @@ pub fn vk_of_german(code: KeyCode) -> Option<u8> {
         K::Equal => 0xDD,     // acute accent
         K::Quote => 0xDE,     // a umlaut
         K::IntlBackslash => 0xE2,
-        _ => return None,
+        K::Other => return None,
     })
 }
 
@@ -333,7 +332,7 @@ impl HeldVk {
         }
     }
 
-    /// Release everything (focus loss: winit does not report the release then).
+    /// Release everything (focus loss: the window does not report the release then).
     pub fn clear(&mut self) {
         self.held.clear();
         self.down.clear();
@@ -446,8 +445,7 @@ mod tests {
                 "\u{df}", "GRAVE", "#"
             ]
         );
-        assert_eq!(vk_of_german(KeyCode::Fn), None);
-        assert_eq!(vk_of_german(KeyCode::MediaPlayPause), None);
+        assert_eq!(vk_of_german(KeyCode::Other), None);
     }
 
     #[test]
@@ -473,7 +471,10 @@ mod tests {
         assert_eq!(chord_name(&held.held()), "CONTROL SHIFT N");
         held.begin_round();
         assert_eq!(chord_name(&held.held()), "CONTROL N");
-        assert_eq!(held.press(KeyCode::Fn, vk_of_german(KeyCode::Fn)), None);
+        assert_eq!(
+            held.press(KeyCode::Other, vk_of_german(KeyCode::Other)),
+            None
+        );
         held.clear();
         assert!(held.held().is_empty());
         held.begin_round();

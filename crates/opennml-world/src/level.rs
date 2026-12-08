@@ -291,8 +291,9 @@ impl LevelScene {
 mod tests {
     use super::*;
     use crate::assets::tests::{game_dir, tga_2x1};
+    use opennml_formats::hlm::HlmFile;
     use opennml_formats::rdo::RdoLayout;
-    use opennml_formats::testutil::{flat_heightmap, sample_rdo, write_hlm, write_rdo, write_tlm};
+    use opennml_formats::testutil::{flat_heightmap, sample_rdo, write_rdo};
     use opennml_formats::tlm::TextureMap;
 
     const LVL: &str = "LEVELFILE V1.08e\r\nPROJECT_FILE \"Data\\Projects\\test.prj\"\r\n[PLAYER]\r\n{\r\n\tPLAYER_NAME \"29081 RED\"\r\n\tPLAYER_PLAYER \"SPA\"\r\n\tPLAYER_TYPE 0\r\n\tPLAYER_COLOR 0\r\n}\r\n";
@@ -311,8 +312,11 @@ mod tests {
             ("data/levels/test/test.lvl", LVL.as_bytes().to_vec()),
             ("data/projects/test.prj", PRJ.as_bytes().to_vec()),
             ("data/levels/test/test.wld", WLD.as_bytes().to_vec()),
-            ("data/levels/test/test.hlm", write_hlm(&heightmap)),
-            ("data/levels/test/test.tlm", write_tlm(&tlm)),
+            (
+                "data/levels/test/test.hlm",
+                HlmFile::from_heightmap(&heightmap).to_bytes(),
+            ),
+            ("data/levels/test/test.tlm", tlm.to_bytes()),
             (
                 "data/r3d/test/kiste.rdo",
                 write_rdo(&sample_rdo(RdoLayout::Standard)),

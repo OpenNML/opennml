@@ -883,7 +883,7 @@ fn window(r: &mut Run, ev: InputEvent) {
 }
 
 /// A physical key through the path of the window (`MenuHost::on_key`, then `GameFlow::input`), without a frame.
-fn window_key(r: &mut Run, code: winit::keyboard::KeyCode, pressed: bool) {
+fn window_key(r: &mut Run, code: crate::keys::KeyCode, pressed: bool) {
     r.host
         .on_key(code, vk_of_german(code), pressed, None, S1024, r.now);
     let ev = InputEvent::Key {
@@ -934,7 +934,7 @@ fn menu_level_blocks_game_keys() {
     // Pause (`GameEngine_Pause` `< −1`), F1/F4 (`0x0042F4A0`/`0x0042F5D4`), Home (`FUN_00420230`), the camera keys,
     // the wheel, the middle button (`GameEngine_UpdateCamera` `0x0043C80F`) and the chat keys (`0x0042EA42`) have no
     // effect. The run is the same frame by frame as without input.
-    use winit::keyboard::KeyCode as K;
+    use crate::keys::KeyCode as K;
     let (Some(mut a), Some(mut b)) = (started(), started()) else {
         return;
     };
@@ -1087,7 +1087,7 @@ fn snapshot_requests_a_hardcopy_in_the_menu_level() {
     assert!(r.flow.take_hardcopy());
     assert!(!r.flow.take_hardcopy(), "once per request");
     r.host.on_key(
-        winit::keyboard::KeyCode::PrintScreen,
+        crate::keys::KeyCode::PrintScreen,
         Some(0x2C),
         false,
         None,

@@ -1,0 +1,23 @@
+[package]
+name = "opennml-view"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+opennml-client.workspace = true
+opennml-control.workspace = true
+opennml-effects.workspace = true
+opennml-formats.workspace = true
+opennml-rda.workspace = true
+opennml-render.workspace = true
+opennml-world.workspace = true
+anyhow.workspace = true
+glam.workspace = true
+log.workspace = true
+wgpu.workspace = true
+
+[dev-dependencies]
+opennml-client = { workspace = true, features = ["testkit"] }
+tempfile.workspace = true

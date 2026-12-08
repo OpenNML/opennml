@@ -20,7 +20,7 @@ use opennml_world::terrain::Terrain;
 use opennml_world::visibility::Frustum;
 
 use crate::browser::{BrowserTime, GROUND_CENTER, Orbit, browser_ground};
-use crate::snapshot::{BROWSER_EFFECT_QUALITY, effect_state};
+use crate::state::{BROWSER_EFFECT_QUALITY, effect_state};
 use opennml_client::game::overlay::{OverlayLine, OverlayText};
 
 /// Background as in the model browser.

@@ -2452,6 +2452,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "opennml-view"
+version = "1.0.0-rc.1"
+dependencies = [
+ "anyhow",
+ "glam",
+ "log",
+ "opennml-client",
+ "opennml-control",
+ "opennml-effects",
+ "opennml-formats",
+ "opennml-rda",
+ "opennml-render",
+ "opennml-world",
+ "tempfile",
+ "wgpu",
+]
+
+[[package]]
 name = "opennml-viewer"
 version = "1.0.0-rc.1"
 dependencies = [
@@ -2475,6 +2493,7 @@ dependencies = [
  "opennml-render",
  "opennml-sim",
  "opennml-ui",
+ "opennml-view",
  "opennml-world",
  "serde",
  "serde_json",

@@ -15,6 +15,11 @@
 //! Split off from `apps/opennml-viewer` without a change in behavior; without `egui`. The UI layer
 //! ([`ui_layer::UiLayer`]) is GPU-free, its renderer (`opennml_render::UiRenderer`) belongs to the host and is passed
 //! in when drawing.
+//!
+//! Only the window scaffolding (`window`, `app_icon`) and the conversion of window input (`winit_input`) know `winit`.
+//! Session, flow and menu host take the own input events (`keys`: key codes, mouse, wheel) and draw into any texture
+//! view of the host; the control channel (`control`) reaches the main thread through a path the host chooses. A
+//! program with another window toolkit can thus host a match.
 
 pub mod app_icon;
 pub mod clock;
@@ -42,3 +47,4 @@ pub mod ui_layer;
 pub mod video;
 pub mod vk;
 pub mod window;
+pub mod winit_input;

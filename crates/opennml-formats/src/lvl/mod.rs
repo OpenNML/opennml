@@ -1,5 +1,13 @@
-//! Level `.lvl`: project file and players, see `docs/formats/lvl.md`. Starting resources and
-//! object configuration (`[RESOURCES]`, `[CONFIGDATA]`, `[UPGRADES]`) are not read here.
+//! Level `.lvl`: project file and players, see `docs/formats/lvl.md`.
+//!
+//! Two views: [`parse_level`] is the run-time view (project file, players); starting resources and
+//! object configuration (`[RESOURCES]`, `[CONFIGDATA]`, `[UPGRADES]`) are read by
+//! [`crate::config::parse_level_setup`]. [`parse_lvl`] returns the lossless file model [`LvlFile`] for the
+//! editor, which writes the file back byte for byte and derives the run-time view.
+
+mod model;
+
+pub use model::*;
 
 use crate::FormatError;
 use crate::text::{Node, parse_blocks};
@@ -39,8 +47,12 @@ pub struct LevelFile {
 
 /// Reads the `.lvl` (top level: `PROJECT_FILE`, `[PLAYER]` blocks).
 pub fn parse_level(text: &str) -> Result<LevelFile, FormatError> {
+    level_from_nodes(&parse_blocks(text)?)
+}
+
+/// The run-time view from the top-level statements of the file.
+fn level_from_nodes(nodes: &[Node]) -> Result<LevelFile, FormatError> {
     use crate::prj::{optional, required, text_value};
-    let nodes = parse_blocks(text)?;
     let project_file = nodes
         .iter()
         .find(|n| n.name().eq_ignore_ascii_case("PROJECT_FILE"))

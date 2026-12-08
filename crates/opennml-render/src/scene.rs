@@ -1523,11 +1523,10 @@ mod tests {
     use crate::capture::{CAPTURE_FORMAT, render_to_image};
     use crate::gpu::{BackendChoice, headless_device};
     use crate::objects::animated_model;
+    use opennml_formats::hlm::HlmFile;
     use opennml_formats::object_cfg::SubObject;
     use opennml_formats::rdo::RdoLayout;
-    use opennml_formats::testutil::{
-        bounds, flat_heightmap, sample_rdo, write_hlm, write_rdo, write_tlm,
-    };
+    use opennml_formats::testutil::{bounds, flat_heightmap, sample_rdo, write_rdo};
     use opennml_formats::tlm::TextureMap;
     use opennml_rda::testutil::{TestFile, build_rda};
     use opennml_world::camera::{AspectMode, CameraSetup, GameCamera, look_at_lh, start_focus};
@@ -1865,13 +1864,14 @@ mod tests {
         tga.extend_from_slice(&[0, 200, 0]);
         let mut heightmap = flat_heightmap(4, 4, 128.0, 0.0);
         heightmap.points[0].position[1] = -50.0;
-        let hlm = write_hlm(&heightmap);
+        let hlm = HlmFile::from_heightmap(&heightmap).to_bytes();
         let kiste = write_rdo(&sample_rdo(RdoLayout::Standard));
-        let tlm = write_tlm(&TextureMap {
+        let tlm = TextureMap {
             dim_x: 4,
             dim_z: 4,
             guids: vec![5; 16],
-        });
+        }
+        .to_bytes();
         // Snow texture: one white, opaque pixel (32 bit).
         let mut snow = vec![0u8; 18];
         snow[2] = 2;

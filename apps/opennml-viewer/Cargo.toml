@@ -17,6 +17,7 @@ opennml-sim.workspace = true
 opennml-ui.workspace = true
 opennml-client.workspace = true
 opennml-randommap.workspace = true
+opennml-view.workspace = true
 egui.workspace = true
 egui-wgpu.workspace = true
 egui-winit.workspace = true
