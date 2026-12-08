@@ -10,6 +10,17 @@ pub const USER_DIR: &str = "OpenNML";
 /// File name of the remembered choice.
 pub const REMEMBERED_FILE: &str = "game-dir.txt";
 
+/// Name of the folder of the user's own levels in the user folder, one subfolder per level.
+pub const USER_LEVELS_DIR: &str = "levels";
+
+/// Folder of the user's own levels: [`USER_LEVELS_DIR`] in the folder of the settings file `settings` (an empty
+/// parent folder counts as `.`). The VFS mounts it with [`crate::Vfs::mount_user_levels`].
+pub fn user_levels_dir(settings: &Path) -> PathBuf {
+    user_dir_from(Some(settings), None, None)
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join(USER_LEVELS_DIR)
+}
+
 /// The user folder from the inputs: the folder of `settings`, otherwise the folder of the non-empty
 /// `settings_env`, otherwise `<local_app_data>\OpenNML`. An empty parent folder counts as `.`.
 pub fn user_dir_from(
@@ -163,6 +174,19 @@ mod tests {
             Some(PathBuf::from("./game-dir.txt"))
         );
         assert_eq!(remembered_file_from(None, None, None), None);
+    }
+
+    #[test]
+    fn user_levels_sit_next_to_the_settings_file() {
+        assert_eq!(USER_LEVELS_DIR, "levels");
+        assert_eq!(
+            user_levels_dir(Path::new("D:/profile/x/Engine.ini")),
+            PathBuf::from("D:/profile/x/levels")
+        );
+        assert_eq!(
+            user_levels_dir(Path::new("Engine.ini")),
+            PathBuf::from("./levels")
+        );
     }
 
     #[test]
