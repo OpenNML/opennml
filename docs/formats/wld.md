@@ -149,8 +149,8 @@ Every `[OBJECT]` block written one statement per line (all objects in the shippe
 addressed by its index in file order (the order of `World::objects`). Edits keep the notation of the untouched part:
 
 - Moving, rotating (`OBJ_YROT`) and setting the owner (`OBJ_COLOR`) replace only the arguments of their line;
-  indentation and the white space after the key stay. Floats are written with `%f` (six decimals), like all
-  764 336 floats in the shipped files. A missing key is inserted at its place in the key order of the original
+  indentation and the white space after the key stay. Floats are written with `%f` (six decimals), like every
+  float in the shipped files. A missing key is inserted at its place in the key order of the original
   editor (`OBJ_NAME`, `OBJ_GUID`, `OBJ_POSITION`, `OBJ_SCALE`, `OBJ_XROT`, `OBJ_YROT`, `OBJ_ZROT`, `OBJ_COLOR`,
   `OBJ_STAND_ON`, `[CONFIG]`).
 - A new object is appended after the last object with the keys `OBJ_GUID` to `OBJ_COLOR`, plus `OBJ_STAND_ON 0` if
