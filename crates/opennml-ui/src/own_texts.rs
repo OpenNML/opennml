@@ -77,6 +77,8 @@ pub const SAVE_DAMAGED: i32 = 99_128;
 /// Message when a single-player savegame does not fit the game data of this installation (rules, map or map
 /// description missing or different).
 pub const SAVE_MISMATCH: i32 = 99_129;
+/// Name of an own map in the map list for skirmish and multiplayer: `%s` the base name of the level.
+pub const OWN_LEVEL: i32 = 99_130;
 
 /// German texts, one line per text (`<ID>=<text>`).
 const DE: &str = include_str!("../texts/de.txt");
@@ -183,7 +185,7 @@ mod tests {
     #[test]
     fn both_columns_have_the_same_placeholders() {
         let (de, en) = tables();
-        assert_eq!(de.len(), 30);
+        assert_eq!(de.len(), 31);
         assert_eq!(en.len(), de.len());
         for (&(id, de), &(en_id, en)) in de.iter().zip(en) {
             assert_eq!(id, en_id, "same order");

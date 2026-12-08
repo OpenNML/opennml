@@ -35,7 +35,7 @@ pub(crate) fn tga_bottom_up(
 
 /// Test VFS: an archive `NML0.RDA` in a throwaway directory that lives as long as the VFS.
 pub(crate) struct TestVfs {
-    vfs: Vfs,
+    pub(crate) vfs: Vfs,
     _dir: tempfile::TempDir,
 }
 
