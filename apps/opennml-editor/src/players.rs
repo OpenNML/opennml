@@ -2,6 +2,7 @@
 //! starting resources, the start position (set with a click on the map) and the level defaults (default starting
 //! resources, season and time of day). Every change is one command of the document.
 
+use opennml_document::owner::SLOTS;
 use opennml_document::{
     Command, Document, LevelDefaults, NATIONS, PlayerInfo, Resource, Resources, Season,
 };
@@ -74,9 +75,9 @@ impl PlayersView {
         self.players.iter().any(|p| p.info.slot == slot)
     }
 
-    /// The first slot 0-7 without a player.
+    /// The first player slot without a player.
     fn free_slot(&self) -> Option<i32> {
-        (0..8).find(|&slot| !self.has_slot(slot))
+        SLOTS.clone().find(|&slot| !self.has_slot(slot))
     }
 }
 

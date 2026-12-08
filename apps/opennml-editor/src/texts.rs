@@ -76,7 +76,7 @@ pub const OWNER: i32 = 99_258;
 pub const SCRIPT_NAME: i32 = 99_259;
 pub const POSITION: i32 = 99_260;
 pub const ROTATION: i32 = 99_261;
-pub const NEUTRAL: i32 = 99_262;
+pub const NEUTRAL_NAME: i32 = 99_262;
 pub const EDIT_HINT: i32 = 99_263;
 /// `%s`: the cause.
 pub const NOT_CHANGED: i32 = 99_264;

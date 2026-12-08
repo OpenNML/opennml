@@ -96,7 +96,7 @@ pub enum Command {
 }
 
 /// Nations of `PLAYER_PLAYER` in the order of the game (`dropdown.ini`, list 0).
-pub const NATIONS: [&str; 6] = ["WID", "PRI", "SPA", "SID", "ENG", "PAT"];
+pub use opennml_formats::sound::NATIONS;
 
 /// Type of the start position objects (`OBJ_GUID`); their owner is the player slot.
 pub const START_POSITION_GUID: u32 = opennml_world::level::START_POINT_GUID;

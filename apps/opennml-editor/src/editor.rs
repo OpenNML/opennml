@@ -4,6 +4,7 @@
 
 use std::collections::BTreeSet;
 
+use opennml_document::owner::SLOTS;
 use opennml_document::user_levels::own_levels;
 use opennml_document::{Command, Document, ObjectId, Origin};
 use opennml_rda::Vfs;
@@ -636,8 +637,8 @@ impl Editor {
                     doc.type_name(o.guid)
                         .map_or_else(|| o.guid.to_string(), |n| format!("{n} ({})", o.guid)),
                     match o.owner {
-                        Some(slot @ 0..=7) => slot.to_string(),
-                        _ => t.get(texts::NEUTRAL),
+                        Some(slot) if SLOTS.contains(&slot) => slot.to_string(),
+                        _ => t.get(texts::NEUTRAL_NAME),
                     },
                     o.script_name.unwrap_or_default(),
                     format!("{x:.0}, {y:.0}, {z:.0}"),

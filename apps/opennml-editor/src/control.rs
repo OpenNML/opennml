@@ -499,7 +499,11 @@ mod tests {
             .map(|p| p["slot"].as_i64().unwrap())
             .collect();
         let slot = slots[1];
-        let empty = (0..8).find(|s| !slots.contains(s)).unwrap();
+        let empty = opennml_document::owner::SLOTS
+            .clone()
+            .map(i64::from)
+            .find(|s| !slots.contains(s))
+            .unwrap();
         let starts = ok(
             &mut editor,
             json!({"id": 3, "cmd": "editor_query", "query": {"kind": "objects", "guid": 4200}}),

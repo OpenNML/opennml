@@ -4,7 +4,8 @@
 
 use std::collections::BTreeSet;
 
-use opennml_document::{Command, Document, EntryKind, NEUTRAL, PaletteEntry, START_POSITION_GUID};
+use opennml_document::owner::{LAST_SLOT, NEUTRAL, SLOTS};
+use opennml_document::{Command, Document, EntryKind, PaletteEntry, START_POSITION_GUID};
 
 use crate::editor::{Action, Editor};
 use crate::preview;
@@ -72,7 +73,7 @@ impl Editor {
         } = self.palette;
         let command = match entry.kind {
             EntryKind::StartPosition => Command::SetStartPosition {
-                slot: owner.clamp(0, 7),
+                slot: owner.clamp(0, LAST_SLOT),
                 x,
                 z,
             },
@@ -151,7 +152,7 @@ fn default_owner(doc: &Document, entry: &PaletteEntry, current: i32) -> i32 {
     let first_slot = players.first().map_or(0, |p| p.slot);
     match entry.kind {
         EntryKind::StartPosition => {
-            if (0..=7).contains(&current) {
+            if SLOTS.contains(&current) {
                 current
             } else {
                 first_slot
@@ -203,7 +204,7 @@ fn chosen_type(ui: &mut egui::Ui, t: Texts, doc: &Document, palette: &mut Palett
     let players = doc.players();
     let slot_name = |slot: i32| match players.iter().find(|p| p.slot == slot) {
         Some(player) => format!("{slot} ({})", player.nation),
-        None if slot == NEUTRAL => t.get(texts::NEUTRAL),
+        None if slot == NEUTRAL => t.get(texts::NEUTRAL_NAME),
         None => slot.to_string(),
     };
     egui::Grid::new("place_settings")
@@ -213,7 +214,7 @@ fn chosen_type(ui: &mut egui::Ui, t: Texts, doc: &Document, palette: &mut Palett
             egui::ComboBox::from_id_salt("place_owner")
                 .selected_text(slot_name(palette.owner))
                 .show_ui(ui, |ui| {
-                    let last = if start { 7 } else { NEUTRAL };
+                    let last = if start { LAST_SLOT } else { NEUTRAL };
                     for slot in 0..=last {
                         ui.selectable_value(&mut palette.owner, slot, slot_name(slot));
                     }

@@ -15,22 +15,20 @@ use std::fmt;
 use opennml_formats::abl::{self, catalog};
 use opennml_rda::{GameVersion, Vfs};
 use opennml_sim::rules::Rules;
-use opennml_sim::setup::{AMBIENT, START_POINT, new_match};
+use opennml_sim::setup::{AMBIENT, new_match};
 use opennml_ui::own_texts;
 use opennml_world::level::load_level;
 use serde::Serialize;
 
-use crate::command::ObjectId;
+use crate::command::{ObjectId, START_POSITION_GUID};
 use crate::document::Document;
+use crate::owner::SLOTS;
 use crate::test_play::TestPlayError;
 
 /// Language of the rules loaded for the check. It selects only the language file for the speech lengths of the
 /// scripts; the language selection of the installation takes precedence, and a missing file only leaves the lengths
 /// empty.
 const RULES_LANGUAGE: &str = "DEU";
-
-/// Highest player slot.
-const LAST_SLOT: i32 = 7;
 
 /// How serious a finding is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -229,8 +227,8 @@ impl Document {
     fn slot_findings(&self) -> Vec<Finding> {
         let players = self.players();
         let slots: BTreeSet<i32> = players.iter().map(|p| p.slot).collect();
-        let start_positions =
-            self.level_script().is_none() || self.objects().iter().any(|o| o.guid == START_POINT);
+        let start_positions = self.level_script().is_none()
+            || self.objects().iter().any(|o| o.guid == START_POSITION_GUID);
         let mut findings = Vec::new();
         for &slot in &slots {
             let count = players.iter().filter(|p| p.slot == slot).count();
@@ -278,12 +276,12 @@ impl Document {
                     .object(id),
                 );
             }
-            let game_object = object.guid != START_POINT && !AMBIENT.contains(&object.guid);
+            let game_object = object.guid != START_POSITION_GUID && !AMBIENT.contains(&object.guid);
             if game_object && !self.creates(object.guid) {
                 let args = vec![id.0.to_string(), type_name.clone(), object.guid.to_string()];
                 unknown.push(Finding::new(FindingKind::UnknownType, args).object(id));
             }
-            if let Some(slot) = object.owner.filter(|s| (0..=LAST_SLOT).contains(s))
+            if let Some(slot) = object.owner.filter(|s| SLOTS.contains(s))
                 && !slots.contains(&slot)
             {
                 let args = vec![id.0.to_string(), type_name, slot.to_string()];

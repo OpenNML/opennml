@@ -6,9 +6,7 @@ use opennml_formats::wld::ObjectBlock;
 use super::Document;
 use crate::catalog::ObjectProperty;
 use crate::command::{CommandError, ObjectId, START_POSITION_GUID};
-
-/// Owner value for "no player" (`OBJ_COLOR 8`).
-pub const NEUTRAL: i32 = 8;
+use crate::owner::OWNERS;
 
 impl Document {
     /// The properties of object `id`: those of its type in the catalog with default and the value set in the object,
@@ -115,13 +113,13 @@ impl Document {
         }))
     }
 
-    /// Sets the owner of the objects `indices`: player slot 0-7 or [`NEUTRAL`]. Start positions keep theirs.
+    /// Sets the owner of the objects `indices`: a player slot or [`crate::owner::NEUTRAL`]. Start positions keep theirs.
     pub(super) fn set_owner(
         &mut self,
         indices: &[usize],
         owner: i32,
     ) -> Result<Vec<(usize, ObjectBlock)>, CommandError> {
-        if !(0..=NEUTRAL).contains(&owner) {
+        if !OWNERS.contains(&owner) {
             return Err(CommandError::InvalidOwner(owner));
         }
         for &index in indices {

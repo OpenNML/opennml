@@ -15,6 +15,7 @@ use crate::command::{
     Command, CommandError, LevelDefaults, NATIONS, ObjectId, Resource, Resources,
     START_POSITION_GUID, Season,
 };
+use crate::owner::SLOTS;
 
 /// Highest `PLAYER_TYPE` (0 human, 1 AI, 2 passive AI).
 const MAX_KIND: u32 = 2;
@@ -162,7 +163,7 @@ impl Document {
         nation: &str,
         kind: u32,
     ) -> Result<Undo, CommandError> {
-        if !(0..8).contains(&slot) {
+        if !SLOTS.contains(&slot) {
             return Err(CommandError::InvalidSlot(slot));
         }
         if self.slots().contains(&slot) {

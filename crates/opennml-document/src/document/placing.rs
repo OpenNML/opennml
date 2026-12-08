@@ -2,13 +2,11 @@
 
 use opennml_formats::wld::NewObject;
 
+use super::Document;
 use super::history::Undo;
-use super::{Document, NEUTRAL};
 use crate::command::{Command, CommandError, ObjectId, START_POSITION_GUID};
+use crate::owner::{OWNERS, SLOTS};
 use crate::palette::{EntryKind, Palette};
-
-/// Player slots 0-7.
-const SLOTS: std::ops::RangeInclusive<i32> = 0..=7;
 
 impl Document {
     /// The types the level can place, grouped by nation and category.
@@ -41,7 +39,7 @@ impl Document {
                     }
                     Some(EntryKind::Object | EntryKind::Ambient) => {}
                 }
-                if !(0..=NEUTRAL).contains(&owner) {
+                if !OWNERS.contains(&owner) {
                     return Err(CommandError::InvalidOwner(owner));
                 }
                 Ok(self.add(guid, x, z, rotation_y, owner, reuse))

@@ -14,6 +14,7 @@ use opennml_client::vk::{HeldVk, MOUSE_LEFT, MOUSE_MIDDLE, MOUSE_RIGHT, vk_of_la
 use opennml_document::{Document, TestPlay, TestPlayError, TestPlayKind};
 use opennml_rda::Vfs;
 use opennml_render::{CAPTURE_FORMAT, UiRenderer};
+use opennml_sim::id::PLAYER_SLOTS;
 use opennml_sim::state::Control;
 use opennml_view::egui_layer::EguiLayer;
 use serde_json::{Value, json};
@@ -211,11 +212,11 @@ impl TestSession {
     pub fn status(&self) -> TestStatus {
         let slots = self.session.sim().map_or_else(Vec::new, |sim| {
             let names = self.session.player_names.as_ref();
-            (0..8u8)
-                .filter(|&s| sim.state.players[usize::from(s)].control != Control::Empty)
+            (0..PLAYER_SLOTS)
+                .filter(|&s| sim.state.players[s].control != Control::Empty)
                 .map(|s| {
-                    let name = names.map_or_else(String::new, |n| n[usize::from(s)].clone());
-                    (s, name)
+                    let name = names.map_or_else(String::new, |n| n[s].clone());
+                    (s as u8, name)
                 })
                 .collect()
         });
@@ -339,7 +340,7 @@ impl TestSession {
         let Some(sim) = self.session.sim() else {
             return json!({"running": true, "level": self.play.level_path});
         };
-        let players: Vec<Value> = (0..8usize)
+        let players: Vec<Value> = (0..PLAYER_SLOTS)
             .filter(|&s| sim.state.players[s].control != Control::Empty)
             .map(|s| {
                 let p = &sim.state.players[s];
