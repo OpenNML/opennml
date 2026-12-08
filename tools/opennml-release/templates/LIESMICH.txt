@@ -116,13 +116,14 @@ entscheidet, erscheinen in {exe} in der Kartenliste für Skirmish und
 Mehrspieler, gekennzeichnet als eigenes Level. Für ein Netzwerkspiel braucht
 jeder Mitspieler das Level unter demselben Namen in diesem Ordner.
 
-Probespielen: Ein Klick spielt das Level so, wie es im Editor ist, ohne
-vorher zu speichern. Das Spiel läuft im Fenster des Editors mit der
-Originaloberfläche des Spiels. Sie wählen den Spielerplatz, den Sie spielen;
-die übrigen Plätze spielen nach ihrem Typ (KI oder passiv). Während der Probe
-können Sie pausieren, das Tempo ändern, den Nebel ausschalten und auf einen
-anderen Platz wechseln. Eine Mission führt ihr Levelskript aus. Beenden Sie
-die Probe, kehren Sie in den Editor zurück, und das Level bleibt, wie es war.
+Probespielen: Das Menü Probespielen (oder F5) spielt das Level so, wie es im
+Editor ist, ohne vorher zu speichern. Das Spiel läuft im Fenster des Editors
+mit der Originaloberfläche des Spiels. Sie wählen den Spielerplatz, den Sie
+spielen; die übrigen Plätze spielen nach ihrem Typ (KI oder passiv). Eine
+Karte läuft wie eine Partie aus der Kartenliste, eine Mission führt ihr
+Levelskript aus. Während der Probe können Sie pausieren, das Tempo ändern,
+den Nebel ausschalten und auf einen anderen Platz wechseln. Beenden Sie die
+Probe, kehren Sie in den Editor zurück, und das Level bleibt, wie es war.
 Das Probespielen startet nicht, solange die Prüfung des Levels Fehler meldet.
 
 

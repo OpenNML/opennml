@@ -2537,8 +2537,30 @@ panels and dialogs, after two frames so that the panels show the last change; `o
 | `editor_save` | `name` (optional) | with `name` saved as own level `name` into the user levels folder, without it an own level under its name (an original level: error, it needs a name); the document plus `folder` |
 | `editor_close` | - | like the close button of the window: without unsaved changes the editor quits, otherwise it shows the warning about unsaved changes. `{"quit", ...}` plus the fields of `editor_query` `editor` |
 | `editor_dialog` | `answer`: `save`/`discard`/`cancel` | answers the warning: `save` saves (an original level opens "Save level as") and quits, `discard` quits without saving, `cancel` closes the warning; `cancel` also closes the dialogs "Open level" and "Save level as". Result like `editor_close`; error if no warning is open |
+| `editor_test_start` | `slot` (optional, 0-7) | starts a test play of the working state (below); `slot` is the player's slot, without it the first human player of the level. Result: the report. Error if one runs already or the match cannot start |
+| `editor_test_step` | `steps` (1-20000) | runs the test play exactly `steps` simulation steps without input, also while it is paused (one frame of 50 ms game time per step); the speed of the panel stays. Result: the report |
+| `editor_test_report` | - | the report of the running test play, `{"running": false}` without one |
+| `editor_test_set` | `paused`, `speed` (0-19), `fog_off`, `slot` (0-7) - at least one | settings as in the panel of the test play: pause of the game, game speed, fog of war off, the slot played (an occupied slot: view, selection and commands; its control stays). Result: the report |
+| `editor_test_end` | - | ends the test play; the editor shows the working state again, unchanged. `{"running": false, "steps", "document"}` |
 
 Errors name the cause; commands that need a level answer `no level open (editor_open first)` without one.
+
+**Test play.** The file set of the working state goes into the memory layer of a copy of the VFS under the path of the
+level, and the match starts from there the same way as a match from a file (level loader, rules, setup, match): the
+document is not saved and not changed. A map (no level script, or one without victory or defeat) plays in free play
+(game type 0) without its level script: the lobby has the active slots in order, each its own team; the player's slot
+is human, AI opponents of the level (`kind` 1) are computers, every other slot is human without anyone playing it. A
+scenario (level script with victory or defeat) plays like a campaign level (game type -1) with its level script and the
+AI; the player's slot is human, the others keep the type of the `.lvl`. Seed 0, game speed 10 at the start. The match
+runs embedded in the editor window with the game UI (bar, minimap, info windows); `screenshot` shows it. While a test
+play runs, `editor_open`, `editor_command`, `editor_undo` and `editor_redo` are refused (`a test play is running: end
+it first (editor_test_end)`).
+
+The report: `level`, `kind` (`map`/`scenario`), `slot`, `paused`, `speed`, `fog_off`, `steps`, `checksum` (16 hex
+digits, the checksum of the last step), `script` (`{"level", "dialog"}`: level script and dialog running), `players`
+(occupied slots: `slot`, `name`, `control` `Human`/`Ai`/`Passive`, `result` 0 playing, 1 lost, 2 won, `gold`, `wood`,
+`food`) and `sim` (the section `sim` of the state snapshot). `editor_query` `editor` has `test_play` (`{"slot", "steps",
+"paused"}` or `null`).
 
 **Document** (result of `editor_open`, `editor_command`, `editor_undo`, `editor_redo`, `editor_save` and of
 `editor_query` `document`): `name` (base name), `origin` (`{"original": <path>}` or `{"own": <name>}`), `lvl_path` (path
@@ -2549,7 +2571,7 @@ in the VFS), `modified`, `undo` and `redo` (the next command in its JSON form or
 
 | `kind` | Parameters | Answer |
 |---|---|---|
-| `editor` | - | `title`, `level` (base name or `null`), `dialog` (`open`, `save_as`, `unsaved` or `null`), `status` (status line), `selection` (object ids), `free_camera`, `camera_target` (`[x, y, z]`, the point the game camera looks at, world coordinates; `null` without a map) |
+| `editor` | - | `title`, `level` (base name or `null`), `dialog` (`open`, `save_as`, `unsaved` or `null`), `status` (status line), `selection` (object ids), `free_camera`, `camera_target` (`[x, y, z]`, the point the game camera looks at, world coordinates; `null` without a map), `test_play` (`{"slot", "steps", "paused"}` of a running test play or `null`) |
 | `document` | - | the document (above) |
 | `objects` | `ids`, `guid`, `area` (`[x0, z0, x1, z1]`, world coordinates, inclusive), `limit` - all optional | `{"total", "objects"}`: the objects found in file order (`total` before `limit`), per object `id`, `guid`, `type_name`, `position` `[x, y, z]`, `rotation_y` (radians), `owner` (slot 0-7, 8 neutral, `null`), `script_name` |
 | `players` | - | the players of the level in file order: `slot`, `name` (as stored, a text ID is not resolved), `nation`, `kind` (0 human, 1 AI, 2 passive AI), `resources` (`{"wood", "food", "gold"}`, `null` = no own entry), `start_position` (`[x, y, z]` or `null`) |
@@ -2624,6 +2646,11 @@ stdio server; manages at most one viewer. It finds the repo root through `NML_RE
 | `editor_save` | `name` (optional) | `editor_save` |
 | `editor_screenshot` | `max_size` (default 1280, `0` = full size) | `screenshot` of the editor window as image content, plus size and checksum |
 | `editor_close` | `answer` (optional: `save`/`discard`/`cancel`) | without `answer` `editor_close`, with `answer` `editor_dialog` |
+| `editor_test_start` | `slot` (optional) | `editor_test_start` |
+| `editor_test_step` | `steps` | `editor_test_step` |
+| `editor_test_report` | - | `editor_test_report` |
+| `editor_test_set` | `paused`, `speed`, `fog_off`, `slot` (optional) | `editor_test_set` |
+| `editor_test_end` | - | `editor_test_end` |
 
 If the viewer ends, all tools except `viewer_start` and `viewer_log` report "Viewer is not running (...)" with the last
 log lines ("Last log lines:").

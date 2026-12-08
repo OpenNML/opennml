@@ -108,12 +108,13 @@ name. Own levels without a script that decides victory or defeat appear in
 a network game every player needs the level under the same name in this
 folder.
 
-Test play: one click plays the level as it is in the editor, without saving
-first. The game runs inside the editor window with the original interface of
-the game. You choose the player slot you play; the other slots play according
-to their type (AI or passive). During test play you can pause, change the
-speed, turn off the fog of war and switch to another slot. A mission runs its
-level script. Ending the test play returns to the editor, and the level stays
+Test play: the menu Test play (or F5) plays the level as it is in the editor,
+without saving first. The game runs inside the editor window with the
+original interface of the game. You choose the player slot you play; the
+other slots play according to their type (AI or passive). A map plays like a
+match from the map list, a mission runs its level script. During test play
+you can pause, change the speed, turn off the fog of war and switch to
+another slot. Ending the test play returns to the editor, and the level stays
 as it was. Test play does not start while the check of the level reports
 errors.
 

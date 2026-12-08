@@ -120,6 +120,40 @@ pub struct EditorCloseParams {
     pub answer: Option<AnswerParam>,
 }
 
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct EditorTestStartParams {
+    /// Player slot 0-7 to play (default: the first human player of the level); the other slots follow their type
+    pub slot: Option<u8>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct EditorTestStepParams {
+    /// Simulation steps to run without input (1 to 20000; 20 steps = 1 game second), also while paused
+    pub steps: u32,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct EditorTestSetParams {
+    /// Pause the test play (true) or let it run (false)
+    pub paused: Option<bool>,
+    /// Game speed 0-19 (10 = normal)
+    pub speed: Option<u8>,
+    /// Fog of war off (true) or on (false)
+    pub fog_off: Option<bool>,
+    /// Play this occupied slot from now on (view, selection and commands; its control stays as it is)
+    pub slot: Option<u8>,
+}
+
+/// The control command of `editor_test_set`.
+pub fn test_set_command(p: &EditorTestSetParams) -> Command {
+    Command::EditorTestSet {
+        paused: p.paused,
+        speed: p.speed,
+        fog_off: p.fog_off,
+        slot: p.slot,
+    }
+}
+
 /// The control command of `editor_open`.
 pub fn open_command(p: &EditorOpenParams) -> Command {
     Command::EditorOpen {
