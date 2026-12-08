@@ -21,7 +21,7 @@ use opennml_formats::wld::{ObjectLight, TerrainParams};
 use opennml_rda::{Vfs, normalize_path};
 use opennml_render::{EntryShadow, ModelEntry, SceneRenderer, ViewParams};
 
-use crate::snapshot::{BROWSER_EFFECT_QUALITY, effect_state, shadow_state};
+use crate::state::{BROWSER_EFFECT_QUALITY, effect_state, shadow_state};
 use opennml_world::anim::{AnimationPlayer, Playback, active_sub_objects, idle_animation};
 use opennml_world::assets::{ModelAsset, ModelCache};
 use opennml_world::camera::{AspectMode, CameraSetup, aspect_factor, game_projection, look_at_lh};
