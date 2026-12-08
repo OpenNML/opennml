@@ -197,6 +197,7 @@ mod tests {
             28,
             "editor: players and level defaults"
         );
+        assert_eq!(in_range(99_480..99_530), 15, "editor: test play");
         assert_eq!(en.len(), de.len());
         for (&(id, de), &(en_id, en)) in de.iter().zip(en) {
             assert_eq!(id, en_id, "same order");

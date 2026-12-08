@@ -199,6 +199,26 @@ impl EguiLayer {
             .register_native_texture(device, view, wgpu::FilterMode::Linear)
     }
 
+    /// Points the registered texture `id` at `view` (a texture drawn by the caller that changed its size).
+    pub fn update_native_texture(
+        &mut self,
+        device: &wgpu::Device,
+        view: &wgpu::TextureView,
+        id: egui::TextureId,
+    ) {
+        self.renderer.update_egui_texture_from_wgpu_texture(
+            device,
+            view,
+            wgpu::FilterMode::Linear,
+            id,
+        );
+    }
+
+    /// Releases a texture registered with [`Self::register_native_texture`].
+    pub fn free_native_texture(&mut self, id: egui::TextureId) {
+        self.renderer.free_texture(&id);
+    }
+
     /// Paints the last pass over `target` (size in physical pixels).
     pub fn paint(
         &mut self,

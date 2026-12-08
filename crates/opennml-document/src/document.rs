@@ -225,13 +225,23 @@ impl Document {
     /// The scene of the level as the game would load it: the file set goes into the memory layer of a copy of
     /// `vfs` at the folder of [`Document::lvl_path`], then the level loader of the game reads it from there.
     pub fn scene(&self, vfs: &Vfs) -> Result<LevelScene> {
+        load_level(&self.memory_vfs(vfs), &self.lvl_path())
+    }
+
+    /// A copy of `vfs` with the file set in its memory layer, at the folder of [`Document::lvl_path`].
+    pub(crate) fn memory_vfs(&self, vfs: &Vfs) -> Vfs {
         let lvl_path = self.lvl_path();
         let dir = lvl_path.rsplit_once('/').map_or("", |(dir, _)| dir);
         let mut vfs = vfs.clone();
         for file in self.file_set() {
             vfs.insert_memory_file(&format!("{dir}/{}", file.name), file.bytes);
         }
-        load_level(&vfs, &lvl_path)
+        vfs
+    }
+
+    /// Bytes of the level script, if the level has one.
+    pub(crate) fn level_script(&self) -> Option<&[u8]> {
+        self.level_script.as_deref()
     }
 
     /// The players of the level in file order.

@@ -1,5 +1,6 @@
 //! Commands of the level editor `opennml-editor` (`editor_*`, `docs/viewer-control.md`, section "Editor
-//! (`editor_*`)"): open a level, query, run a document command, undo, redo, save, close. Document commands and
+//! (`editor_*`)"): open a level, query, run a document command, undo, redo, save, close, and the test play of the
+//! working state (`editor_test_*`: start, steps, report, settings, end). Document commands and
 //! queries travel as JSON objects and are read only by the editor, so new document commands and query kinds need no
 //! change of the protocol.
 
@@ -20,9 +21,42 @@ pub enum EditorAnswer {
     Cancel,
 }
 
+/// Most steps one `editor_test_step` runs (1,000 game seconds).
+pub const MAX_TEST_STEPS: u32 = 20_000;
+/// Highest game speed of a test play (the keys of the game reach 0-19, `GameEngine_ChangeGameSpeed` `0x0042F050`).
+pub const MAX_TEST_SPEED: u8 = 19;
+
+/// A player slot 0-7.
+fn check_slot(slot: Option<u8>) -> Result<(), String> {
+    match slot {
+        Some(slot) if slot > 7 => Err(format!("slot {slot} invalid: allowed 0 to 7")),
+        _ => Ok(()),
+    }
+}
+
 /// Checks the parameters of the `editor_*` commands that can be checked without the editor.
 pub(crate) fn validate(command: &Command) -> Result<(), String> {
     match command {
+        Command::EditorTestStart { slot, .. } => check_slot(*slot),
+        Command::EditorTestStep { steps } if !(1..=MAX_TEST_STEPS).contains(steps) => Err(format!(
+            "steps = {steps} invalid: allowed 1 to {MAX_TEST_STEPS}"
+        )),
+        Command::EditorTestSet {
+            paused,
+            speed,
+            fog_off,
+            slot,
+        } => {
+            if paused.is_none() && speed.is_none() && fog_off.is_none() && slot.is_none() {
+                return Err("nothing to set: give paused, speed, fog_off or slot".into());
+            }
+            if let Some(speed) = speed.filter(|&s| s > MAX_TEST_SPEED) {
+                return Err(format!(
+                    "speed = {speed} invalid: allowed 0 to {MAX_TEST_SPEED}"
+                ));
+            }
+            check_slot(*slot)
+        }
         Command::EditorOpen { level, own, .. } => match (level, own) {
             (Some(_), Some(_)) => Err("level and own are mutually exclusive".into()),
             (None, None) => Err(
@@ -148,6 +182,109 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    /// The commands of the test play: start (slot optional), steps, report, settings, end.
+    #[test]
+    fn test_play_commands_round_trip() {
+        round_trip(
+            json!({"id": 7, "cmd": "editor_test_start", "slot": 3, "paused": true}),
+            Command::EditorTestStart {
+                slot: Some(3),
+                paused: true,
+            },
+        );
+        round_trip(
+            json!({"id": 7, "cmd": "editor_test_start", "paused": false}),
+            Command::EditorTestStart {
+                slot: None,
+                paused: false,
+            },
+        );
+        // `paused` may be left out (default: the match runs).
+        let request: Request =
+            serde_json::from_value(json!({"id": 1, "cmd": "editor_test_start"})).unwrap();
+        assert_eq!(
+            request.command,
+            Command::EditorTestStart {
+                slot: None,
+                paused: false
+            }
+        );
+        round_trip(
+            json!({"id": 7, "cmd": "editor_test_step", "steps": 200}),
+            Command::EditorTestStep { steps: 200 },
+        );
+        round_trip(
+            json!({"id": 7, "cmd": "editor_test_report"}),
+            Command::EditorTestReport,
+        );
+        round_trip(
+            json!({"id": 7, "cmd": "editor_test_set", "paused": true, "speed": 15, "fog_off": true,
+                   "slot": 1}),
+            Command::EditorTestSet {
+                paused: Some(true),
+                speed: Some(15),
+                fog_off: Some(true),
+                slot: Some(1),
+            },
+        );
+        round_trip(
+            json!({"id": 7, "cmd": "editor_test_set", "fog_off": false}),
+            Command::EditorTestSet {
+                paused: None,
+                speed: None,
+                fog_off: Some(false),
+                slot: None,
+            },
+        );
+        round_trip(
+            json!({"id": 7, "cmd": "editor_test_end"}),
+            Command::EditorTestEnd,
+        );
+    }
+
+    #[test]
+    fn test_play_commands_are_checked_before_they_reach_the_editor() {
+        let set = |paused, speed, fog_off, slot| Command::EditorTestSet {
+            paused,
+            speed,
+            fog_off,
+            slot,
+        };
+        for command in [
+            Command::EditorTestStart {
+                slot: Some(7),
+                paused: false,
+            },
+            Command::EditorTestStep { steps: 1 },
+            Command::EditorTestStep {
+                steps: MAX_TEST_STEPS,
+            },
+            set(None, Some(0), None, None),
+            set(None, Some(19), None, Some(0)),
+            set(Some(false), None, None, None),
+        ] {
+            assert_eq!(command.validate(), Ok(()), "{command:?}");
+        }
+        let error = |command: Command| command.validate().unwrap_err();
+        assert!(
+            error(Command::EditorTestStart {
+                slot: Some(8),
+                paused: false
+            })
+            .contains("slot")
+        );
+        assert!(error(Command::EditorTestStep { steps: 0 }).contains("steps"));
+        assert!(
+            error(Command::EditorTestStep {
+                steps: MAX_TEST_STEPS + 1
+            })
+            .contains("steps")
+        );
+        assert!(error(set(None, Some(20), None, None)).contains("speed"));
+        assert!(error(set(None, None, None, Some(8))).contains("slot"));
+        assert!(error(set(None, None, None, None)).contains("nothing"));
     }
 
     #[test]

@@ -19,6 +19,7 @@ use winit::window::WindowId;
 
 use crate::editor::{Action, Editor, Pending};
 use crate::preview::ModelPreview;
+use crate::test_play::{self, Host, TestSession};
 use crate::view::{MapPane, clear, surface, view_options};
 
 /// Inner size of the window at start (logical pixels).
@@ -39,6 +40,8 @@ pub struct App {
     pane: Option<MapPane>,
     /// Model preview of the palette.
     preview: Option<ModelPreview>,
+    /// The running test play.
+    test: Option<TestSession>,
     title: String,
     started: Instant,
     last_frame: Option<Instant>,
@@ -60,6 +63,7 @@ impl App {
             egui: None,
             pane: None,
             preview: None,
+            test: None,
             title: String::new(),
             started: Instant::now(),
             last_frame: None,
@@ -155,6 +159,27 @@ impl App {
                         pane.toggle_free_camera();
                     }
                 }
+                Action::StartTestPlay(slot) => {
+                    if let (Some(shell), Some(egui)) = (&self.shell, &mut self.egui) {
+                        let host = Host {
+                            device: &shell.gpu.device,
+                            queue: &shell.gpu.queue,
+                            egui,
+                        };
+                        let size = shell.gpu.size();
+                        // The status line tells why it did not start.
+                        let _ =
+                            test_play::start(&mut self.test, &mut self.editor, host, slot, size);
+                    }
+                }
+                Action::TestPlay(action) => {
+                    if let Some(egui) = &mut self.egui
+                        && let Err(error) =
+                            test_play::act(&mut self.test, &mut self.editor, egui, action)
+                    {
+                        self.editor.status = Some(error);
+                    }
+                }
                 Action::Quit => event_loop.exit(),
             }
         }
@@ -180,14 +205,22 @@ impl App {
         let mut input = FrameInput::default();
         {
             let editor = &mut self.editor;
-            let pane = &mut self.pane;
+            let (pane, test) = (&mut self.pane, &mut self.test);
             let gpu = &shell.gpu;
             let size = gpu.size();
             egui.run_ui(&shell.window, &gpu.device, &gpu.queue, now_ms, |ui| {
-                (actions, input) = surface(ui, editor, pane.as_mut(), size);
+                (actions, input) = surface(ui, editor, pane.as_mut(), test.as_mut(), size);
             });
         }
         self.apply(event_loop, actions);
+        if let (Some(shell), Some(egui)) = (&self.shell, &mut self.egui) {
+            let host = Host {
+                device: &shell.gpu.device,
+                queue: &shell.gpu.queue,
+                egui,
+            };
+            test_play::frame(&mut self.test, &mut self.editor, host, dt_ms);
+        }
         let title = self.editor.title();
         let (Some(shell), Some(egui)) = (&mut self.shell, &mut self.egui) else {
             return;
@@ -216,15 +249,12 @@ impl App {
             self.editor.palette.preview = preview.texture_for(model.as_deref());
         }
         let vfs = &self.editor.vfs;
-        let (pane, preview) = (&mut self.pane, &mut self.preview);
+        let (pane, preview, test) = (&mut self.pane, &mut self.preview, &mut self.test);
         shell.gpu.render(|device, queue, encoder, target, size| {
             if let Some(preview) = preview {
                 preview.render(device, queue, vfs, encoder);
             }
-            match pane {
-                Some(pane) => pane.render(device, queue, vfs, encoder, target, size),
-                None => clear(encoder, target),
-            }
+            draw_view(device, queue, vfs, encoder, target, size, pane, test);
             egui.paint(device, queue, encoder, target, size);
         });
     }
@@ -278,6 +308,19 @@ impl App {
                 Ok(Response::ok(id, ()))
             }
             other => {
+                if let (Some(shell), Some(egui)) = (&self.shell, &mut self.egui) {
+                    let host = Host {
+                        device: &shell.gpu.device,
+                        queue: &shell.gpu.queue,
+                        egui,
+                    };
+                    let size = shell.gpu.size();
+                    if let Some(result) =
+                        test_play::control(&mut self.test, &mut self.editor, host, size, &other)
+                    {
+                        return result.map(|value| Response::ok(id, value));
+                    }
+                }
                 let reply = crate::control::execute(&mut self.editor, other)?;
                 if reply.actions.contains(&Action::Quit) {
                     self.quit_requested = true;
@@ -299,20 +342,50 @@ impl App {
         let gpu = &shell.gpu;
         let size = gpu.size();
         let vfs = &self.editor.vfs;
-        let pane = &mut self.pane;
+        let (pane, test) = (&mut self.pane, &mut self.test);
         render_to_image(
             &gpu.device,
             &gpu.queue,
             size,
             gpu.surface_format(),
             |encoder, view| {
-                match pane {
-                    Some(pane) => pane.render(&gpu.device, &gpu.queue, vfs, encoder, view, size),
-                    None => clear(encoder, view),
-                }
+                draw_view(
+                    &gpu.device,
+                    &gpu.queue,
+                    vfs,
+                    encoder,
+                    view,
+                    size,
+                    pane,
+                    test,
+                );
                 egui.paint(&gpu.device, &gpu.queue, encoder, view, size);
             },
         )
+    }
+}
+
+/// The view below the surface: during a test play the match into its picture (the surface shows it) over a cleared
+/// target, otherwise the map of the document.
+#[allow(clippy::too_many_arguments)]
+pub fn draw_view(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    vfs: &opennml_rda::Vfs,
+    encoder: &mut wgpu::CommandEncoder,
+    target: &wgpu::TextureView,
+    size: (u32, u32),
+    pane: &mut Option<MapPane>,
+    test: &mut Option<TestSession>,
+) {
+    if let Some(test) = test {
+        test.render(device, queue, encoder);
+        clear(encoder, target);
+        return;
+    }
+    match pane {
+        Some(pane) => pane.render(device, queue, vfs, encoder, target, size),
+        None => clear(encoder, target),
     }
 }
 

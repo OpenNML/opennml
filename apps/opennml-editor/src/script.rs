@@ -22,9 +22,11 @@ use anyhow::{Context, Result, anyhow, bail};
 use opennml_render::{BackendChoice, CAPTURE_FORMAT, headless_device, render_to_image};
 use opennml_view::egui_layer::EguiLayer;
 
+use crate::app::draw_view;
 use crate::editor::{Action, Editor, Pending};
 use crate::preview::ModelPreview;
-use crate::view::{MapPane, clear, surface, view_options};
+use crate::test_play::{self, Host, TestSession};
+use crate::view::{MapPane, surface, view_options};
 
 const FRAME_MS: f32 = 25.0;
 
@@ -38,6 +40,8 @@ struct Run {
     /// egui time in seconds.
     time: f64,
     modifiers: egui::Modifiers,
+    /// The running test play.
+    test: Option<TestSession>,
 }
 
 impl Run {
@@ -77,8 +81,9 @@ impl Run {
         };
         self.time += f64::from(FRAME_MS) / 1000.0;
         let mut result = (Vec::new(), Default::default());
+        let test = &mut self.test;
         self.egui.run_input(&self.device, &self.queue, input, |ui| {
-            result = surface(ui, editor, pane.as_mut(), size);
+            result = surface(ui, editor, pane.as_mut(), test.as_mut(), size);
         });
         let (actions, camera) = result;
         let mut quit = false;
@@ -95,9 +100,32 @@ impl Run {
                         pane.toggle_free_camera();
                     }
                 }
+                Action::StartTestPlay(slot) => {
+                    let host = Host {
+                        device: &self.device,
+                        queue: &self.queue,
+                        egui: &mut self.egui,
+                    };
+                    if let Err(error) = test_play::start(&mut self.test, editor, host, slot, size) {
+                        log::warn!("test play not started: {error}");
+                    }
+                }
+                Action::TestPlay(action) => {
+                    if let Err(error) =
+                        test_play::act(&mut self.test, editor, &mut self.egui, action)
+                    {
+                        log::warn!("test play: {error}");
+                    }
+                }
                 Action::Quit => quit = true,
             }
         }
+        let host = Host {
+            device: &self.device,
+            queue: &self.queue,
+            egui: &mut self.egui,
+        };
+        test_play::frame(&mut self.test, editor, host, FRAME_MS);
         editor.free_camera = pane.as_ref().is_some_and(MapPane::free_camera);
         if let Some(pane) = pane.as_mut() {
             pane.advance(&editor.vfs, camera, size, FRAME_MS);
@@ -120,13 +148,10 @@ impl Run {
         self.frame(editor, pane, Vec::new())?;
         self.frame(editor, pane, Vec::new())?;
         let (device, queue, size, vfs) = (&self.device, &self.queue, self.size, &editor.vfs);
-        let (egui, preview) = (&mut self.egui, &mut self.preview);
+        let (egui, preview, test) = (&mut self.egui, &mut self.preview, &mut self.test);
         let img = render_to_image(device, queue, size, CAPTURE_FORMAT, |encoder, view| {
             preview.render(device, queue, vfs, encoder);
-            match pane {
-                Some(pane) => pane.render(device, queue, vfs, encoder, view, size),
-                None => clear(encoder, view),
-            }
+            draw_view(device, queue, vfs, encoder, view, size, pane, test);
             egui.paint(device, queue, encoder, view, size);
         })?;
         img.save(file)
@@ -155,6 +180,7 @@ pub fn run(
         size,
         time: 0.0,
         modifiers: egui::Modifiers::NONE,
+        test: None,
     };
     let mut pane = run.build(editor)?;
     let mut pointer = egui::Pos2::ZERO;

@@ -24,6 +24,11 @@ pub const AVAILABLE: &[&str] = &[
     "editor_save",
     "editor_close",
     "editor_dialog",
+    "editor_test_start",
+    "editor_test_step",
+    "editor_test_report",
+    "editor_test_set",
+    "editor_test_end",
 ];
 
 /// Result of a command: the response and what the host has to do (rebuild the map, show the objects anew, quit).

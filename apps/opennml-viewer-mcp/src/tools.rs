@@ -19,7 +19,8 @@ use crate::launch::{Profile, Program};
 use crate::session::Session;
 use crate::tools_editor::{
     EditorCloseParams, EditorCommandParams, EditorOpenParams, EditorQueryParams, EditorSaveParams,
-    EditorScreenshotParams, EditorStartParams,
+    EditorScreenshotParams, EditorStartParams, EditorTestSetParams, EditorTestStartParams,
+    EditorTestStepParams,
 };
 use crate::tools_ki::{KiParams, SlotParam};
 use crate::tools_script::ScriptParams;
@@ -1231,6 +1232,65 @@ impl ViewerServer {
         let mut session = self.session.lock().await;
         Ok(reply(crate::tools_editor::run(&mut session, command).await))
     }
+
+    #[tool(
+        description = "Starts a test play of the level as it is in the editor, without saving: the match loads the working state through the memory layer like a match from a file and runs embedded in the editor window with the game UI. slot = the player's slot (default: the first human player); the other slots follow their type. A map plays in free play without its level script, a scenario (level script with victory or defeat) like a campaign level with its script. The window runs the match in real time; paused = true starts it paused at step 0, so that editor_test_step gives exactly the steps asked for. Result: the report as editor_test_report."
+    )]
+    async fn editor_test_start(
+        &self,
+        Parameters(p): Parameters<EditorTestStartParams>,
+    ) -> Result<CallToolResult, McpError> {
+        let command = Command::EditorTestStart {
+            slot: p.slot,
+            paused: p.paused,
+        };
+        let mut session = self.session.lock().await;
+        Ok(reply(crate::tools_editor::run(&mut session, command).await))
+    }
+
+    #[tool(
+        description = "Runs the test play exactly steps simulation steps without input (also while paused; 20 steps = 1 game second), then reports. Two test plays of the same working state give the same checksum after the same steps."
+    )]
+    async fn editor_test_step(
+        &self,
+        Parameters(p): Parameters<EditorTestStepParams>,
+    ) -> Result<CallToolResult, McpError> {
+        let command = Command::EditorTestStep { steps: p.steps };
+        let mut session = self.session.lock().await;
+        Ok(reply(crate::tools_editor::run(&mut session, command).await))
+    }
+
+    #[tool(
+        description = "Report of the running test play as JSON: level, kind (map/scenario), slot, paused, speed, fog_off, steps, checksum (hex), script (level script and dialog running), players (slot, name, control, result 0 playing/1 lost/2 won, gold, wood, food) and sim (state of the match as in viewer_state). {\"running\": false} without a test play. The picture: editor_screenshot."
+    )]
+    async fn editor_test_report(&self) -> Result<CallToolResult, McpError> {
+        let mut session = self.session.lock().await;
+        Ok(reply(
+            crate::tools_editor::run(&mut session, Command::EditorTestReport).await,
+        ))
+    }
+
+    #[tool(
+        description = "Settings of the running test play as in its panel: paused, speed (0-19), fog_off, slot (play another occupied slot). Fields left out stay. Result: the report."
+    )]
+    async fn editor_test_set(
+        &self,
+        Parameters(p): Parameters<EditorTestSetParams>,
+    ) -> Result<CallToolResult, McpError> {
+        let command = crate::tools_editor::test_set_command(&p);
+        let mut session = self.session.lock().await;
+        Ok(reply(crate::tools_editor::run(&mut session, command).await))
+    }
+
+    #[tool(
+        description = "Ends the test play; the editor shows the level again, unchanged. Result: steps played and the document."
+    )]
+    async fn editor_test_end(&self) -> Result<CallToolResult, McpError> {
+        let mut session = self.session.lock().await;
+        Ok(reply(
+            crate::tools_editor::run(&mut session, Command::EditorTestEnd).await,
+        ))
+    }
 }
 
 #[tool_handler(router = self.tool_router)]
@@ -1246,7 +1306,8 @@ impl ServerHandler for ViewerServer {
                  then viewer_time pause and viewer_input with step actions for bit-exact \
                  repeatable checks; viewer_state and viewer_screenshot for reading values. \
                  The level editor: editor_start (or editor_attach), then editor_open, editor_query, \
-                 editor_command, editor_undo, editor_redo, editor_save, editor_screenshot. \
+                 editor_command, editor_undo, editor_redo, editor_save, editor_screenshot; test play with \
+                 editor_test_start, editor_test_step, editor_test_report, editor_test_set, editor_test_end. \
                  Description: docs/viewer-control.md.",
             )
     }
@@ -2480,6 +2541,11 @@ mod tests {
             "editor_save",
             "editor_screenshot",
             "editor_close",
+            "editor_test_start",
+            "editor_test_step",
+            "editor_test_report",
+            "editor_test_set",
+            "editor_test_end",
         ] {
             assert!(tools.iter().any(|t| t.name == name), "tool {name} missing");
         }
