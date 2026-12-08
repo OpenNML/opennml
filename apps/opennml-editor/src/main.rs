@@ -4,6 +4,7 @@
 
 mod app;
 mod editor;
+mod script;
 mod texts;
 mod view;
 
@@ -67,8 +68,11 @@ struct Cli {
     /// Dialog shown in the screenshot
     #[arg(long, requires = "screenshot")]
     screenshot_dialog: Option<ShotDialog>,
-    /// Size of the screenshot in pixels, WIDTHxHEIGHT
-    #[arg(long, default_value = "1280x800", value_parser = parse_size, requires = "screenshot")]
+    /// Run the steps of this script without a window (mouse, keys, pictures; see `script.rs`) and quit
+    #[arg(long, conflicts_with = "screenshot")]
+    script: Option<PathBuf>,
+    /// Size of the screenshot or the scripted run in pixels, WIDTHxHEIGHT
+    #[arg(long, default_value = "1280x800", value_parser = parse_size)]
     size: (u32, u32),
 }
 
@@ -202,6 +206,9 @@ fn main() -> Result<()> {
         }
         None => editor.show_open_dialog(),
     }
+    if let Some(path) = &cli.script {
+        return script::run(&mut editor, cli.backend, cli.size, path);
+    }
     if let Some(out) = &cli.screenshot {
         return screenshot(
             &mut editor,
@@ -251,6 +258,19 @@ mod tests {
         assert_eq!(cli.settings, Some(PathBuf::from("shots/Engine.ini")));
         assert!(Cli::try_parse_from(["opennml-editor", "--level", "a", "--own", "b"]).is_err());
         assert!(Cli::try_parse_from(["opennml-editor", "--screenshot-dialog", "open"]).is_err());
+        let scripted = Cli::try_parse_from([
+            "opennml-editor",
+            "--script",
+            "run.txt",
+            "--size",
+            "1600x1000",
+        ])
+        .unwrap();
+        assert_eq!(scripted.script, Some(PathBuf::from("run.txt")));
+        assert_eq!(scripted.size, (1600, 1000));
+        assert!(
+            Cli::try_parse_from(["opennml-editor", "--script", "a", "--screenshot", "b"]).is_err()
+        );
         assert_eq!(parse_size("640x480"), Ok((640, 480)));
         assert!(parse_size("0x480").is_err());
         assert!(parse_size("640").is_err());

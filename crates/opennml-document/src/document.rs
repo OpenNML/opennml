@@ -6,12 +6,20 @@ use anyhow::{Context, Result, anyhow};
 use opennml_formats::abl;
 use opennml_formats::hlm::HlmFile;
 use opennml_formats::lvl::{LevelFile as LvlRuntime, LvlFile, parse_lvl};
+use opennml_formats::prj::{Project, parse_project};
+use opennml_formats::text::decode_cp1252;
 use opennml_formats::tlm::{TextureMap, parse_tlm};
 use opennml_formats::wld::WldFile;
 use opennml_rda::{Vfs, normalize_path, user_level_path};
 use opennml_world::level::{LevelScene, load_level};
+use opennml_world::terrain::Terrain;
 
+use crate::command::ObjectId;
 use crate::name::{NameError, check_available};
+
+mod history;
+
+use history::History;
 
 /// Action of a level script that starts a dialog; its first parameter names the dialog script
 /// (`<folder of the level script>/<name>.abl`, as the rules load it).
@@ -84,7 +92,16 @@ pub struct Document {
     level_script: Option<Vec<u8>>,
     /// Dialog scripts started by the level script: (name, bytes) in the order of their first start.
     dialogs: Vec<(String, Vec<u8>)>,
-    /// Counts the changes; equal to `saved_revision` when nothing is unsaved.
+    /// The project file of the level (object types); read, not part of the file set.
+    project: Project,
+    /// The terrain of `.wld`, `.hlm` and `.tlm`, for the height of moved objects.
+    terrain: Terrain,
+    /// Id of every object of the `.wld`, in file order.
+    ids: Vec<ObjectId>,
+    /// Executed commands for undo and redo.
+    history: History,
+    /// State of the document: every executed command gives a new revision, undo and redo return to the revision of
+    /// their state. Equal to `saved_revision` when nothing is unsaved.
     revision: u64,
     saved_revision: u64,
 }
@@ -104,8 +121,12 @@ impl Document {
 
         let lvl = parse_lvl(&read(&lvl_path)?).with_context(|| format!("parsing {lvl_path}"))?;
         // The run-time view must exist too: the queries derive from it.
-        lvl.runtime()
+        let level = lvl
+            .runtime()
             .with_context(|| format!("parsing {lvl_path}"))?;
+        let project_path = normalize_path(&level.project_file);
+        let project = parse_project(&decode_cp1252(&read(&project_path)?))
+            .with_context(|| format!("parsing {project_path}"))?;
         let wld_path = format!("{base}.wld");
         let wld = WldFile::parse(&read(&wld_path)?);
         let world = wld
@@ -118,6 +139,8 @@ impl Document {
         let tlm_path = format!("{base}.tlm");
         let tlm = parse_tlm(&read(&tlm_path)?, dim_x, dim_z)
             .with_context(|| format!("parsing {tlm_path}"))?;
+        let terrain = Terrain::new(&world.terrain, &hlm.runtime(), &tlm, &project)
+            .with_context(|| format!("terrain of {lvl_path}"))?;
         let ldg = optional(&format!("{base}.ldg"))?;
         let level_script = optional(&format!("{base}.abl"))?;
 
@@ -131,12 +154,16 @@ impl Document {
         Ok(Self {
             origin: origin.clone(),
             lvl,
-            wld,
             hlm,
             tlm,
             ldg,
             level_script,
             dialogs,
+            project,
+            terrain,
+            ids: (0..wld.object_count() as u32).map(ObjectId).collect(),
+            wld,
+            history: History::default(),
             revision: 0,
             saved_revision: 0,
         })

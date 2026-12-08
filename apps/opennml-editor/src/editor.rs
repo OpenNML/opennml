@@ -2,18 +2,25 @@
 //! changes) and the panels. [`Editor::ui`] builds one egui pass and returns what the host has to do
 //! ([`Action`]); the host owns the map view.
 
+use std::collections::BTreeSet;
+
 use opennml_document::user_levels::own_levels;
-use opennml_document::{Document, Origin};
+use opennml_document::{Command, Document, ObjectId, Origin};
 use opennml_rda::Vfs;
 use opennml_world::level::level_paths;
 
 use crate::texts::{self, Texts};
+
+/// Degrees one step of R / Shift+R turns the selected objects.
+pub const ROTATE_STEP: f32 = 15.0;
 
 /// What the host does after a pass.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Action {
     /// A new document is open (or the document was saved under a new name): rebuild the map view.
     Reload,
+    /// The objects of the document changed (command, undo, redo): show them anew.
+    ObjectsChanged,
     /// Switch between the game camera and the free camera.
     ToggleFreeCamera,
     /// End the program.
@@ -57,6 +64,8 @@ pub struct Editor {
     pub status: Option<String>,
     /// The free camera is active (mirrors the map view, for the menu).
     pub free_camera: bool,
+    /// Selected objects of the document.
+    pub selection: BTreeSet<ObjectId>,
     /// Player names as text IDs resolved (`29081 RED`): the texts of the installation.
     game_texts: Option<opennml_ui::assets::Texts>,
 }
@@ -75,6 +84,7 @@ impl Editor {
             unsaved: None,
             status: None,
             free_camera: false,
+            selection: BTreeSet::new(),
             game_texts,
         }
     }
@@ -85,6 +95,7 @@ impl Editor {
         match Document::open(&self.vfs, origin) {
             Ok(doc) => {
                 self.doc = Some(doc);
+                self.selection.clear();
                 self.status = None;
                 true
             }
@@ -182,6 +193,100 @@ impl Editor {
         }
     }
 
+    /// Executes `command` on the document as one step of the history.
+    pub fn execute(&mut self, command: Command) -> Vec<Action> {
+        let Some(doc) = &mut self.doc else {
+            return Vec::new();
+        };
+        match doc.execute(command) {
+            Ok(()) => self.objects_changed(),
+            Err(error) => {
+                self.status = Some(self.texts.fill(texts::NOT_CHANGED, &[&error.to_string()]));
+                Vec::new()
+            }
+        }
+    }
+
+    /// Undoes the last command.
+    pub fn undo(&mut self) -> Vec<Action> {
+        if self.doc.as_mut().is_some_and(Document::undo) {
+            self.objects_changed()
+        } else {
+            Vec::new()
+        }
+    }
+
+    /// Executes the last undone command again.
+    pub fn redo(&mut self) -> Vec<Action> {
+        if self.doc.as_mut().is_some_and(Document::redo) {
+            self.objects_changed()
+        } else {
+            Vec::new()
+        }
+    }
+
+    /// After a change of the objects: the selection keeps only objects that still exist.
+    fn objects_changed(&mut self) -> Vec<Action> {
+        if let Some(doc) = &self.doc {
+            self.selection.retain(|&id| doc.object(id).is_some());
+        }
+        self.status = None;
+        vec![Action::ObjectsChanged]
+    }
+
+    /// Deletes the selected objects (one step).
+    pub fn delete_selection(&mut self) -> Vec<Action> {
+        if self.selection.is_empty() {
+            return Vec::new();
+        }
+        let ids: Vec<ObjectId> = self.selection.iter().copied().collect();
+        self.execute(Command::delete_objects(ids))
+    }
+
+    /// Turns the selected objects by `degrees` about the vertical axis, each about its own position (one step);
+    /// positive turns counterclockwise seen from above.
+    pub fn rotate_selection(&mut self, degrees: f32) -> Vec<Action> {
+        let Some(doc) = &self.doc else {
+            return Vec::new();
+        };
+        let targets: Vec<(ObjectId, f32)> = self
+            .selection
+            .iter()
+            .filter_map(|&id| doc.object(id))
+            .map(|o| {
+                let turned =
+                    (o.rotation_y + degrees.to_radians()).rem_euclid(std::f32::consts::TAU);
+                (o.id, turned)
+            })
+            .collect();
+        if targets.is_empty() {
+            return Vec::new();
+        }
+        self.execute(Command::rotate_objects(targets))
+    }
+
+    /// A click on the map: on object `hit` (or on none). With `add` (Ctrl/Shift held) the object joins or leaves the
+    /// selection, otherwise it becomes the selection; a click on no object without `add` clears it.
+    pub fn click(&mut self, hit: Option<ObjectId>, add: bool) {
+        match (hit, add) {
+            (Some(id), true) => {
+                if !self.selection.remove(&id) {
+                    self.selection.insert(id);
+                }
+            }
+            (Some(id), false) => {
+                self.selection = BTreeSet::from([id]);
+            }
+            (None, true) => {}
+            (None, false) => self.selection.clear(),
+        }
+    }
+
+    /// Is a dialog open (the map takes no input then)?
+    pub fn dialog_open(&self) -> bool {
+        self.open_dialog.is_some() || self.save_as.is_some() || self.unsaved.is_some()
+    }
+
     /// Window title ([`window_title`]).
     pub fn title(&self) -> String {
         window_title(
@@ -207,7 +312,7 @@ impl Editor {
         actions.extend(self.shortcuts(ui.ctx()));
         actions.extend(self.menu(ui));
         self.status_line(ui);
-        self.level_panel(ui);
+        actions.extend(self.level_panel(ui));
         if self.doc.is_none() {
             self.no_level_hint(ui);
         }
@@ -246,6 +351,56 @@ impl Editor {
         if free && self.doc.is_some() {
             actions.push(Action::ToggleFreeCamera);
         }
+        actions.extend(self.edit_shortcuts(ctx));
+        actions
+    }
+
+    /// Ctrl+Z, Ctrl+Y and Ctrl+Shift+Z, and while no text field has the focus Delete, R and Shift+R (rotate by
+    /// [`ROTATE_STEP`]) and Escape (clear the selection).
+    fn edit_shortcuts(&mut self, ctx: &egui::Context) -> Vec<Action> {
+        use egui::{Key, KeyboardShortcut, Modifiers};
+        if self.doc.is_none() {
+            return Vec::new();
+        }
+        let redo_shift = KeyboardShortcut::new(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z);
+        let undo = KeyboardShortcut::new(Modifiers::COMMAND, Key::Z);
+        let redo = KeyboardShortcut::new(Modifiers::COMMAND, Key::Y);
+        let typing = ctx.egui_wants_keyboard_input();
+        let (redo_shift, undo, redo, delete, right, left, escape) = ctx.input_mut(|i| {
+            let mut key = |modifiers, key| !typing && i.consume_key(modifiers, key);
+            let keys = (
+                key(Modifiers::NONE, Key::Delete),
+                key(Modifiers::SHIFT, Key::R),
+                key(Modifiers::NONE, Key::R),
+                key(Modifiers::NONE, Key::Escape),
+            );
+            (
+                i.consume_shortcut(&redo_shift),
+                i.consume_shortcut(&undo),
+                i.consume_shortcut(&redo),
+                keys.0,
+                keys.1,
+                keys.2,
+                keys.3,
+            )
+        });
+        let mut actions = Vec::new();
+        if undo {
+            actions.extend(self.undo());
+        } else if redo || redo_shift {
+            actions.extend(self.redo());
+        }
+        if delete {
+            actions.extend(self.delete_selection());
+        }
+        if left {
+            actions.extend(self.rotate_selection(ROTATE_STEP));
+        } else if right {
+            actions.extend(self.rotate_selection(-ROTATE_STEP));
+        }
+        if escape {
+            self.selection.clear();
+        }
         actions
     }
 
@@ -276,6 +431,9 @@ impl Editor {
                         actions.extend(self.request(Pending::Quit));
                     }
                 });
+                ui.menu_button(t.get(texts::EDIT), |ui| {
+                    actions.extend(self.edit_menu(ui));
+                });
                 ui.menu_button(t.get(texts::VIEW), |ui| {
                     let mut free = self.free_camera;
                     let enabled = self.doc.is_some();
@@ -291,6 +449,41 @@ impl Editor {
                 });
             });
         });
+        actions
+    }
+
+    /// Entries of the menu "Edit".
+    fn edit_menu(&mut self, ui: &mut egui::Ui) -> Vec<Action> {
+        let t = self.texts;
+        let doc = self.doc.as_ref();
+        let undo = doc.and_then(Document::next_undo).map(|c| t.command(c));
+        let redo = doc.and_then(Document::next_redo).map(|c| t.command(c));
+        let selected = !self.selection.is_empty();
+        let entry = |ui: &mut egui::Ui, enabled: bool, label: String, keys: &str| {
+            ui.add_enabled(enabled, egui::Button::new(label).shortcut_text(keys))
+                .clicked()
+        };
+        let mut actions = Vec::new();
+        let label = |id, command: &Option<String>| match command {
+            Some(command) => format!("{} ({command})", t.get(id)),
+            None => t.get(id),
+        };
+        if entry(ui, undo.is_some(), label(texts::UNDO, &undo), "Ctrl+Z") {
+            actions.extend(self.undo());
+        }
+        if entry(ui, redo.is_some(), label(texts::REDO, &redo), "Ctrl+Y") {
+            actions.extend(self.redo());
+        }
+        ui.separator();
+        if entry(ui, selected, t.get(texts::ROTATE_LEFT), "R") {
+            actions.extend(self.rotate_selection(ROTATE_STEP));
+        }
+        if entry(ui, selected, t.get(texts::ROTATE_RIGHT), "Shift+R") {
+            actions.extend(self.rotate_selection(-ROTATE_STEP));
+        }
+        if entry(ui, selected, t.get(texts::DELETE), "Del") {
+            actions.extend(self.delete_selection());
+        }
         actions
     }
 
@@ -314,11 +507,32 @@ impl Editor {
         });
     }
 
-    fn level_panel(&mut self, ui: &mut egui::Ui) {
+    fn level_panel(&mut self, ui: &mut egui::Ui) -> Vec<Action> {
         let Some(doc) = &self.doc else {
-            return;
+            return Vec::new();
         };
         let t = self.texts;
+        let selected: Vec<[String; 6]> = self
+            .selection
+            .iter()
+            .filter_map(|&id| doc.object(id))
+            .map(|o| {
+                let [x, y, z] = o.position;
+                [
+                    o.id.0.to_string(),
+                    doc.type_name(o.guid)
+                        .map_or_else(|| o.guid.to_string(), |n| format!("{n} ({})", o.guid)),
+                    match o.owner {
+                        Some(slot @ 0..=7) => slot.to_string(),
+                        _ => t.get(texts::NEUTRAL),
+                    },
+                    o.script_name.unwrap_or_default(),
+                    format!("{x:.0}, {y:.0}, {z:.0}"),
+                    format!("{:.0}°", o.rotation_y.to_degrees()),
+                ]
+            })
+            .collect();
+        let mut buttons = (false, false, false);
         let players: Vec<_> = doc
             .players()
             .into_iter()
@@ -343,6 +557,38 @@ impl Editor {
                     if doc.is_modified() {
                         ui.colored_label(ui.visuals().warn_fg_color, t.get(texts::UNSAVED_STATUS));
                     }
+                    ui.separator();
+                    ui.heading(t.get(texts::SELECTION));
+                    if selected.is_empty() {
+                        ui.label(t.get(texts::NOTHING_SELECTED));
+                    } else {
+                        ui.label(t.fill(texts::SELECTED_COUNT, &[&selected.len().to_string()]));
+                        egui::Grid::new("selection").striped(true).show(ui, |ui| {
+                            for id in [
+                                texts::OBJECT,
+                                texts::TYPE,
+                                texts::OWNER,
+                                texts::SCRIPT_NAME,
+                                texts::POSITION,
+                                texts::ROTATION,
+                            ] {
+                                ui.strong(t.get(id));
+                            }
+                            ui.end_row();
+                            for row in &selected {
+                                for cell in row {
+                                    ui.label(cell);
+                                }
+                                ui.end_row();
+                            }
+                        });
+                        ui.horizontal(|ui| {
+                            buttons.0 = ui.button(t.get(texts::ROTATE_LEFT)).clicked();
+                            buttons.1 = ui.button(t.get(texts::ROTATE_RIGHT)).clicked();
+                            buttons.2 = ui.button(t.get(texts::DELETE)).clicked();
+                        });
+                    }
+                    ui.small(t.get(texts::EDIT_HINT));
                     ui.separator();
                     ui.heading(t.get(texts::PLAYERS));
                     egui::Grid::new("players").striped(true).show(ui, |ui| {
@@ -374,6 +620,12 @@ impl Editor {
                     }
                 });
             });
+        match buttons {
+            (true, _, _) => self.rotate_selection(ROTATE_STEP),
+            (_, true, _) => self.rotate_selection(-ROTATE_STEP),
+            (_, _, true) => self.delete_selection(),
+            _ => Vec::new(),
+        }
     }
 
     fn no_level_hint(&self, ui: &mut egui::Ui) {
