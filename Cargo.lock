@@ -2259,6 +2259,43 @@ dependencies = [
 ]
 
 [[package]]
+name = "opennml-document"
+version = "1.0.0-rc.1"
+dependencies = [
+ "anyhow",
+ "log",
+ "opennml-formats",
+ "opennml-rda",
+ "opennml-world",
+ "tempfile",
+ "thiserror 2.0.21",
+]
+
+[[package]]
+name = "opennml-editor"
+version = "1.0.0-rc.1"
+dependencies = [
+ "anyhow",
+ "clap",
+ "egui",
+ "embed-resource",
+ "env_logger",
+ "glam",
+ "image",
+ "log",
+ "opennml-client",
+ "opennml-document",
+ "opennml-formats",
+ "opennml-rda",
+ "opennml-render",
+ "opennml-ui",
+ "opennml-view",
+ "opennml-world",
+ "wgpu",
+ "winit",
+]
+
+[[package]]
 name = "opennml-effects"
 version = "1.0.0-rc.1"
 dependencies = [
@@ -2456,6 +2493,9 @@ name = "opennml-view"
 version = "1.0.0-rc.1"
 dependencies = [
  "anyhow",
+ "egui",
+ "egui-wgpu",
+ "egui-winit",
  "glam",
  "log",
  "opennml-client",
@@ -2467,6 +2507,7 @@ dependencies = [
  "opennml-world",
  "tempfile",
  "wgpu",
+ "winit",
 ]
 
 [[package]]
