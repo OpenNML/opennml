@@ -219,7 +219,7 @@ mod tests {
     fn start_arguments_open_the_level_in_a_window() {
         let p: EditorStartParams = serde_json::from_value(json!({
             "level": "data/levels/multiplayer/[2players]-tintebariver.lvl",
-            "args": ["--settings", "shots/Engine.ini"]
+            "args": ["--settings", "settings/Engine.ini"]
         }))
         .unwrap();
         assert_eq!(
@@ -230,7 +230,7 @@ mod tests {
                 "--window-mode",
                 "windowed",
                 "--settings",
-                "shots/Engine.ini"
+                "settings/Engine.ini"
             ]
         );
         let p: EditorStartParams = serde_json::from_value(
