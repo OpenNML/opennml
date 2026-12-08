@@ -1,23 +1,31 @@
 //! The document of one opened level: files in their file models, the file set, saving.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use anyhow::{Context, Result, anyhow};
 use opennml_formats::abl;
 use opennml_formats::hlm::HlmFile;
 use opennml_formats::lvl::{LevelFile as LvlRuntime, LvlFile, parse_lvl};
-use opennml_formats::prj::{Project, parse_project};
+use opennml_formats::prj::{Project, parse_object_folders, parse_project};
 use opennml_formats::text::decode_cp1252;
 use opennml_formats::tlm::{TextureMap, parse_tlm};
 use opennml_formats::wld::WldFile;
 use opennml_rda::{Vfs, normalize_path, user_level_path};
+use opennml_world::classes::ObjectTypes;
 use opennml_world::level::{LevelScene, load_level};
 use opennml_world::terrain::Terrain;
 
+use crate::catalog::PropertyCatalog;
 use crate::command::ObjectId;
 use crate::name::{NameError, check_available};
+use crate::palette::Palette;
 
 mod history;
+mod placing;
+mod properties;
+
+pub use properties::NEUTRAL;
 
 use history::History;
 
@@ -97,6 +105,10 @@ pub struct Document {
     project: Project,
     /// The terrain of `.wld`, `.hlm` and `.tlm`, for the height of moved objects.
     terrain: Terrain,
+    /// The types the level can place (project file and type data of the game).
+    palette: Palette,
+    /// Properties of the object types (game data; read, not part of the file set).
+    catalog: Arc<PropertyCatalog>,
     /// Id of every object of the `.wld`, in file order.
     ids: Vec<ObjectId>,
     /// Executed commands for undo and redo.
@@ -126,8 +138,15 @@ impl Document {
             .runtime()
             .with_context(|| format!("parsing {lvl_path}"))?;
         let project_path = normalize_path(&level.project_file);
-        let project = parse_project(&decode_cp1252(&read(&project_path)?))
-            .with_context(|| format!("parsing {project_path}"))?;
+        let project_text = decode_cp1252(&read(&project_path)?);
+        let project =
+            parse_project(&project_text).with_context(|| format!("parsing {project_path}"))?;
+        let palette = Palette::new(
+            &project,
+            &parse_object_folders(&project_text)
+                .with_context(|| format!("parsing {project_path}"))?,
+            &ObjectTypes::load(vfs),
+        );
         let wld_path = format!("{base}.wld");
         let wld = WldFile::parse(&read(&wld_path)?);
         let world = wld
@@ -162,9 +181,11 @@ impl Document {
             dialogs,
             project,
             terrain,
+            palette,
+            catalog: Arc::new(PropertyCatalog::load(vfs, &project_path)),
             ids: (0..wld.object_count() as u32).map(ObjectId).collect(),
+            history: History::new(wld.object_count() as u32),
             wld,
-            history: History::default(),
             revision: 0,
             saved_revision: 0,
         })
@@ -184,6 +205,11 @@ impl Document {
             }
             Origin::Own(name) => name,
         }
+    }
+
+    /// The property catalog of the project of the level.
+    pub fn catalog(&self) -> &PropertyCatalog {
+        &self.catalog
     }
 
     /// Normalized VFS path of the `.lvl` the document stands for ([`Origin::lvl_path`]).

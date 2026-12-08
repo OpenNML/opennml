@@ -19,6 +19,18 @@ pub(super) struct History {
     applied: usize,
     /// Last revision given to an edit.
     last_revision: u64,
+    /// Id for the next object a command creates: above all ids given so far.
+    next_id: u32,
+}
+
+impl History {
+    /// Empty history of a document whose objects have the ids below `next_id`.
+    pub(super) fn new(next_id: u32) -> Self {
+        Self {
+            next_id,
+            ..Self::default()
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -29,22 +41,37 @@ struct Edit {
     /// Revision of the document before and after the edit.
     before: u64,
     after: u64,
+    /// Objects the command created; redo creates them under these ids again.
+    created: Vec<ObjectId>,
 }
 
 /// What puts the state before a command back.
 #[derive(Debug, Clone)]
-enum Undo {
+pub(super) enum Undo {
     /// The blocks of the edited objects (index in the `.wld`) before the edit.
     Blocks(Vec<(usize, ObjectBlock)>),
     /// The removed objects in the order of removal.
     Removed(Vec<(ObjectId, RemovedObject)>),
+    /// An object the command created (appended to the `.wld`).
+    Created(ObjectId),
+}
+
+impl Undo {
+    /// The objects the command created.
+    fn created(&self) -> Vec<ObjectId> {
+        match self {
+            Self::Created(id) => vec![*id],
+            Self::Blocks(_) | Self::Removed(_) => Vec::new(),
+        }
+    }
 }
 
 impl Document {
     /// Executes `command` as one step of the history (a redo that was possible is gone then). On an error the
     /// document is unchanged.
     pub fn execute(&mut self, command: Command) -> Result<(), CommandError> {
-        let undo = self.apply(&command)?;
+        let undo = self.apply(&command, &[])?;
+        let created = undo.created();
         let history = &mut self.history;
         history.edits.truncate(history.applied);
         history.last_revision += 1;
@@ -53,6 +80,7 @@ impl Document {
             undo: Some(undo),
             before: self.revision,
             after: history.last_revision,
+            created,
         });
         history.applied += 1;
         self.revision = history.last_revision;
@@ -80,7 +108,8 @@ impl Document {
             return false;
         };
         let (command, after) = (edit.command.clone(), edit.after);
-        match self.apply(&command) {
+        let created = edit.created.clone();
+        match self.apply(&command, &created) {
             Ok(undo) => {
                 self.history.edits[index].undo = Some(undo);
                 self.history.applied += 1;
@@ -100,6 +129,22 @@ impl Document {
     pub fn next_undo(&self) -> Option<&Command> {
         let index = self.history.applied.checked_sub(1)?;
         Some(&self.history.edits[index].command)
+    }
+
+    /// The object the last applied command created ([`Command::PlaceObject`], or [`Command::SetStartPosition`] for
+    /// a slot without start position); `None` if it created none.
+    pub fn last_created(&self) -> Option<ObjectId> {
+        let index = self.history.applied.checked_sub(1)?;
+        self.history.edits[index].created.last().copied()
+    }
+
+    /// A new object id, above all ids given so far (`reuse`: the id the command got when it was first executed).
+    pub(super) fn new_object_id(&mut self, reuse: Option<ObjectId>) -> ObjectId {
+        reuse.unwrap_or_else(|| {
+            let id = ObjectId(self.history.next_id);
+            self.history.next_id += 1;
+            id
+        })
     }
 
     /// The command [`Document::redo`] would execute again.
@@ -204,8 +249,15 @@ impl Document {
             .collect()
     }
 
-    /// Carries out `command` and returns how to undo it; checks everything before changing anything.
-    fn apply(&mut self, command: &Command) -> Result<Undo, CommandError> {
+    /// Carries out `command` and returns how to undo it; checks everything before changing anything. `created`: the
+    /// ids of the objects the command created when it was first executed (redo), empty otherwise.
+    fn apply(&mut self, command: &Command, created: &[ObjectId]) -> Result<Undo, CommandError> {
+        if matches!(
+            command,
+            Command::PlaceObject { .. } | Command::SetStartPosition { .. }
+        ) {
+            return self.apply_placing(command, created.first().copied());
+        }
         let indices = self.indices(&command.object_ids())?;
         match command {
             Command::MoveObjects { objects } => {
@@ -245,6 +297,16 @@ impl Document {
                     .collect();
                 Ok(Undo::Removed(removed))
             }
+            Command::PlaceObject { .. } | Command::SetStartPosition { .. } => {
+                unreachable!("handled above")
+            }
+            Command::SetObjectProperty {
+                property, value, ..
+            } => Ok(Undo::Blocks(self.set_property(&indices, *property, value)?)),
+            Command::ResetObjectProperty { property, .. } => {
+                Ok(Undo::Blocks(self.reset_property(&indices, *property)?))
+            }
+            Command::SetOwner { owner, .. } => Ok(Undo::Blocks(self.set_owner(&indices, *owner)?)),
         }
     }
 
@@ -261,6 +323,11 @@ impl Document {
                     let index = self.wld.restore_object(object);
                     self.ids.insert(index, id);
                 }
+            }
+            Undo::Created(id) => {
+                let index = self.object_index(id).expect("created objects exist");
+                self.ids.remove(index);
+                self.wld.remove_object(index);
             }
         }
     }

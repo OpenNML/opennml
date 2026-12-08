@@ -84,8 +84,10 @@ pub fn execute(editor: &mut Editor, command: Command) -> Result<Reply, String> {
             let command: opennml_document::Command = serde_json::from_value(command)
                 .map_err(|e| format!("document command not readable: {e}"))?;
             let doc = editor.doc.as_mut().ok_or(NO_LEVEL)?;
-            let ids = command.object_ids();
+            let mut ids = command.object_ids();
             doc.execute(command).map_err(|e| e.to_string())?;
+            // Placing names no object: the object it created.
+            ids.extend(doc.last_created().filter(|id| !ids.contains(id)));
             let actions = editor.objects_changed();
             let mut reply = summary(editor, actions)?;
             let doc = editor.doc.as_ref().ok_or(NO_LEVEL)?;
@@ -362,5 +364,93 @@ mod tests {
         )
         .value;
         assert_eq!(nowhere["total"], 0);
+    }
+
+    /// The palette and the property catalog give what valid commands need; placing reports the new object.
+    #[test]
+    fn an_agent_places_from_the_palette_and_reads_properties() {
+        let dir = tempfile::tempdir().unwrap();
+        let Some(mut editor) = editor(dir.path()) else {
+            return;
+        };
+        ok(
+            &mut editor,
+            json!({"id": 1, "cmd": "editor_open", "level": RIVER}),
+        );
+        let palms = ok(
+            &mut editor,
+            json!({"id": 2, "cmd": "editor_query",
+                   "query": {"kind": "palette", "name": "PALME", "entry": "object", "limit": 1}}),
+        )
+        .value;
+        assert!(palms["total"].as_u64().unwrap() > 1, "{palms}");
+        let palm = &palms["entries"][0];
+        assert!(
+            palm["name"]
+                .as_str()
+                .unwrap()
+                .to_lowercase()
+                .contains("palme")
+        );
+        let ambient = ok(
+            &mut editor,
+            json!({"id": 3, "cmd": "editor_query", "query": {"kind": "palette", "entry": "ambient"}}),
+        )
+        .value;
+        assert!(
+            ambient["entries"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|e| e["kind"] == "ambient"),
+            "{ambient}"
+        );
+        let placed = ok(
+            &mut editor,
+            json!({"id": 4, "cmd": "editor_command",
+                   "command": {"op": "place_object", "guid": palm["guid"], "x": 3000.0, "z": 4000.0,
+                               "rotation_y": 0.0, "owner": 8}}),
+        );
+        assert_eq!(
+            placed.value["changed"][0]["guid"], palm["guid"],
+            "{}",
+            placed.value
+        );
+        assert_eq!(placed.value["changed"][0]["position"][0], 3000.0);
+
+        // A type with properties: its catalog and an object of it.
+        let objects = ok(
+            &mut editor,
+            json!({"id": 5, "cmd": "editor_query", "query": {"kind": "objects", "limit": 5000}}),
+        )
+        .value;
+        let (object, catalog) = objects["objects"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find_map(|o| {
+                let catalog = ok(
+                    &mut editor,
+                    json!({"id": 6, "cmd": "editor_query", "query": {"kind": "catalog", "guid": o["guid"]}}),
+                )
+                .value;
+                let any = !catalog["properties"].as_array().unwrap().is_empty();
+                any.then(|| (o.clone(), catalog))
+            })
+            .expect("an object with properties");
+        let properties = ok(
+            &mut editor,
+            json!({"id": 7, "cmd": "editor_query", "query": {"kind": "properties", "id": object["id"]}}),
+        )
+        .value;
+        assert_eq!(
+            properties[0]["guid"], catalog["properties"][0]["guid"],
+            "{properties} {catalog}"
+        );
+        let missing = err(
+            &mut editor,
+            json!({"id": 8, "cmd": "editor_query", "query": {"kind": "properties", "id": 999999}}),
+        );
+        assert!(missing.contains("no object"), "{missing}");
     }
 }

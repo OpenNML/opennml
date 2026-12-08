@@ -30,6 +30,27 @@ pub enum Query {
     },
     /// The players of the level (`[PLAYER]` in file order).
     Players,
+    /// Object types that can be placed (`place_object`), in the order of the palette (nation, category, name),
+    /// filtered: `nation` (abbreviation, `none` = without nation), `category` (prefix), `name` (part, any case),
+    /// `entry` (`object`, `start_position`, `ambient`); at most `limit`.
+    Palette {
+        #[serde(default)]
+        nation: Option<String>,
+        #[serde(default)]
+        category: Option<String>,
+        #[serde(default)]
+        name: Option<String>,
+        #[serde(default)]
+        entry: Option<opennml_document::EntryKind>,
+        #[serde(default)]
+        limit: Option<usize>,
+    },
+    /// The property catalog of object type `guid`: its property file, the properties with label, kind (slider with
+    /// range or dropdown with options) and default.
+    Catalog { guid: u32 },
+    /// The properties of object `id`: catalog properties of its type with default and set value, then entries of its
+    /// `[CONFIG]` the catalog does not know.
+    Properties { id: ObjectId },
 }
 
 /// An object as the queries give it: the document's view plus the name of its type.
@@ -91,6 +112,51 @@ pub fn answer(editor: &Editor, query: Value) -> Result<Value, String> {
             json!({"total": total, "objects": rows})
         }
         Query::Players => to_value(doc()?.players())?,
+        Query::Palette {
+            nation,
+            category,
+            name,
+            entry,
+            limit,
+        } => {
+            let name = name.map(|n| n.to_lowercase());
+            let found: Vec<_> = doc()?
+                .palette()
+                .entries()
+                .iter()
+                .filter(|e| match nation.as_deref() {
+                    None => true,
+                    Some("none") => e.nation.is_none(),
+                    Some(n) => e
+                        .nation
+                        .as_deref()
+                        .is_some_and(|m| m.eq_ignore_ascii_case(n)),
+                })
+                .filter(|e| {
+                    category
+                        .as_deref()
+                        .is_none_or(|c| e.category.starts_with(c))
+                })
+                .filter(|e| {
+                    name.as_deref()
+                        .is_none_or(|n| e.name.to_lowercase().contains(n))
+                })
+                .filter(|e| entry.is_none_or(|k| e.kind == k))
+                .collect();
+            let total = found.len();
+            let entries: Vec<_> = found
+                .into_iter()
+                .take(limit.unwrap_or(usize::MAX))
+                .collect();
+            json!({"total": total, "entries": entries})
+        }
+        Query::Catalog { guid } => to_value(doc()?.catalog().type_properties(guid))?,
+        Query::Properties { id } => {
+            let properties = doc()?
+                .object_properties(id)
+                .ok_or_else(|| format!("no object {id}"))?;
+            to_value(properties)?
+        }
     };
     Ok(value)
 }

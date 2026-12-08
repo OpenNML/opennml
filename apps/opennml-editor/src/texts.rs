@@ -83,6 +83,17 @@ pub const NOT_CHANGED: i32 = 99_264;
 pub const MOVE_OBJECTS: i32 = 99_265;
 pub const ROTATE_OBJECTS: i32 = 99_266;
 pub const DELETE_OBJECTS: i32 = 99_267;
+pub const PALETTE: i32 = 99_300;
+pub const NO_NATION: i32 = 99_301;
+pub const START_POSITION: i32 = 99_302;
+pub const AMBIENT_EFFECT: i32 = 99_303;
+pub const PLACE_HINT: i32 = 99_304;
+pub const CHOOSE_TYPE: i32 = 99_305;
+pub const PLACE_OBJECT: i32 = 99_306;
+pub const SET_START_POSITION: i32 = 99_307;
+/// `%d`: number of types.
+pub const PALETTE_COUNT: i32 = 99_308;
+pub const NO_PREVIEW: i32 = 99_309;
 
 /// The texts of one language.
 #[derive(Debug, Clone, Copy)]
@@ -131,6 +142,11 @@ impl Texts {
             Command::MoveObjects { .. } => MOVE_OBJECTS,
             Command::RotateObjects { .. } => ROTATE_OBJECTS,
             Command::DeleteObjects { .. } => DELETE_OBJECTS,
+            Command::PlaceObject { .. } => PLACE_OBJECT,
+            Command::SetStartPosition { .. } => SET_START_POSITION,
+            Command::SetObjectProperty { .. } => crate::properties::ids::SET_PROPERTY,
+            Command::ResetObjectProperty { .. } => crate::properties::ids::RESET_PROPERTY,
+            Command::SetOwner { .. } => crate::properties::ids::SET_OWNER,
         })
     }
 

@@ -185,7 +185,13 @@ mod tests {
     #[test]
     fn both_columns_have_the_same_placeholders() {
         let (de, en) = tables();
-        assert_eq!(de.len(), 99);
+        // Counted per range of IDs, so texts added in another range leave these lines alone.
+        let in_range =
+            |range: std::ops::Range<i32>| de.iter().filter(|(id, _)| range.contains(id)).count();
+        assert_eq!(in_range(99_100..99_200), 31, "game");
+        assert_eq!(in_range(99_200..99_300), 68, "editor");
+        assert_eq!(in_range(99_300..99_350), 10, "editor: palette");
+        assert_eq!(in_range(99_350..99_400), 17, "editor: properties");
         assert_eq!(en.len(), de.len());
         for (&(id, de), &(en_id, en)) in de.iter().zip(en) {
             assert_eq!(id, en_id, "same order");
