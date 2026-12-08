@@ -117,7 +117,7 @@ impl Document {
     }
 
     /// A scenario if the level script decides victory or defeat or does not parse; otherwise a map.
-    fn test_play_kind(&self) -> TestPlayKind {
+    pub(crate) fn test_play_kind(&self) -> TestPlayKind {
         let Some(script) = self.level_script() else {
             return TestPlayKind::Map;
         };

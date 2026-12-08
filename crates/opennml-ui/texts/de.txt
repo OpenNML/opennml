@@ -188,3 +188,4 @@
 99555=Objekt %s (%s): Das Spiel erzeugt den Typ %s nicht (kein Eintrag in property.ini).
 99556=Ein Skript des Levels verwendet den Namen "%s" eines gelöschten Objekts.
 99557=Objekt %s (%s) gehört Platz %s, der keinen Spieler hat.
+99558=Das Level wird als Karte gespielt, hat aber keine Startposition: Seine Spieler beginnen nur mit ihren gesetzten Objekten.

@@ -35,20 +35,40 @@ fn no_original_level_has_errors() {
         let mut levels = 0;
         let mut unknown_types = BTreeSet::new();
         let mut unknown_objects = 0;
+        let mut maps_without_start_positions = Vec::new();
         for lvl in level_paths(&vfs) {
             let doc = Document::open(&vfs, &Origin::Original(lvl.clone())).unwrap();
             let findings = doc.check(&vfs);
             assert!(errors(&findings).is_empty(), "{lvl}: {findings:#?}");
             // The only warnings: objects of the project types 0 (barrel) and 1 (rock), which have no entry in
-            // `property.ini` - the game leaves them out.
+            // `property.ini` - the game leaves them out; and levels that would play as a map (their level script
+            // decides neither victory nor defeat) without any start position.
             for finding in &findings {
-                assert_eq!(finding.kind, FindingKind::UnknownType, "{lvl}: {finding:?}");
-                unknown_types.insert(finding.args[2].clone());
-                unknown_objects += 1;
+                match finding.kind {
+                    FindingKind::UnknownType => {
+                        unknown_types.insert(finding.args[2].clone());
+                        unknown_objects += 1;
+                    }
+                    FindingKind::MapWithoutStartPositions => {
+                        maps_without_start_positions.push(lvl.clone());
+                    }
+                    _ => panic!("{lvl}: {finding:?}"),
+                }
             }
             levels += 1;
         }
         assert_eq!(levels, 55, "{}", dir.display());
+        // The two menu levels and the debug level of the third campaign.
+        assert_eq!(
+            maps_without_start_positions,
+            [
+                "data/levels/kampagne3/kamp3-4/oxdebug.lvl",
+                "data/levels/men\u{fc}level/men\u{fc}.lvl",
+                "data/levels/men\u{fc}level/men\u{fc}2.lvl",
+            ],
+            "{}",
+            dir.display()
+        );
         assert_eq!(
             unknown_types,
             BTreeSet::from(["0".to_string(), "1".to_string()]),
