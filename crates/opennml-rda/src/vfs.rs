@@ -31,6 +31,14 @@ pub fn user_level_path(base: &str) -> String {
     normalize_path(&format!("{USER_LEVELS_ROOT}/{base}/{base}.lvl"))
 }
 
+/// Is `name` a valid base name of an own level: not empty, only ASCII letters, digits, `-` and `_`?
+pub fn is_user_level_name(name: &str) -> bool {
+    !name.is_empty()
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
 /// All archives of an installation plus loose files in the game directory, the user levels folder and the
 /// memory layer.
 ///
@@ -207,6 +215,32 @@ impl Vfs {
     /// The folder mounted with [`Vfs::mount_user_levels`].
     pub fn user_levels_dir(&self) -> Option<&Path> {
         self.user_levels.as_deref()
+    }
+
+    /// Base names of the own levels in the mounted user levels folder, as the folders are named on disk: every
+    /// subfolder with a valid name ([`is_user_level_name`]) that holds a `<name>.lvl` (case-insensitive, so
+    /// [`user_level_path`] finds it). Sorted by lowercase name; of folders whose names differ only in case only the
+    /// one the VFS reads is listed. Empty without a mount or without the folder.
+    pub fn user_level_names(&self) -> Vec<String> {
+        let Some(entries) = self
+            .user_levels
+            .as_ref()
+            .and_then(|dir| std::fs::read_dir(dir).ok())
+        else {
+            return Vec::new();
+        };
+        let mut names: Vec<String> = entries
+            .flatten()
+            .filter(|item| item.file_type().is_ok_and(|t| t.is_dir()))
+            .filter_map(|item| item.file_name().to_str().map(str::to_string))
+            .filter(|name| is_user_level_name(name))
+            .collect();
+        // The VFS takes the smallest path among case variants (`user_level_file`).
+        names.sort();
+        names.dedup_by(|later, earlier| later.eq_ignore_ascii_case(earlier));
+        names.retain(|name| self.exists(&user_level_path(name)));
+        names.sort_by_key(|name| name.to_ascii_lowercase());
+        names
     }
 
     /// Puts a file into the memory layer (added or replaced). It covers a file of the same path in every other
@@ -816,6 +850,34 @@ mod tests {
         let vfs = &mut u.vfs;
         vfs.insert_memory_file("userlevels:/mine/mine.lvl", b"in memory".to_vec());
         assert_eq!(vfs.read(&user_level_path("mine")).unwrap(), b"in memory");
+    }
+
+    #[test]
+    fn user_level_names_lists_the_level_folders() {
+        let u = with_user_levels();
+        let levels = u.levels();
+        let level = |folder: &str, file: &str| {
+            std::fs::create_dir_all(levels.join(folder)).unwrap();
+            std::fs::write(levels.join(folder).join(file), b"x").unwrap();
+        };
+        level("alpha", "alpha.lvl");
+        level("Zeta-2_x", "zeta-2_X.Lvl");
+        // Not a level: no `<name>.lvl` in the folder, a name outside ASCII letters, digits, `-` and `_`, a loose file.
+        level("NoLevel", "NoLevel.wld");
+        level("Other", "else.lvl");
+        level("with space", "with space.lvl");
+        level("Grün", "Grün.lvl");
+        std::fs::write(levels.join("loose.lvl"), b"x").unwrap();
+        assert_eq!(u.vfs.user_level_names(), ["alpha", "Mine", "Zeta-2_x"]);
+        for name in u.vfs.user_level_names() {
+            assert!(u.vfs.exists(&user_level_path(&name)), "{name}");
+        }
+        // Without a mount or without the folder: none.
+        let unmounted = Vfs::open_game_dir(u.game.path()).unwrap();
+        assert!(unmounted.user_level_names().is_empty());
+        let mut missing = unmounted.clone();
+        missing.mount_user_levels(u.user.path().join("absent"));
+        assert!(missing.user_level_names().is_empty());
     }
 
     #[test]

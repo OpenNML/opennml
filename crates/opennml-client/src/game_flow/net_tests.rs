@@ -1211,15 +1211,27 @@ impl Lan {
         listens: impl Fn(usize) -> bool,
         adjust: impl Fn(usize, &mut EngineConfig),
     ) -> Option<Self> {
+        Self::corpus_prepared(names, listens, adjust, |_, _| {})
+    }
+
+    /// Like [`Self::corpus_listening`], the installation of machine `i` changed by `prepare` before its menu starts
+    /// ([`Run::corpus_prepared`]).
+    pub(super) fn corpus_prepared(
+        names: &[&str],
+        listens: impl Fn(usize) -> bool,
+        adjust: impl Fn(usize, &mut EngineConfig),
+        prepare: impl Fn(usize, &mut Vfs),
+    ) -> Option<Self> {
         let net = MemNet::new();
         let dir = tempfile::tempdir().expect("folder");
         let mut runs = Vec::new();
         let mut ips = Vec::new();
         for (i, name) in names.iter().enumerate() {
-            let mut run = Run::corpus_in(
+            let mut run = Run::corpus_prepared(
                 opennml_ui::app::MenuOptions::default(),
                 Some(net_paths(dir.path(), i).saves),
                 |cfg| adjust(i, cfg),
+                |vfs| prepare(i, vfs),
             )?;
             run.view.real_levels = true;
             let units: Vec<u16> = name.encode_utf16().collect();
@@ -1381,6 +1393,44 @@ impl Lan {
             "{dialog}/{list}: row {row} of {:?}",
             e.items
         );
+    }
+
+    /// Like [`Self::list_row`] for a row below the visible ones: the wheel over the list scrolls it down by `row` rows
+    /// (at most to the end), then the visible rows are clicked from the top until `row` is selected.
+    pub(super) fn list_row_scrolled(&mut self, i: usize, dialog: &str, list: &str, row: usize) {
+        let element = |run: &Run| {
+            crate::ui_control::state_data(&run.host.app, super::tests::S1024, run.now)
+                .elements
+                .into_iter()
+                .find(|e| e.dialog == dialog && e.name == list)
+                .unwrap_or_else(|| panic!("{dialog}/{list} is missing"))
+        };
+        let [x0, y0, x1, _] = element(&self.runs[i]).rect;
+        let x = (x0 + x1) / 2;
+        let run = &mut self.runs[i];
+        let app = &mut run.host.app;
+        app.input(
+            UiInput::Move { x, y: y0 + 11 },
+            super::tests::S1024,
+            run.now,
+        );
+        for _ in 0..row {
+            app.input(UiInput::WheelDown, super::tests::S1024, run.now);
+        }
+        self.settle();
+        for visible in 0..=row {
+            let y = y0 + 11 + 22 * visible as i32;
+            let run = &mut self.runs[i];
+            let app = &mut run.host.app;
+            app.input(UiInput::Move { x, y }, super::tests::S1024, run.now);
+            app.input(UiInput::Down(UiButton::Left), super::tests::S1024, run.now);
+            app.input(UiInput::Up(UiButton::Left), super::tests::S1024, run.now);
+            self.settle();
+            if element(&self.runs[i]).selection == Some(row as i32) {
+                return;
+            }
+        }
+        panic!("{dialog}/{list}: row {row} not reachable");
     }
 
     /// Open `LAN1` (like "Multiplayer" in the main menu; the frame starts the search).
@@ -4455,4 +4505,104 @@ fn command_line_net_match_does_not_record() {
         run.frame();
     }
     assert!(!run.files.autoplay_dir().exists());
+}
+
+/// Map that the own maps of [`own_map_lan`] are copied from.
+const OWN_MAP_SOURCE: &str = "data/levels/multiplayer/[2players]-tintebariver.lvl";
+/// Path of the own map `Riverside` of [`own_map_lan`].
+const OWN_MAP_PATH: &str = "userlevels:/riverside/riverside.lvl";
+
+/// Anna and Bert, each with a user levels folder holding the own map `Riverside`: the files of [`OWN_MAP_SOURCE`]
+/// under the base name, mounted before the menu starts (as `opennml-game` does). On Bert's machine `edit` changes the
+/// `.wld`.
+fn own_map_lan(edit: impl Fn(&mut Vec<u8>)) -> Option<(Lan, tempfile::TempDir)> {
+    let user = tempfile::tempdir().expect("folder");
+    let base = user.path().to_path_buf();
+    let n = Lan::corpus_prepared(
+        &["Anna", "Bert"],
+        |_| true,
+        |_, _| {},
+        |i, vfs| {
+            let levels = base.join(format!("user-{i}")).join("levels");
+            let dir = levels.join("Riverside");
+            std::fs::create_dir_all(&dir).expect("folder");
+            let stem = OWN_MAP_SOURCE.trim_end_matches(".lvl");
+            for ext in ["lvl", "wld", "hlm", "tlm"] {
+                let mut bytes = vfs.read(&format!("{stem}.{ext}")).expect("map file");
+                if ext == "wld" && i == 1 {
+                    edit(&mut bytes);
+                }
+                std::fs::write(dir.join(format!("Riverside.{ext}")), bytes).expect("own map");
+            }
+            vfs.mount_user_levels(levels);
+        },
+    )?;
+    Some((n, user))
+}
+
+/// A network match on an own map from the user levels folder: Anna creates it in `LAN3` with the own map of the list,
+/// Bert has the same map under the same name; the data check finds it equal, and the match runs with equal checksums.
+#[test]
+fn network_match_on_an_own_map() {
+    let Some((mut n, _user)) = own_map_lan(|_| {}) else {
+        return;
+    };
+    // The own map follows the eight `NORMAL` maps of the list, below its visible rows.
+    n.open_lan1(0);
+    n.click(0, "lan1", "create");
+    let row = n.map_row(0, |m| m.own && m.name == "Riverside");
+    n.list_row_scrolled(0, "loadmultiplayermap", "levels", row);
+    n.click(0, "lan3", "create");
+    assert!(n.in_lobby(0), "{:?}", n.dialogs(0));
+    let session = n.lobby(0).session;
+    assert!(matches!(&session.map, MapId::Fixed { path, .. } if path == OWN_MAP_PATH));
+    assert_eq!(session.map_name, "Riverside");
+    n.join(1);
+    assert_eq!(n.own_data(1), Some(DataState::Equal));
+    start_from_lobby(&mut n);
+    let mut seqs = [Vec::new(), Vec::new()];
+    for _ in 0..MAX_LAN_FRAMES {
+        if n.runs.iter().all(|r| r.view.steps() >= 100) {
+            break;
+        }
+        n.frame();
+        for (i, run) in n.runs.iter().enumerate() {
+            collect_lan(&mut seqs[i], run);
+        }
+    }
+    let prefix = |seq: &[(u64, u64)]| -> Vec<(u64, u64)> {
+        seq.iter().copied().take_while(|&(s, _)| s <= 100).collect()
+    };
+    assert_eq!(prefix(&seqs[0]).len(), 101, "host up to tick 100");
+    assert_eq!(prefix(&seqs[1]), prefix(&seqs[0]), "equal checksums");
+    for (i, run) in n.runs.iter().enumerate() {
+        assert!(run.flow.running(), "machine {i}");
+        assert_eq!(n.phase(i), NetPhase::Match);
+        let game = run.view.game.as_ref().expect("match");
+        assert_eq!(game.level, OWN_MAP_PATH, "machine {i}");
+        assert_eq!(run.view.last_setup.as_ref().map(|s| s.mode), Some(0));
+    }
+}
+
+/// Bert's own map of the same name differs (one digit of the `.wld`): when Anna switches the session to her own map,
+/// the map checksum shows it, Bert's row is `Missing` and `START` stays locked, as for an original map.
+#[test]
+fn differing_own_map_is_caught_by_the_map_checksum() {
+    let Some((mut n, _user)) = own_map_lan(|bytes| bump_last_digit(bytes)) else {
+        return;
+    };
+    let byes = n.count_byes(1, "Bert");
+    n.host(0, Some("tinte"));
+    n.join(1);
+    assert_eq!(n.own_data(1), Some(DataState::Equal));
+    let checksum = map_checksum(&n.runs[0].vfs, OWN_MAP_PATH).expect("own map of the host");
+    assert_ne!(map_checksum(&n.runs[1].vfs, OWN_MAP_PATH), Some(checksum));
+    switch_session(
+        &mut n,
+        MapId::Fixed {
+            path: OWN_MAP_PATH.into(),
+            checksum,
+        },
+    );
+    assert_client_blocked(&mut n, &byes, &DataState::Missing);
 }

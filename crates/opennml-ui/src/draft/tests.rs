@@ -3,6 +3,7 @@
 
 use opennml_formats::mp_levels::{GameTypeDesc, NationDesc};
 use opennml_formats::wld::parse_world;
+use opennml_rda::normalize_path;
 use opennml_rda::testutil::{GameVersion, game_version};
 
 use super::*;
@@ -98,6 +99,7 @@ pub(crate) fn catalog(maps: &[(&str, &str, usize, i32, bool)]) -> MapCatalog {
                     preview: preview_path(&path),
                     level_read: loadable,
                     world_read: loadable,
+                    own: false,
                 }
             })
             .collect(),
@@ -475,4 +477,258 @@ fn seed_rand_is_the_msvc_sequence() {
     assert_eq!(rand, SeedRand(1));
     let values: Vec<i32> = (0..5).map(|_| rand.next()).collect();
     assert_eq!(values, [41, 18467, 6334, 26500, 19169]);
+}
+
+/// Installation with `randommaptypes.ini` and one map in the map list, plus a user levels folder (mounted, initially
+/// empty) for own levels.
+struct OwnLevels {
+    vfs: crate::testutil::TestVfs,
+    user: tempfile::TempDir,
+}
+
+impl OwnLevels {
+    fn new() -> OwnLevels {
+        let types = "GNAME 15540\r\nGTYPE NORMAL\r\nGNAME 15544\r\nGTYPE RAILROAD1\r\nNNAME 15120\r\nNTYPE WID\r\nNNAME 15121\r\nNTYPE PRI\r\n";
+        let list =
+            "NAME 15800\r\nTYPE NORMAL\r\nPATH data/levels/multiplayer/[2Players]-Orig.lvl\r\n";
+        let mut vfs = crate::testutil::test_vfs(&[
+            (RANDOM_MAP_TYPES_PATH, types.as_bytes().to_vec()),
+            (
+                "data/levels/multiplayer/levels0000.ini",
+                list.as_bytes().to_vec(),
+            ),
+            (
+                "data/levels/multiplayer/[2Players]-Orig.lvl",
+                lvl(&["WID", "PRI"]).into_bytes(),
+            ),
+            (
+                "data/levels/multiplayer/[2Players]-Orig.wld",
+                wld(64).into_bytes(),
+            ),
+        ]);
+        let user = tempfile::tempdir().unwrap();
+        vfs.vfs.mount_user_levels(user.path().join("levels"));
+        OwnLevels { vfs, user }
+    }
+
+    /// Own level `name` with `.lvl` (one `[PLAYER]` block per nation), `.wld` and optionally a level script.
+    fn level(&self, name: &str, nations: &[&str], script: Option<&str>) {
+        let dir = self.user.path().join("levels").join(name);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(format!("{name}.lvl")), lvl(nations)).unwrap();
+        std::fs::write(dir.join(format!("{name}.wld")), wld(128)).unwrap();
+        if let Some(script) = script {
+            std::fs::write(dir.join(format!("{name}.abl")), script).unwrap();
+        }
+    }
+}
+
+fn lvl(nations: &[&str]) -> String {
+    let mut text = String::from("LEVELFILE V1.0\r\n\r\n");
+    for (nation, color) in nations.iter().zip(0..) {
+        text.push_str(&format!(
+            "[PLAYER]\r\n{{\r\n\tPLAYER_PLAYER \"{nation}\"\r\n\tPLAYER_COLOR {color}\r\n}}\r\n"
+        ));
+    }
+    text
+}
+
+fn wld(dim: i32) -> String {
+    format!("WORLDFILE V1.08e\r\n\r\n[TERRAIN]\r\n{{\r\n\tTERRAIN_DIM_X {dim}\r\n}}\r\n")
+}
+
+/// Level script with one block and the given action lines.
+fn script(actions: &[&str]) -> String {
+    let mut text = String::from("{\r\n\t[BESCHREIBUNG=b]\r\n\t[BEDINGUNG=&1;0:Always]\r\n");
+    for action in actions {
+        text.push_str(&format!("\t{action}\r\n"));
+    }
+    text + "}\r\n"
+}
+
+#[test]
+fn own_maps_follow_the_map_list_and_scenarios_stay_out() {
+    let own = OwnLevels::new();
+    own.level("Plain", &["WID", "PRI", "PRI"], None);
+    own.level(
+        "aRiver",
+        &["PRI", "WID"],
+        Some(&script(&["[AKTION=n21;0;1;500:Gold]"])),
+    );
+    own.level(
+        "Story",
+        &["WID", "PRI"],
+        Some(&script(&["[AKTION=n13;0:Victory]"])),
+    );
+    own.level(
+        "Lost",
+        &["WID", "PRI"],
+        Some(&script(&["[AKTION=n4;1:Defeat]"])),
+    );
+    // An unreadable level script cannot show that the level is a map.
+    own.level(
+        "Broken",
+        &["WID", "PRI"],
+        Some(&script(&["[AKTION=n21;0;1;500]"])),
+    );
+    let texts = Texts::own_only(GameVersion::English);
+    let maps = MapCatalog::load(&own.vfs, &texts);
+
+    let listed: Vec<(&str, &str, &str, bool)> = maps
+        .maps
+        .iter()
+        .map(|m| {
+            (
+                m.name.as_str(),
+                m.entry.path.as_str(),
+                m.entry.kind.as_str(),
+                m.own,
+            )
+        })
+        .collect();
+    // The fixed list first, then the own maps by name; display name = folder name on disk.
+    assert_eq!(listed[0].1, "data/levels/multiplayer/[2Players]-Orig.lvl");
+    assert!(!listed[0].3);
+    assert_eq!(
+        listed[1..],
+        [
+            ("aRiver", "userlevels:/ariver/ariver.lvl", "NORMAL", true),
+            ("Plain", "userlevels:/plain/plain.lvl", "NORMAL", true),
+        ]
+    );
+    // Slots and size from the own files, like an original map.
+    let plain = &maps.maps[2];
+    assert!(plain.level_read && plain.world_read);
+    assert_eq!(plain.players(), 3);
+    assert_eq!(
+        plain.slots.iter().map(|s| s.nation).collect::<Vec<_>>(),
+        [0, 1, 1]
+    );
+    assert_eq!(plain.size_class, 1);
+    // In the list of the game modes with `NORMAL`, marked as own level.
+    assert_eq!(maps.filtered(0), [0, 1, 2]);
+    assert_eq!(maps.filtered(1), Vec::<usize>::new());
+    assert_eq!(plain.list_name(&texts), "Plain (own level)");
+    assert_eq!(maps.maps[0].list_name(&texts), maps.maps[0].name);
+    let german = Texts::own_only(GameVersion::German);
+    assert_eq!(plain.list_name(&german), "Plain (eigenes Level)");
+    // Selecting the own map takes over its path, size and player count.
+    let mut level = SelectedLevel::default();
+    assert!(level.select(&maps, 0, 2, &texts));
+    assert_eq!(level.info.path, "userlevels:/plain/plain.lvl");
+    assert_eq!(level.info.name, "Plain");
+    assert_eq!((level.info.players, level.info.size_class), (3, 1));
+}
+
+#[test]
+fn without_own_maps_the_list_is_unchanged() {
+    let own = OwnLevels::new();
+    let texts = Texts::own_only(GameVersion::English);
+    let mut unmounted = own.vfs.vfs.clone();
+    unmounted.mount_user_levels(own.user.path().join("absent"));
+    let before = MapCatalog::load(&unmounted, &texts);
+    assert_eq!(before.maps.len(), 1);
+    // Folder missing, folder empty, only a scenario.
+    assert_eq!(MapCatalog::load(&own.vfs, &texts), before);
+    std::fs::create_dir_all(own.user.path().join("levels")).unwrap();
+    assert_eq!(MapCatalog::load(&own.vfs, &texts), before);
+    own.level(
+        "Story",
+        &["WID", "PRI"],
+        Some(&script(&["[AKTION=n13;0:Victory]"])),
+    );
+    assert_eq!(MapCatalog::load(&own.vfs, &texts), before);
+}
+
+/// Base name of an own level copied from the original level `lvl`: the file name without the extension, reduced to
+/// the allowed characters.
+fn own_base(lvl: &str) -> String {
+    let file = lvl.rsplit('/').next().unwrap();
+    file.trim_end_matches(".lvl")
+        .to_lowercase()
+        .chars()
+        .filter(|ch| ch.is_ascii_alphanumeric() || *ch == '-' || *ch == '_')
+        .collect()
+}
+
+/// Every level of the installation copied into a user levels folder as own level (base name from the file name,
+/// reduced to the allowed characters): the multiplayer maps appear in the map list as own maps, the campaign missions
+/// (each with a level script that decides victory or defeat) do not.
+#[test]
+fn copied_original_levels_list_maps_but_not_scenarios() {
+    let Some(c) = corpus() else {
+        return;
+    };
+    let user = tempfile::tempdir().unwrap();
+    let mut vfs = c.vfs.clone();
+    vfs.mount_user_levels(user.path().join("levels"));
+    let mut levels: Vec<String> = c
+        .vfs
+        .files()
+        .map(|(_, e)| normalize_path(&e.path))
+        .filter(|p| p.starts_with("data/levels/") && p.ends_with(".lvl"))
+        .collect();
+    levels.sort();
+    levels.dedup();
+    let (mut maps, mut scenarios) = (Vec::new(), Vec::new());
+    for (lvl, i) in levels.iter().zip(0..) {
+        let stem = lvl.trim_end_matches(".lvl");
+        let base = format!("{}_{i}", own_base(lvl));
+        let dir = user.path().join("levels").join(&base);
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut decides = false;
+        for ext in ["lvl", "wld", "abl"] {
+            if let Ok(bytes) = c.vfs.read(&format!("{stem}.{ext}")) {
+                if ext == "abl" {
+                    decides = abl::parse(&bytes).runtime().unwrap().decides_outcome();
+                }
+                std::fs::write(dir.join(format!("{base}.{ext}")), bytes).unwrap();
+            }
+        }
+        if lvl.contains("/multiplayer/") {
+            assert!(!decides, "{lvl}: a multiplayer map decides the outcome");
+        }
+        // Campaign missions `kamp<n>-<m>.lvl` (beside them lies a debug level `oxdebug.lvl` without a script).
+        if lvl.rsplit('/').next().unwrap().starts_with("kamp") {
+            assert!(
+                decides,
+                "{lvl}: a campaign mission without victory or defeat"
+            );
+        }
+        if decides {
+            scenarios.push(base);
+        } else {
+            maps.push(base);
+        }
+    }
+    let catalog = MapCatalog::load(&vfs, &c.texts);
+    let original = MapCatalog::load(&c.vfs, &c.texts);
+    assert_eq!(catalog.maps[..original.maps.len()], original.maps[..]);
+    let mut own: Vec<String> = catalog.maps[original.maps.len()..]
+        .iter()
+        .map(|m| {
+            assert!(m.own && m.level_read && m.world_read, "{}", m.name);
+            assert_eq!(m.entry.kind, "NORMAL");
+            m.name.clone()
+        })
+        .collect();
+    own.sort();
+    maps.sort();
+    assert_eq!(own, maps);
+    let other_maps: Vec<&String> = maps
+        .iter()
+        .filter(|base| {
+            !original
+                .maps
+                .iter()
+                .any(|m| base.starts_with(&own_base(&m.entry.path)))
+        })
+        .collect();
+    eprintln!(
+        "{} levels: {} maps, {} scenarios; maps outside the map list: {other_maps:?}",
+        levels.len(),
+        maps.len(),
+        scenarios.len()
+    );
+    assert!(!scenarios.is_empty());
 }

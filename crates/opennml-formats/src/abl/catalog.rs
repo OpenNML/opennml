@@ -133,6 +133,23 @@ pub fn condition(number: i32) -> Option<&'static ConditionSpec> {
         .and_then(|i| CONDITIONS.get(i))
 }
 
+/// Action "Defeat for player".
+pub const DEFEAT_ACTION: i32 = 4;
+/// Action "Victory for player".
+pub const VICTORY_ACTION: i32 = 13;
+
+impl ScriptFile {
+    /// Does the script decide victory or defeat, that is, does an active block have an action
+    /// [`VICTORY_ACTION`] or [`DEFEAT_ACTION`]? A level whose script does is a scenario, otherwise a map
+    /// (played by the rules of the game type).
+    pub fn decides_outcome(&self) -> bool {
+        self.blocks
+            .iter()
+            .flat_map(|block| &block.actions)
+            .any(|a| matches!(a.number, DEFEAT_ACTION | VICTORY_ACTION))
+    }
+}
+
 impl AblError {
     /// User-visible message "Script {path}, line {line}: ...".
     pub fn in_script(&self, path: &str) -> String {
@@ -683,6 +700,20 @@ mod tests {
         }
         text.push_str("}\r\n");
         script(&text)
+    }
+
+    #[test]
+    fn script_decides_the_outcome_with_an_active_victory_or_defeat_action() {
+        assert!(block(&["[AKTION=n13;player 0:Victory]"]).decides_outcome());
+        assert!(block(&["[AKTION=w4;1:Defeat]"]).decides_outcome());
+        assert!(!block(&["[AKTION=n21;0;1;100:Give resources]"]).decides_outcome());
+        assert!(!script("").decides_outcome());
+        // A deactivated block does not run, so its actions do not count.
+        let deactivated =
+            "{\r\n\t[DEACTIVATE]\r\n\t[BESCHREIBUNG=b]\r\n\t[AKTION=n13;0:Victory]\r\n}\r\n";
+        assert!(!script(deactivated).decides_outcome());
+        // Conditions with the same numbers are no actions.
+        assert!(!block(&["[BEDINGUNG=&13;0:Text]", "[AKTION=n9;1:Music]"]).decides_outcome());
     }
 
     fn set(ranges: &[(u16, u16)]) -> BTreeSet<u16> {

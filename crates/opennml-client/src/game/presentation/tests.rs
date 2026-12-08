@@ -990,3 +990,22 @@ fn corpus_free_play_maps_start_at_slot_0() {
         "levels without a human slot: {without_human:?}"
     );
 }
+
+#[test]
+fn music_mode_follows_the_game_type_of_the_match() {
+    // `Game_StartNationMusic` (`0x0042EF90`) asks `GameEngine+0x108 > -1`, the game type of the match: an own map from
+    // the user levels folder in a skirmish plays the nation music like a multiplayer map. Without a game type the
+    // folder decides (campaign, menu level).
+    use opennml_world::environment::GameMode;
+    let own = "userlevels:/mine/mine.lvl";
+    assert_eq!(music_game_mode(Some(0), own), GameMode::Multiplayer);
+    assert_eq!(music_game_mode(Some(4), own), GameMode::Multiplayer);
+    assert_eq!(music_game_mode(Some(-1), own), GameMode::Campaign);
+    assert_eq!(music_game_mode(None, own), GameMode::Campaign);
+    let menu = "data/levels/menülevel/menü.lvl";
+    assert_eq!(music_game_mode(Some(-2), menu), GameMode::Menu);
+    assert_eq!(music_game_mode(None, menu), GameMode::Menu);
+    let map = "data/levels/multiplayer/[2players]-tintebariver.lvl";
+    assert_eq!(music_game_mode(None, map), GameMode::Multiplayer);
+    assert_eq!(music_game_mode(Some(0), map), GameMode::Multiplayer);
+}
