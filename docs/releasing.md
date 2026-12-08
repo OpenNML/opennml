@@ -1,7 +1,7 @@
 # Releasing
 
-A release is a ZIP archive for Windows x64 with the game `OpenNML.exe`, attached to a GitHub release together with
-its SHA-256 checksum. It is built in GitHub Actions when a version tag is pushed; nothing of it is built or uploaded
+A release is a ZIP archive for Windows x64 with the game `OpenNML.exe` and, as a preview, the level editor
+`opennml-editor.exe`, attached to a GitHub release together with its SHA-256 checksum. It is built in GitHub Actions when a version tag is pushed; nothing of it is built or uploaded
 by hand.
 
 ## Tools
@@ -28,7 +28,8 @@ The configuration is the `[dist]` table in `dist-workspace.toml`, plus `[package
 - builds `opennml-game` with the feature `gui` (no console window, see [programs.md](programs.md)) in the cargo
   profile `dist` (`Cargo.toml`) for the one target `x86_64-pc-windows-msvc`, with the C runtime linked statically;
 - packs the ZIP `opennml-game-x86_64-pc-windows-msvc.zip`, flat (without a root folder), with the exe and the files
-  under `include`: the PDB of the exe and the readme, changelog (`CHANGELOG.txt`) and license files from
+  under `include`: the PDB of the exe, the editor `opennml-editor.exe` with its PDB `opennml_editor.pdb` (built by
+  `opennml-release build`, see below) and the readme, changelog (`CHANGELOG.txt`) and license files from
   `target/release-files/` (`auto-includes = false`, so it picks up nothing else);
 - packs the source tarball `source.tar.gz` of the tagged commit;
 - writes the checksum files: a `.sha256` file next to the ZIP and next to the source tarball, and `sha256.sum` with
@@ -49,7 +50,8 @@ runs the tests of the release tool by hand.
   first sets `OPENNML_RELEASE=1` in the tag run only (see "Version line"); the next ones install the Rust
   toolchain and `cargo-about` and run `cargo run --locked -p opennml-release -- files`, which writes `README.txt`,
   `LIESMICH.txt`, `CHANGELOG.txt` (`CHANGELOG.md` with CRLF), `LICENSE.txt` and `licenses/` (LGPL and CC BY-SA
-  texts, third-party overview from `cargo-about`) to `target/release-files/`. `dist` checks that the `include`
+  texts, third-party overview from `cargo-about`) to `target/release-files/`. The last one runs
+  `cargo run --locked -p opennml-release -- build`, which builds the editor. `dist` checks that the `include`
   paths exist only when it packs the archive.
 - `.github/workflows/check-release.yml` (`global-artifacts-jobs`): a reusable workflow `release.yml` calls after the
   build. On `windows-latest` it fetches the built archive, checks that the `.sha256` file next to the ZIP
@@ -58,12 +60,21 @@ runs the tests of the release tool by hand.
   pull request with `pr-run-mode = "upload"`, whose exe has a commit suffix), and logs the size of the ZIP and of
   the exe. The `host` job, which creates the release, waits for it: if the check fails, there is no release.
 - `opennml-release` (`tools/opennml-release`) reads the shipped package, its version and the exe and PDB names from
-  `cargo metadata`:
+  `cargo metadata`, and likewise the exe and PDB names of the companions, the programs the archive ships next to the
+  game (`COMPANIONS` in `src/release.rs`; today the editor `opennml-editor`, a preview):
   - `files [--out <folder>]` generates the readme and license files (default `target/release-files`; a relative
-    folder is relative to the workspace root, like `include` in `dist-workspace.toml`);
+    folder is relative to the workspace root, like `include` in `dist-workspace.toml`). The third-party overview
+    covers the game (with the feature `gui`) and the companions: `cargo about` writes one JSON report per program,
+    and `opennml-release` merges them, so each crate and each license text appears once;
+  - `build` builds the companions the way `dist` builds the game, because `dist` builds only the package with
+    `dist = true`: `cargo rustc` in the profile `dist` for `x86_64-pc-windows-msvc`, with
+    `-Ctarget-feature=+crt-static` added to `RUSTFLAGS` (what `msvc-crt-static = true` does) and linked for the
+    Windows GUI subsystem (`/SUBSYSTEM:WINDOWS`, `/ENTRY:mainCRTStartup`, what `windows_subsystem = "windows"` does).
+    The exe and PDB land in `target/x86_64-pc-windows-msvc/dist/`, where `include` picks them up;
   - `check <folder> [--allow-dev-version]` checks an unpacked archive: exactly the expected files, text files with
-    CRLF and UTF-8 without BOM, `CHANGELOG.txt` with a section for the version, the exe a 64-bit GUI program with the
-    version line `OpenNML vX.Y.Z` that imports only allowed system DLLs (no Visual C++ runtime). With
+    CRLF and UTF-8 without BOM, `CHANGELOG.txt` with a section for the version, the readme files naming the version,
+    the exe and every companion, the exe a 64-bit GUI program with the version line `OpenNML vX.Y.Z` that imports
+    only allowed system DLLs (no Visual C++ runtime), and every companion the same, without a version line. With
     `--allow-dev-version` the version line may carry a build suffix (`+<commit>`), as in a local trial build. Every
     output line is one finding; the exit code is 0 only without findings;
   - `changelog [--since <tag>] [--date <YYYY-MM-DD>] [--savegame-break <version>]` drafts the changelog section of the
@@ -71,8 +82,8 @@ runs the tests of the release tool by hand.
     in UTC (or `<date>`). It stops if the section exists already;
   - `inspect <exe>` prints machine, subsystem and imports of an exe.
 
-  The test `dist_config_matches_binary` fails if `dist-workspace.toml` and the binary drift apart (for example the
-  PDB name in `include` after a rename of the binary). The test `changelog_has_a_section_for_the_workspace_version`
+  The test `dist_config_matches_binary` fails if `dist-workspace.toml` and the binaries drift apart (for example the
+  PDB name in `include` after a rename of the binary, or a companion missing from `include`). The test `changelog_has_a_section_for_the_workspace_version`
   fails if `CHANGELOG.md` has no section for the version in `Cargo.toml`. Both run locally with
   `cargo test -p opennml-release`, as a step of the release procedure.
 
@@ -133,7 +144,7 @@ changed after their release.
    ZIP and its `.sha256` file, the source tarball `source.tar.gz` and its `.sha256` file, and `sha256.sum`.
    Download the ZIP, compare its checksum (`Get-FileHash <zip> -Algorithm SHA256`) with the `.sha256` file,
    unpack it and run `cargo run -p opennml-release -- check <folder>`. Start `OpenNML.exe` once: its version line
-   shows `OpenNML vX.Y.Z` without a commit.
+   shows `OpenNML vX.Y.Z` without a commit. Start `opennml-editor.exe` once: its window title names the preview.
 
 Tags are never moved or deleted. If a release is broken, fix it on `main` and release a new version.
 
@@ -151,6 +162,7 @@ first line the program writes to its log file still names the full build ID (`(b
 ## Local trial build
 
     cargo run -p opennml-release -- files
+    cargo run -p opennml-release -- build
     dist build --artifacts=local --target x86_64-pc-windows-msvc
 
 The archive is in `target/distrib/`. Unpack it and check it with

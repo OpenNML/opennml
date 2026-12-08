@@ -1,5 +1,7 @@
-//! Release helper: reads the shipped package from `cargo metadata` and checks an unpacked release folder.
+//! Release helper: reads the shipped packages from `cargo metadata`, builds the companions and checks an unpacked
+//! release folder.
 
+mod build;
 mod changelog;
 mod check;
 mod files;
@@ -30,6 +32,9 @@ enum Command {
         #[arg(long)]
         allow_dev_version: bool,
     },
+    /// Build the programs the archive ships next to the exe of the release (the editor) in the profile and for the
+    /// target of `dist`.
+    Build,
     /// Generate the readme and license files of the release archive.
     Files {
         /// Output folder; it is cleared first. A relative path is relative to the workspace root, like `include` in
@@ -68,6 +73,10 @@ fn run(cli: Cli) -> anyhow::Result<ExitCode> {
             for import in &info.imports {
                 println!("  {import}");
             }
+            Ok(ExitCode::SUCCESS)
+        }
+        Command::Build => {
+            build::build_companions(&release::load()?)?;
             Ok(ExitCode::SUCCESS)
         }
         Command::Files { out } => {
