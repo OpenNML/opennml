@@ -2542,7 +2542,12 @@ impl App {
             | Command::EditorRedo
             | Command::EditorSave { .. }
             | Command::EditorClose
-            | Command::EditorDialog { .. } => {
+            | Command::EditorDialog { .. }
+            | Command::EditorTestStart { .. }
+            | Command::EditorTestStep { .. }
+            | Command::EditorTestReport
+            | Command::EditorTestSet { .. }
+            | Command::EditorTestEnd => {
                 return Err("Editor commands exist only in opennml-editor".into());
             }
             Command::MouseMove { x, y } => input(InputEvent::CursorMoved { x, y }),

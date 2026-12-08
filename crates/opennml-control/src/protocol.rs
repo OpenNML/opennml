@@ -837,6 +837,31 @@ pub enum Command {
     EditorDialog {
         answer: crate::EditorAnswer,
     },
+    /// Level editor only: start a test play of the working state, without saving; `slot` is the player's slot
+    /// (default: the first human player of the level). Response: the report of `editor_test_report`.
+    EditorTestStart {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        slot: Option<u8>,
+    },
+    /// Level editor only: run the test play `steps` simulation steps without input (also while it is paused), then
+    /// the report.
+    EditorTestStep { steps: u32 },
+    /// Level editor only: report of the running test play (steps, checksum, state of the match).
+    EditorTestReport,
+    /// Level editor only: settings of the running test play as in its panel: pause, game speed (0-19), fog off and
+    /// the slot the player plays; the fields left out stay.
+    EditorTestSet {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        paused: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        speed: Option<u8>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        fog_off: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        slot: Option<u8>,
+    },
+    /// Level editor only: end the test play; the editor shows the working state again, unchanged.
+    EditorTestEnd,
 }
 
 impl Command {
@@ -1163,7 +1188,10 @@ impl Command {
             Self::EditorOpen { .. }
             | Self::EditorQuery { .. }
             | Self::EditorCommand { .. }
-            | Self::EditorSave { .. } => crate::editor::validate(self),
+            | Self::EditorSave { .. }
+            | Self::EditorTestStart { .. }
+            | Self::EditorTestStep { .. }
+            | Self::EditorTestSet { .. } => crate::editor::validate(self),
             Self::ScriptState {
                 log: Some(log), ..
             } if *log > MAX_SCRIPT_LOG_STEPS => Err(format!(
