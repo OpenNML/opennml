@@ -5,7 +5,8 @@
 use std::collections::BTreeMap;
 
 use opennml_document::catalog::{ObjectProperty, PropertyKind};
-use opennml_document::{Command, NEUTRAL, ObjectId, START_POSITION_GUID};
+use opennml_document::owner::{NEUTRAL, OWNERS, SLOTS};
+use opennml_document::{Command, ObjectId, START_POSITION_GUID};
 
 use crate::editor::{Action, Editor};
 
@@ -83,9 +84,12 @@ pub fn panel(editor: &mut Editor, ui: &mut egui::Ui) -> Vec<Action> {
     }
 
     let mut command = None;
-    let owner_name = |slot: i32| match slot {
-        0..=7 => t.fill(ids::OWNER_SLOT, &[&slot.to_string()]),
-        _ => t.get(crate::texts::NEUTRAL),
+    let owner_name = |slot: i32| {
+        if SLOTS.contains(&slot) {
+            t.fill(ids::OWNER_SLOT, &[&slot.to_string()])
+        } else {
+            t.get(crate::texts::NEUTRAL_NAME)
+        }
     };
     egui::Panel::right("properties")
         .default_size(340.0)
@@ -99,7 +103,7 @@ pub fn panel(editor: &mut Editor, ui: &mut egui::Ui) -> Vec<Action> {
                         egui::ComboBox::from_id_salt("owner")
                             .selected_text(owner.map_or_else(String::new, owner_name))
                             .show_ui(ui, |ui| {
-                                for slot in 0..=NEUTRAL {
+                                for slot in OWNERS {
                                     ui.selectable_value(&mut choice, Some(slot), owner_name(slot));
                                 }
                             });

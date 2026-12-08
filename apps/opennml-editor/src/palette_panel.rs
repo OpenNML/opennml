@@ -4,7 +4,8 @@
 
 use std::collections::BTreeSet;
 
-use opennml_document::{Command, Document, EntryKind, NEUTRAL, PaletteEntry, START_POSITION_GUID};
+use opennml_document::owner::{LAST_SLOT, NEUTRAL};
+use opennml_document::{Command, Document, EntryKind, PaletteEntry, START_POSITION_GUID};
 
 use crate::editor::{Action, Editor};
 use crate::preview;
@@ -37,9 +38,8 @@ impl Editor {
         Some(entry.model.clone())
     }
 
-    /// Chooses type `guid` for placing (`None` ends placing). Owner and rotation follow the type: neutral types
-    /// without player slot, types of a nation for the first player of that nation, the start position for a slot;
-    /// the rotation is the default rotation of the type.
+    /// Chooses type `guid` for placing (`None` ends placing). Owner and rotation follow the type: the owner
+    /// [`Document::default_owner`], the rotation the default rotation of the type.
     pub fn choose_type(&mut self, guid: Option<u32>) {
         self.palette.chosen = guid;
         let Some(doc) = &self.doc else {
@@ -48,7 +48,7 @@ impl Editor {
         let Some(entry) = guid.and_then(|g| doc.palette().get(g)) else {
             return;
         };
-        self.palette.owner = default_owner(doc, entry, self.palette.owner);
+        self.palette.owner = doc.default_owner(entry, self.palette.owner);
         self.palette.rotation_deg = entry
             .default_rotation_y
             .to_degrees()
@@ -72,7 +72,7 @@ impl Editor {
         } = self.palette;
         let command = match entry.kind {
             EntryKind::StartPosition => Command::SetStartPosition {
-                slot: owner.clamp(0, 7),
+                slot: owner.clamp(0, LAST_SLOT),
                 x,
                 z,
             },
@@ -145,36 +145,6 @@ impl Editor {
     }
 }
 
-/// Owner for a newly chosen type: see [`Editor::choose_type`]; `current` stays if it fits.
-fn default_owner(doc: &Document, entry: &PaletteEntry, current: i32) -> i32 {
-    let players = doc.players();
-    let first_slot = players.first().map_or(0, |p| p.slot);
-    match entry.kind {
-        EntryKind::StartPosition => {
-            if (0..=7).contains(&current) {
-                current
-            } else {
-                first_slot
-            }
-        }
-        _ if entry.neutral || entry.kind == EntryKind::Ambient => NEUTRAL,
-        _ => {
-            let fits = |slot: i32| {
-                players
-                    .iter()
-                    .any(|p| p.slot == slot && entry.nation.as_ref().is_none_or(|n| *n == p.nation))
-            };
-            if fits(current) {
-                return current;
-            }
-            players
-                .iter()
-                .find(|p| entry.nation.as_ref() == Some(&p.nation))
-                .map_or(first_slot, |p| p.slot)
-        }
-    }
-}
-
 /// The chosen type: name, kind, preview, owner and rotation; or a hint how to place.
 fn chosen_type(ui: &mut egui::Ui, t: Texts, doc: &Document, palette: &mut PalettePanel) {
     let Some(entry) = palette.chosen.and_then(|g| doc.palette().get(g)) else {
@@ -203,7 +173,7 @@ fn chosen_type(ui: &mut egui::Ui, t: Texts, doc: &Document, palette: &mut Palett
     let players = doc.players();
     let slot_name = |slot: i32| match players.iter().find(|p| p.slot == slot) {
         Some(player) => format!("{slot} ({})", player.nation),
-        None if slot == NEUTRAL => t.get(texts::NEUTRAL),
+        None if slot == NEUTRAL => t.get(texts::NEUTRAL_NAME),
         None => slot.to_string(),
     };
     egui::Grid::new("place_settings")
@@ -213,7 +183,7 @@ fn chosen_type(ui: &mut egui::Ui, t: Texts, doc: &Document, palette: &mut Palett
             egui::ComboBox::from_id_salt("place_owner")
                 .selected_text(slot_name(palette.owner))
                 .show_ui(ui, |ui| {
-                    let last = if start { 7 } else { NEUTRAL };
+                    let last = if start { LAST_SLOT } else { NEUTRAL };
                     for slot in 0..=last {
                         ui.selectable_value(&mut palette.owner, slot, slot_name(slot));
                     }

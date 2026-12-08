@@ -158,7 +158,10 @@ fn player_commands_on_every_level_reach_the_rules_and_undo_to_the_original_bytes
                 removed += 1;
             }
             // A player on a free slot.
-            if let Some(free) = (0..8).find(|s| !slots.contains(s)) {
+            if let Some(free) = opennml_document::owner::SLOTS
+                .clone()
+                .find(|s| !slots.contains(s))
+            {
                 doc.execute(Command::AddPlayer {
                     slot: free,
                     name: "Added".into(),

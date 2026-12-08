@@ -15,22 +15,20 @@ use std::fmt;
 use opennml_formats::abl::{self, catalog};
 use opennml_rda::{GameVersion, Vfs};
 use opennml_sim::rules::Rules;
-use opennml_sim::setup::{AMBIENT, START_POINT, new_match};
+use opennml_sim::setup::{AMBIENT, new_match};
 use opennml_ui::own_texts;
 use opennml_world::level::load_level;
 use serde::Serialize;
 
-use crate::command::ObjectId;
+use crate::command::{ObjectId, START_POSITION_GUID};
 use crate::document::Document;
-use crate::test_play::TestPlayError;
+use crate::owner::SLOTS;
+use crate::test_play::{TestPlayError, TestPlayKind};
 
 /// Language of the rules loaded for the check. It selects only the language file for the speech lengths of the
 /// scripts; the language selection of the installation takes precedence, and a missing file only leaves the lengths
 /// empty.
 const RULES_LANGUAGE: &str = "DEU";
-
-/// Highest player slot.
-const LAST_SLOT: i32 = 7;
 
 /// How serious a finding is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -55,6 +53,9 @@ pub enum FindingKind {
     DuplicateSlot,
     /// A player slot has no start position. Args: slot.
     NoStartPosition,
+    /// The level plays as a map but has no start position: its players start only with their placed objects.
+    /// Args: none.
+    MapWithoutStartPositions,
     /// An object lies outside the map. Args: object id, type name.
     OutsideMap,
     /// The game does not create the type of an object. Args: object id, type name, type GUID.
@@ -73,7 +74,8 @@ impl FindingKind {
             | Self::MatchRejected
             | Self::DuplicateSlot
             | Self::NoStartPosition => Severity::Error,
-            Self::OutsideMap
+            Self::MapWithoutStartPositions
+            | Self::OutsideMap
             | Self::UnknownType
             | Self::DeletedScriptName
             | Self::OwnerWithoutPlayer => Severity::Warning,
@@ -87,6 +89,7 @@ impl FindingKind {
             Self::MatchRejected => 99_551,
             Self::DuplicateSlot => 99_552,
             Self::NoStartPosition => 99_553,
+            Self::MapWithoutStartPositions => 99_558,
             Self::OutsideMap => 99_554,
             Self::UnknownType => 99_555,
             Self::DeletedScriptName => 99_556,
@@ -95,11 +98,12 @@ impl FindingKind {
     }
 
     /// Every kind, in the order the check lists them.
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 9] = [
         Self::LevelRejected,
         Self::MatchRejected,
         Self::DuplicateSlot,
         Self::NoStartPosition,
+        Self::MapWithoutStartPositions,
         Self::OutsideMap,
         Self::UnknownType,
         Self::DeletedScriptName,
@@ -223,14 +227,16 @@ impl Document {
 
     /// Slots taken by several players, and slots without start position (once per slot, ascending).
     ///
-    /// A level with a level script and without any start position needs none: it starts its players through placed
-    /// objects and its script, as every campaign mission does (none of them has a start position). Every other level
-    /// starts its players at their start positions, so every slot needs one.
+    /// A level with a start position uses them: every slot needs one. A level without any start position: a level
+    /// that plays as a map ([`TestPlayKind::Map`], as the test play and the map list of the game treat it) gets one
+    /// warning, its players start only with their placed objects (as in the original menu levels); a scenario needs
+    /// none, it starts its players through placed objects and its script, as every campaign mission does (none of
+    /// them has a start position).
     fn slot_findings(&self) -> Vec<Finding> {
         let players = self.players();
         let slots: BTreeSet<i32> = players.iter().map(|p| p.slot).collect();
-        let start_positions =
-            self.level_script().is_none() || self.objects().iter().any(|o| o.guid == START_POINT);
+        let any_start_position = self.objects().iter().any(|o| o.guid == START_POSITION_GUID);
+        let map = self.test_play_kind() == TestPlayKind::Map;
         let mut findings = Vec::new();
         for &slot in &slots {
             let count = players.iter().filter(|p| p.slot == slot).count();
@@ -244,7 +250,13 @@ impl Document {
                 );
             }
         }
-        for &slot in slots.iter().filter(|_| start_positions) {
+        if map && !any_start_position && !slots.is_empty() {
+            findings.push(Finding::new(
+                FindingKind::MapWithoutStartPositions,
+                Vec::new(),
+            ));
+        }
+        for &slot in slots.iter().filter(|_| any_start_position) {
             if self.start_position(slot).is_none() {
                 findings.push(
                     Finding::new(FindingKind::NoStartPosition, vec![slot.to_string()]).slot(slot),
@@ -278,12 +290,12 @@ impl Document {
                     .object(id),
                 );
             }
-            let game_object = object.guid != START_POINT && !AMBIENT.contains(&object.guid);
+            let game_object = object.guid != START_POSITION_GUID && !AMBIENT.contains(&object.guid);
             if game_object && !self.creates(object.guid) {
                 let args = vec![id.0.to_string(), type_name.clone(), object.guid.to_string()];
                 unknown.push(Finding::new(FindingKind::UnknownType, args).object(id));
             }
-            if let Some(slot) = object.owner.filter(|s| (0..=LAST_SLOT).contains(s))
+            if let Some(slot) = object.owner.filter(|s| SLOTS.contains(s))
                 && !slots.contains(&slot)
             {
                 let args = vec![id.0.to_string(), type_name, slot.to_string()];

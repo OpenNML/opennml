@@ -6,7 +6,7 @@
 //! level and must not cover an original level (same file stem as a `.lvl` of the installation), both regardless of
 //! case.
 
-use opennml_rda::Vfs;
+use opennml_rda::{Vfs, is_user_level_name_char};
 use opennml_world::level::level_paths;
 
 use crate::user_levels::entry_names;
@@ -41,16 +41,13 @@ pub enum NameError {
     ClashesWithDialog,
 }
 
-/// The rules on the name alone: not empty, at most [`MAX_NAME_LEN`] characters, only ASCII letters, digits, `-` and
-/// `_`, no device name of Windows.
+/// The rules on the name alone: the base name rule of the game ([`opennml_rda::is_user_level_name`]: not empty, only
+/// ASCII letters, digits, `-` and `_`), plus at most [`MAX_NAME_LEN`] characters and no device name of Windows.
 pub fn check_syntax(name: &str) -> Result<(), NameError> {
     if name.is_empty() {
         return Err(NameError::Empty);
     }
-    if let Some(c) = name
-        .chars()
-        .find(|c| !(c.is_ascii_alphanumeric() || *c == '-' || *c == '_'))
-    {
+    if let Some(c) = name.chars().find(|c| !is_user_level_name_char(*c)) {
         return Err(NameError::InvalidCharacter(c));
     }
     if name.len() > MAX_NAME_LEN {

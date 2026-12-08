@@ -106,9 +106,10 @@ fn placing_on_every_level_loads_and_undoes_to_the_original_bytes() {
                 .guid;
             let surf = palette.get(4104).expect("surf in the palette").guid;
             // A slot without start position if there is one (8-player maps have all): it gets one.
-            let free_slot = (0..8)
+            let free_slot = opennml_document::owner::SLOTS
+                .clone()
                 .find(|slot| !scene.start_points.contains_key(slot))
-                .unwrap_or(7);
+                .unwrap_or(opennml_document::owner::LAST_SLOT);
             let commands = [
                 Command::PlaceObject {
                     guid: object,

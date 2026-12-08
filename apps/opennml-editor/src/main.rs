@@ -6,6 +6,7 @@ mod app;
 mod check_panel;
 mod control;
 mod editor;
+mod frame;
 mod palette_panel;
 mod players;
 mod preview;
@@ -287,14 +288,14 @@ mod tests {
             "--window-mode",
             "windowed",
             "--settings",
-            "shots/Engine.ini",
+            "settings/Engine.ini",
             "--level",
             "data/levels/multiplayer/x.lvl",
         ])
         .unwrap();
         assert!(cli.mute);
         assert_eq!(cli.window_mode, WindowMode::Windowed);
-        assert_eq!(cli.settings, Some(PathBuf::from("shots/Engine.ini")));
+        assert_eq!(cli.settings, Some(PathBuf::from("settings/Engine.ini")));
         assert!(Cli::try_parse_from(["opennml-editor", "--level", "a", "--own", "b"]).is_err());
         assert!(Cli::try_parse_from(["opennml-editor", "--screenshot-dialog", "open"]).is_err());
         let scripted = Cli::try_parse_from([

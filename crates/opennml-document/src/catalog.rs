@@ -1,7 +1,7 @@
 //! Property catalog: which properties (`CONFIG_GUID`) an object type has, with name, range and default, from the
 //! game data.
 //!
-//! - The project file sorts the object types into folders (`[OBJECTFOLDER]` ... `[CLOSE]`, nested). A folder with
+//! - The project file sorts the object types into folders ([`parse_object_folders`]). A folder with
 //!   `OBJ_FOLDER_USECFGFILE TRUE` names the property file of its objects (`OBJ_FOLDER_FILENAME`); an object with
 //!   `OBJ_USE_CONFIG 1` names its own (`OBJ_CONFIG_FILENAME`). Objects in a folder without a file take the file of
 //!   the nearest enclosing folder that has one.
@@ -19,6 +19,7 @@ use opennml_formats::config::{
     ConfigSets, DEFAULT_DAT_PATH, DROPDOWN_PATH, Dropdowns, lower_german, parse_default_dat,
     parse_dropdowns,
 };
+use opennml_formats::prj::parse_object_folders;
 use opennml_formats::text::{Node, decode_cp1252, parse_blocks};
 use opennml_rda::{Vfs, normalize_path};
 use serde::Serialize;
@@ -208,53 +209,44 @@ impl PropertyCatalog {
     }
 }
 
-/// Object type -> property file from the folders of the project file.
+/// Object type -> property file: the own file of the object, else the file of its innermost folder that has one
+/// ([`parse_object_folders`]).
 fn type_files(text: &str, path: &str) -> BTreeMap<u32, String> {
-    let nodes = match parse_blocks(text) {
-        Ok(nodes) => nodes,
-        Err(error) => {
-            log::warn!("property catalog: {path}: {error}");
-            return BTreeMap::new();
-        }
-    };
-    let mut out = BTreeMap::new();
-    // The open folders, each with its property file.
-    let mut folders: Vec<Option<String>> = Vec::new();
-    for node in &nodes {
-        match node.name().to_ascii_uppercase().as_str() {
-            "[OBJECTFOLDER]" => {
-                let own = text_of(node, "OBJ_FOLDER_USECFGFILE")
-                    .is_some_and(|v| v.eq_ignore_ascii_case("TRUE"))
-                    .then(|| text_of(node, "OBJ_FOLDER_FILENAME"))
-                    .flatten()
-                    .filter(|f| !f.is_empty())
-                    .map(normalize_path);
-                folders.push(own);
+    let (nodes, folders) =
+        match parse_blocks(text).and_then(|nodes| Ok((nodes, parse_object_folders(text)?))) {
+            Ok(parsed) => parsed,
+            Err(error) => {
+                log::warn!("property catalog: {path}: {error}");
+                return BTreeMap::new();
             }
-            "[CLOSE]" => {
-                folders.pop();
-            }
-            "[OBJECT]" => {
-                let Some(guid) = text_of(node, "OBJ_GUID").and_then(|g| g.parse::<u32>().ok())
-                else {
-                    continue;
-                };
-                let own = text_of(node, "OBJ_USE_CONFIG")
-                    .and_then(|v| v.parse::<i32>().ok())
-                    .is_some_and(|v| v != 0)
-                    .then(|| text_of(node, "OBJ_CONFIG_FILENAME"))
-                    .flatten()
-                    .filter(|f| !f.is_empty())
-                    .map(normalize_path);
-                let file = own.or_else(|| folders.iter().rev().flatten().next().cloned());
-                if let Some(file) = file {
-                    out.insert(guid, file);
-                }
-            }
-            _ => {}
-        }
-    }
-    out
+        };
+    let own_files: BTreeMap<u32, String> = nodes
+        .iter()
+        .filter(|node| node.name().eq_ignore_ascii_case("[OBJECT]"))
+        .filter_map(|node| {
+            let guid = text_of(node, "OBJ_GUID")?.parse::<u32>().ok()?;
+            let file = text_of(node, "OBJ_USE_CONFIG")
+                .and_then(|v| v.parse::<i32>().ok())
+                .is_some_and(|v| v != 0)
+                .then(|| text_of(node, "OBJ_CONFIG_FILENAME"))
+                .flatten()
+                .filter(|f| !f.is_empty())?;
+            Some((guid, normalize_path(file)))
+        })
+        .collect();
+    folders
+        .into_iter()
+        .filter_map(|(guid, path)| {
+            let file = own_files.get(&guid).cloned().or_else(|| {
+                path.iter()
+                    .rev()
+                    .filter_map(|folder| folder.config_file.as_deref())
+                    .find(|f| !f.is_empty())
+                    .map(normalize_path)
+            })?;
+            Some((guid, file))
+        })
+        .collect()
 }
 
 /// First argument of child `key` as text.

@@ -18,5 +18,6 @@ pub use gamedir::{
 };
 pub use version::{GameVersion, detect_version};
 pub use vfs::{
-    ReadEntry, ReadLog, USER_LEVELS_ROOT, Vfs, is_user_level_name, normalize_path, user_level_path,
+    ReadEntry, ReadLog, USER_LEVELS_ROOT, Vfs, is_user_level_name, is_user_level_name_char,
+    normalize_path, user_level_path,
 };

@@ -15,6 +15,8 @@ use opennml_ui::own_texts;
 const PROPERTY: &str = "[OBJECT]\r\nGUID 10\r\nNAME Kiste\r\n";
 /// Level script that marks the crate `Kiste_A` (action 152, an object name as its parameter).
 const ABL: &str = "{\r\n[BESCHREIBUNG=s]\r\n[AKTION=n152;Kiste_A:Objekt]\r\n}\r\n";
+/// Level script that decides victory (action 13): the level is a scenario.
+const SCENARIO_ABL: &str = "{\r\n[BESCHREIBUNG=s]\r\n[AKTION=n13;0:Zahl]\r\n}\r\n";
 
 /// The edit level of `common` (Red on slot 0 with a start position, Blue on slot 1 without one) with `property.ini`
 /// and, if given, `lvl` as its `.lvl` and `abl` as its level script.
@@ -55,28 +57,32 @@ fn subjects(findings: &[Finding], kind: FindingKind) -> Vec<(Option<ObjectId>, O
 
 #[test]
 fn a_slot_without_start_position_is_an_error() {
-    let (_dir, vfs, mut doc) = open();
-    let findings = doc.check(&vfs);
-    let missing = of_kind(&findings, FindingKind::NoStartPosition);
-    assert_eq!(missing.len(), 1, "{findings:#?}");
-    assert_eq!(missing[0].severity, Severity::Error);
-    assert_eq!(missing[0].slot, Some(1));
-    assert_eq!(missing[0].object, None);
-    assert_eq!(missing[0].args, ["1"]);
+    // A map (without a level script or with one that decides neither victory nor defeat) and a scenario that use
+    // start positions.
+    for abl in [None, Some(ABL), Some(SCENARIO_ABL)] {
+        let (_dir, vfs, mut doc) = open_with(None, abl);
+        let findings = doc.check(&vfs);
+        let missing = of_kind(&findings, FindingKind::NoStartPosition);
+        assert_eq!(missing.len(), 1, "{abl:?}: {findings:#?}");
+        assert_eq!(missing[0].severity, Severity::Error);
+        assert_eq!(missing[0].slot, Some(1));
+        assert_eq!(missing[0].object, None);
+        assert_eq!(missing[0].args, ["1"]);
 
-    doc.execute(Command::SetStartPosition {
-        slot: 1,
-        x: 300.0,
-        z: 300.0,
-    })
-    .unwrap();
-    assert!(subjects(&doc.check(&vfs), FindingKind::NoStartPosition).is_empty());
+        doc.execute(Command::SetStartPosition {
+            slot: 1,
+            x: 300.0,
+            z: 300.0,
+        })
+        .unwrap();
+        assert!(subjects(&doc.check(&vfs), FindingKind::NoStartPosition).is_empty());
+    }
 }
 
 #[test]
-fn a_level_script_without_any_start_position_needs_none() {
+fn a_scenario_without_any_start_position_needs_none() {
     // Like the campaign missions: the players start with their placed objects and the level script.
-    let (_dir, vfs, mut doc) = open_with(None, Some(ABL));
+    let (_dir, vfs, mut doc) = open_with(None, Some(SCENARIO_ABL));
     assert_eq!(
         subjects(&doc.check(&vfs), FindingKind::NoStartPosition),
         [(None, Some(1))],
@@ -84,14 +90,26 @@ fn a_level_script_without_any_start_position_needs_none() {
     );
     doc.execute(Command::delete_objects([ObjectId(3)])).unwrap();
     assert!(subjects(&doc.check(&vfs), FindingKind::NoStartPosition).is_empty());
+    assert!(subjects(&doc.check(&vfs), FindingKind::MapWithoutStartPositions).is_empty());
+}
 
-    // Without a level script the players start only at their start positions.
-    let (_dir, vfs, mut doc) = open();
-    doc.execute(Command::delete_objects([ObjectId(3)])).unwrap();
-    assert_eq!(
-        subjects(&doc.check(&vfs), FindingKind::NoStartPosition),
-        [(None, Some(0)), (None, Some(1))]
-    );
+#[test]
+fn a_level_that_plays_as_a_map_without_any_start_position_is_a_warning() {
+    // Without a level script, or with one that decides neither victory nor defeat, the level plays as a map: the
+    // players start at their start positions. Without any, they start only with their placed objects.
+    for abl in [None, Some(ABL)] {
+        let (_dir, vfs, mut doc) = open_with(None, abl);
+        doc.execute(Command::delete_objects([ObjectId(3)])).unwrap();
+        let findings = doc.check(&vfs);
+        assert!(
+            subjects(&findings, FindingKind::NoStartPosition).is_empty(),
+            "{abl:?}"
+        );
+        let warning = of_kind(&findings, FindingKind::MapWithoutStartPositions);
+        assert_eq!(warning.len(), 1, "{abl:?}");
+        assert_eq!(warning[0].severity, Severity::Warning);
+        assert_eq!((warning[0].object, warning[0].slot), (None, None));
+    }
 }
 
 #[test]
@@ -299,7 +317,7 @@ fn every_kind_of_finding_has_its_text_in_english_and_german() {
     );
     assert_eq!(missing.to_string(), "Slot 1 has no start position.");
     // One placeholder per argument of the kind.
-    let args = [1, 1, 2, 1, 2, 3, 1, 3];
+    let args = [1, 1, 2, 1, 0, 2, 3, 1, 3];
     for (kind, args) in FindingKind::ALL.into_iter().zip(args) {
         for version in [GameVersion::English, GameVersion::German] {
             let text = own_texts::text(kind.text_id(), version)

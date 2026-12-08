@@ -402,27 +402,27 @@ mod tests {
 mod folder_tests {
     use super::*;
 
-    /// Folders as in the shipped project file: a folder for all nations, a nation folder with a category, a neutral
-    /// folder with a category; upgrade folders close with `[CLOSE]` too.
+    /// Folders shaped like those of the shipped project file (invented names): a folder for all nations, a nation
+    /// folder with a category, a neutral folder with a category; upgrade folders close with `[CLOSE]` too.
     const FOLDERS: &str = "PROJECTFILE V1.08f\r\n\r\n\
-[OBJECTFOLDER]\r\n{\r\n\tOBJ_FOLDER_NAME \"Alle V\u{f6}lker\"\r\n\tOBJ_FOLDER_NEUTRAL FALSE\r\n\tOBJ_FOLDER_FOR_ALL TRUE\r\n\tOBJ_FOLDER_USECFGFILE TRUE\r\n\tOBJ_FOLDER_FILENAME \"data\\config\\ding.cfg\"\r\n}\r\n\
-[OBJECT]\r\n{\r\n\tOBJ_NAME \"Start\"\r\n\tOBJ_GUID 4200\r\n}\r\n\
+[OBJECTFOLDER]\r\n{\r\n\tOBJ_FOLDER_NAME \"Shared\"\r\n\tOBJ_FOLDER_NEUTRAL FALSE\r\n\tOBJ_FOLDER_FOR_ALL TRUE\r\n\tOBJ_FOLDER_USECFGFILE TRUE\r\n\tOBJ_FOLDER_FILENAME \"data\\config\\shared.cfg\"\r\n}\r\n\
+[OBJECT]\r\n{\r\n\tOBJ_NAME \"Marker\"\r\n\tOBJ_GUID 4200\r\n}\r\n\
 [CLOSE]\r\n\
 [OBJECTFOLDER]\r\n{\r\n\tOBJ_FOLDER_NAME \"ENG\"\r\n\tOBJ_FOLDER_NEUTRAL FALSE\r\n\tOBJ_FOLDER_FOR_ALL FALSE\r\n\tOBJ_FOLDER_USECFGFILE FALSE\r\n\tOBJ_FOLDER_FILENAME \"FALSE\"\r\n}\r\n\
-[OBJECTFOLDER]\r\n{\r\n\tOBJ_FOLDER_NAME \"Einheiten\"\r\n\tOBJ_FOLDER_NEUTRAL FALSE\r\n\tOBJ_FOLDER_FOR_ALL FALSE\r\n\tOBJ_FOLDER_USECFGFILE TRUE\r\n\tOBJ_FOLDER_FILENAME \"data\\config\\einheiten.cfg\"\r\n}\r\n\
-[OBJECT]\r\n{\r\n\tOBJ_NAME \"Pionier\"\r\n\tOBJ_GUID 2000\r\n}\r\n\
-[OBJECT]\r\n{\r\n\tOBJ_NAME \"Wache\"\r\n\tOBJ_GUID 2003\r\n}\r\n\
+[OBJECTFOLDER]\r\n{\r\n\tOBJ_FOLDER_NAME \"Group A\"\r\n\tOBJ_FOLDER_NEUTRAL FALSE\r\n\tOBJ_FOLDER_FOR_ALL FALSE\r\n\tOBJ_FOLDER_USECFGFILE TRUE\r\n\tOBJ_FOLDER_FILENAME \"data\\config\\a.cfg\"\r\n}\r\n\
+[OBJECT]\r\n{\r\n\tOBJ_NAME \"Worker\"\r\n\tOBJ_GUID 2000\r\n}\r\n\
+[OBJECT]\r\n{\r\n\tOBJ_NAME \"Guard\"\r\n\tOBJ_GUID 2003\r\n}\r\n\
 [CLOSE]\r\n\
 [CLOSE]\r\n\
-[OBJECTFOLDER]\r\n{\r\n\tOBJ_FOLDER_NAME \"Nature\"\r\n\tOBJ_FOLDER_NEUTRAL TRUE\r\n\tOBJ_FOLDER_FOR_ALL FALSE\r\n\tOBJ_FOLDER_USECFGFILE FALSE\r\n\tOBJ_FOLDER_FILENAME \"FALSE\"\r\n}\r\n\
-[OBJECTFOLDER]\r\n{\r\n\tOBJ_FOLDER_NAME \"Palmen\"\r\n\tOBJ_FOLDER_NEUTRAL FALSE\r\n\tOBJ_FOLDER_FOR_ALL FALSE\r\n\tOBJ_FOLDER_USECFGFILE TRUE\r\n\tOBJ_FOLDER_FILENAME \"data\\config\\rohstoffe.cfg\"\r\n}\r\n\
-[OBJECT]\r\n{\r\n\tOBJ_NAME \"Palme\"\r\n\tOBJ_GUID 3639\r\n}\r\n\
+[OBJECTFOLDER]\r\n{\r\n\tOBJ_FOLDER_NAME \"Wild\"\r\n\tOBJ_FOLDER_NEUTRAL TRUE\r\n\tOBJ_FOLDER_FOR_ALL FALSE\r\n\tOBJ_FOLDER_USECFGFILE FALSE\r\n\tOBJ_FOLDER_FILENAME \"FALSE\"\r\n}\r\n\
+[OBJECTFOLDER]\r\n{\r\n\tOBJ_FOLDER_NAME \"Group B\"\r\n\tOBJ_FOLDER_NEUTRAL FALSE\r\n\tOBJ_FOLDER_FOR_ALL FALSE\r\n\tOBJ_FOLDER_USECFGFILE TRUE\r\n\tOBJ_FOLDER_FILENAME \"data\\config\\b.cfg\"\r\n}\r\n\
+[OBJECT]\r\n{\r\n\tOBJ_NAME \"Tree\"\r\n\tOBJ_GUID 3639\r\n}\r\n\
 [CLOSE]\r\n\
 [CLOSE]\r\n\
 [UPGRADEFOLDER]\r\n{\r\n\tUPG_FOLDER_NAME \"U\"\r\n}\r\n\
-[UPGRADE]\r\n{\r\n\tUPG_NAME \"Holz\"\r\n\tUPG_GUID 2800\r\n}\r\n\
+[UPGRADE]\r\n{\r\n\tUPG_NAME \"Upgrade\"\r\n\tUPG_GUID 2800\r\n}\r\n\
 [CLOSE]\r\n\
-[OBJECT]\r\n{\r\n\tOBJ_NAME \"Lose\"\r\n\tOBJ_GUID 9\r\n}\r\n";
+[OBJECT]\r\n{\r\n\tOBJ_NAME \"Loose\"\r\n\tOBJ_GUID 9\r\n}\r\n";
 
     fn names(folders: &[ObjectFolder]) -> Vec<&str> {
         folders.iter().map(|f| f.name.as_str()).collect()
@@ -431,24 +431,21 @@ mod folder_tests {
     #[test]
     fn object_folders_give_every_type_its_folder_path() {
         let folders = parse_object_folders(FOLDERS).unwrap();
-        assert_eq!(names(&folders[&4200]), ["Alle V\u{f6}lker"]);
-        assert_eq!(names(&folders[&2000]), ["ENG", "Einheiten"]);
-        assert_eq!(names(&folders[&2003]), ["ENG", "Einheiten"]);
-        assert_eq!(names(&folders[&3639]), ["Nature", "Palmen"]);
+        assert_eq!(names(&folders[&4200]), ["Shared"]);
+        assert_eq!(names(&folders[&2000]), ["ENG", "Group A"]);
+        assert_eq!(names(&folders[&2003]), ["ENG", "Group A"]);
+        assert_eq!(names(&folders[&3639]), ["Wild", "Group B"]);
         // After all folders are closed: no folder.
         assert_eq!(names(&folders[&9]), Vec::<&str>::new());
         assert_eq!(folders.len(), 5);
 
         let all = &folders[&4200][0];
         assert!(all.for_all && !all.neutral);
-        assert_eq!(all.config_file.as_deref(), Some(r"data\config\ding.cfg"));
-        let nature = &folders[&3639];
-        assert!(nature[0].neutral && !nature[1].neutral);
+        assert_eq!(all.config_file.as_deref(), Some(r"data\config\shared.cfg"));
+        let wild = &folders[&3639];
+        assert!(wild[0].neutral && !wild[1].neutral);
         // `OBJ_FOLDER_USECFGFILE FALSE`: no property file.
-        assert_eq!(nature[0].config_file, None);
-        assert_eq!(
-            nature[1].config_file.as_deref(),
-            Some(r"data\config\rohstoffe.cfg")
-        );
+        assert_eq!(wild[0].config_file, None);
+        assert_eq!(wild[1].config_file.as_deref(), Some(r"data\config\b.cfg"));
     }
 }

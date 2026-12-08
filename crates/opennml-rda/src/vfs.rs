@@ -31,12 +31,14 @@ pub fn user_level_path(base: &str) -> String {
     normalize_path(&format!("{USER_LEVELS_ROOT}/{base}/{base}.lvl"))
 }
 
-/// Is `name` a valid base name of an own level: not empty, only ASCII letters, digits, `-` and `_`?
+/// Is `c` allowed in the base name of an own level: an ASCII letter, a digit, `-` or `_`?
+pub fn is_user_level_name_char(c: char) -> bool {
+    c.is_ascii_alphanumeric() || c == '-' || c == '_'
+}
+
+/// Is `name` a valid base name of an own level: not empty, only characters of [`is_user_level_name_char`]?
 pub fn is_user_level_name(name: &str) -> bool {
-    !name.is_empty()
-        && name
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+    !name.is_empty() && name.chars().all(is_user_level_name_char)
 }
 
 /// All archives of an installation plus loose files in the game directory, the user levels folder and the

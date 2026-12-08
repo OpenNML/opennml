@@ -17,9 +17,12 @@ const LVL: &str = "LEVELFILE V1.08e\r\nPROJECT_FILE \"Data\\Projects\\props.prj\
 /// Object folders as in the shipped project file: a folder names the property file of its objects
 /// (`OBJ_FOLDER_USECFGFILE`, `OBJ_FOLDER_FILENAME`), `[CLOSE]` ends it, folders nest; an object may name its own
 /// file (`OBJ_USE_CONFIG 1`, `OBJ_CONFIG_FILENAME`). Soldier 10 (units), flag 11 (nation folder without a file),
-/// gold mine 12 (own file), start position 4200 (things).
+/// gold mine 12 (own file), start position 4200 (things, after an upgrade folder that its own `[CLOSE]` ends).
 const PRJ: &str = "PROJECTFILE V1.08f\r\n\
 [OBJECTFOLDER]\r\n{\r\n\tOBJ_FOLDER_NAME \"Alle\"\r\n\tOBJ_FOLDER_USECFGFILE TRUE\r\n\tOBJ_FOLDER_FILENAME \"data\\config\\ding.cfg\"\r\n}\r\n\
+[UPGRADEFOLDER]\r\n{\r\n\tUPG_FOLDER_NAME \"U\"\r\n}\r\n\
+[UPGRADE]\r\n{\r\n\tUPG_NAME \"Wood\"\r\n\tUPG_GUID 2800\r\n}\r\n\
+[CLOSE]\r\n\
 [OBJECT]\r\n{\r\n\tOBJ_NAME \"4200_startpoint\"\r\n\tOBJ_GUID 4200\r\n\tOBJ_FILENAME \"data\\r3d\\test\\start.rdo\"\r\n\tOBJ_ONWATER 1\r\n\tOBJ_USE_CONFIG 0\r\n\tOBJ_CONFIG_FILENAME \"\"\r\n}\r\n\
 [CLOSE]\r\n\
 [OBJECTFOLDER]\r\n{\r\n\tOBJ_FOLDER_NAME \"ENG\"\r\n\tOBJ_FOLDER_USECFGFILE FALSE\r\n\tOBJ_FOLDER_FILENAME \"FALSE\"\r\n}\r\n\
@@ -134,6 +137,7 @@ fn the_catalog_names_the_properties_of_a_type_with_range_and_default() {
     // A folder without a file: its objects have no properties.
     assert_eq!(catalog.config_file(11), None);
     assert!(catalog.properties(11).is_empty());
+    // The `[CLOSE]` of the upgrade folder before it does not end its folder.
     assert_eq!(catalog.config_file(4200), Some("data/config/ding.cfg"));
     // Unknown type.
     assert!(catalog.properties(77).is_empty());

@@ -2,18 +2,50 @@
 
 use opennml_formats::wld::NewObject;
 
+use super::Document;
 use super::history::Undo;
-use super::{Document, NEUTRAL};
 use crate::command::{Command, CommandError, ObjectId, START_POSITION_GUID};
-use crate::palette::{EntryKind, Palette};
-
-/// Player slots 0-7.
-const SLOTS: std::ops::RangeInclusive<i32> = 0..=7;
+use crate::owner::{NEUTRAL, OWNERS, SLOTS};
+use crate::palette::{EntryKind, Palette, PaletteEntry};
 
 impl Document {
     /// The types the level can place, grouped by nation and category.
     pub fn palette(&self) -> &Palette {
         &self.palette
+    }
+
+    /// Owner suggested for placing the type `entry` when it is chosen; `current` (the owner chosen so far) stays if
+    /// it fits. Neutral types and ambient effects: [`NEUTRAL`]. A type of a nation: `current` if a player of the
+    /// nation has that slot, else the slot of the first player of the nation (of the first player if there is none).
+    /// Other types: `current` if a player has that slot, else the first player's. The start position: `current` if
+    /// it is in [`SLOTS`], else the first player's slot.
+    pub fn default_owner(&self, entry: &PaletteEntry, current: i32) -> i32 {
+        let players = self.players();
+        let first_slot = players.first().map_or(0, |p| p.slot);
+        match entry.kind {
+            EntryKind::StartPosition => {
+                if SLOTS.contains(&current) {
+                    current
+                } else {
+                    first_slot
+                }
+            }
+            _ if entry.neutral || entry.kind == EntryKind::Ambient => NEUTRAL,
+            _ => {
+                let fits = |slot: i32| {
+                    players.iter().any(|p| {
+                        p.slot == slot && entry.nation.as_ref().is_none_or(|n| *n == p.nation)
+                    })
+                };
+                if fits(current) {
+                    return current;
+                }
+                players
+                    .iter()
+                    .find(|p| entry.nation.as_ref() == Some(&p.nation))
+                    .map_or(first_slot, |p| p.slot)
+            }
+        }
     }
 
     /// Carries out [`Command::PlaceObject`] or [`Command::SetStartPosition`]; `reuse`: id of the object the command
@@ -41,7 +73,7 @@ impl Document {
                     }
                     Some(EntryKind::Object | EntryKind::Ambient) => {}
                 }
-                if !(0..=NEUTRAL).contains(&owner) {
+                if !OWNERS.contains(&owner) {
                     return Err(CommandError::InvalidOwner(owner));
                 }
                 Ok(self.add(guid, x, z, rotation_y, owner, reuse))

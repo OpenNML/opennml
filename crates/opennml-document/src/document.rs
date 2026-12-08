@@ -27,8 +27,6 @@ mod placing;
 mod players;
 mod properties;
 
-pub use properties::NEUTRAL;
-
 use history::History;
 
 /// Action of a level script that starts a dialog; its first parameter names the dialog script

@@ -7,11 +7,12 @@
 use std::collections::BTreeMap;
 
 use opennml_formats::prj::{ObjectFolder, Project};
-use opennml_formats::sound::NATIONS;
 use opennml_rda::normalize_path;
 use opennml_world::classes::ObjectTypes;
-use opennml_world::level::{AMBIENT_GUIDS, START_POINT_GUID};
+use opennml_world::level::AMBIENT_GUIDS;
 use serde::{Deserialize, Serialize};
+
+use crate::command::{NATIONS, START_POSITION_GUID};
 
 /// What placing a type creates.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -69,7 +70,7 @@ impl Palette {
             .objects
             .values()
             .filter_map(|object| {
-                let kind = if object.guid == START_POINT_GUID {
+                let kind = if object.guid == START_POSITION_GUID {
                     EntryKind::StartPosition
                 } else if AMBIENT_GUIDS.contains(&object.guid) {
                     EntryKind::Ambient
