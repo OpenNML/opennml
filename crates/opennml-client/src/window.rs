@@ -1,6 +1,8 @@
 //! Window scaffold: window and GPU, window mode (windowed, borderless, exclusive) including monitor choice, size and
 //! frame pacing (draw continuously, wait, wake up only for the network, or try occasionally when the window is
-//! occluded). Extracted from the viewer; the window title stays with the host.
+//! occluded). Extracted from the viewer; the window title stays with the host. Also the parts of the window programs
+//! that only the `winit` event loop and its monitors know: the control channel's path into the event loop
+//! ([`ControlSink`] for the `EventLoopProxy`) and the raw display modes of the monitor ([`raw_display_modes`]).
 
 use std::str::FromStr;
 use std::sync::Arc;
@@ -8,16 +10,42 @@ use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use opennml_render::{BackendChoice, FrameOutcome, Gpu};
+use opennml_ui::msg::DisplayMode;
 use serde::Deserialize;
 use winit::dpi::{LogicalSize, PhysicalPosition};
-use winit::event_loop::{ActiveEventLoop, ControlFlow};
+use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoopProxy};
 use winit::monitor::MonitorHandle;
 use winit::window::{Fullscreen, Window, WindowAttributes, WindowButtons};
 
+use crate::control::{Closed, ControlEvent, ControlSink};
 use crate::display::{
     ModeInfo, best_mode_index, monitor_for_mode_change, next_monitor, pick_monitor,
 };
 use crate::frames::FrameCounter;
+
+/// The control channel's path in the window programs: the `EventLoopProxy` wakes the event loop even while it is
+/// waiting (`ApplicationHandler::user_event`).
+impl ControlSink for EventLoopProxy<ControlEvent> {
+    fn send(&self, event: ControlEvent) -> Result<(), Closed> {
+        self.send_event(event).map_err(|_| Closed)
+    }
+}
+
+/// Raw display modes of the monitor the window is on (order of the system); `VIDEOOPTIONS` filters them like the
+/// original (`opennml_ui::screens::filter_display_modes`). Input of `MenuOptions::display_modes`.
+pub fn raw_display_modes(window: &Window) -> Vec<DisplayMode> {
+    let Some(monitor) = window.current_monitor() else {
+        return Vec::new();
+    };
+    monitor
+        .video_modes()
+        .map(|m| DisplayMode {
+            width: i32::try_from(m.size().width).unwrap_or(i32::MAX),
+            height: i32::try_from(m.size().height).unwrap_or(i32::MAX),
+            bits: i32::from(m.bit_depth()),
+        })
+        .collect()
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Deserialize)]
 #[serde(rename_all = "lowercase")]

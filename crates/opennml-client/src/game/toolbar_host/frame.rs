@@ -34,13 +34,12 @@ use opennml_ui::hud::toolbar::{
     ButtonSet, Cursor, CursorFrame, ToolbarEvent, ToolbarKeys, ToolbarOut, ToolbarSound,
 };
 use opennml_ui::hud::tree::WindowKind;
-use winit::keyboard::KeyCode;
 
 use crate::game::economy::PlacementPreview;
 use crate::game::notices::SoundRequest;
 use crate::game::pointer::{PointerArea, PointerChoice, PointerCursor, PointerFrame};
 use crate::game_session::{GameSession, Pointer, SessionGpu, play_sim_sound};
-use crate::keys::{InputEvent, MouseButton};
+use crate::keys::{InputEvent, KeyCode, MouseButton};
 
 use super::{TargetDecal, active_target_buttons, cursor_frame, toolbar_model};
 

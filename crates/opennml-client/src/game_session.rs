@@ -45,8 +45,6 @@ use opennml_ui::hud::toolbar::window::MSG_MINIMAP_FIRST;
 use opennml_ui::text::GameTags;
 use opennml_world::camera::GameCamera;
 use opennml_world::terrain::Terrain;
-use winit::event::MouseScrollDelta;
-use winit::keyboard::KeyCode;
 
 use crate::game::chat;
 use crate::game::combat_calc;
@@ -85,7 +83,7 @@ use crate::game::toolbar_host::{
 use crate::game::unit_bar::{FormationDragTracker, UnitBar};
 use crate::game::voices::Voices;
 use crate::game_save::{CameraSave, GameSaveFile, HostPart};
-use crate::keys::{InputEvent, MouseButton};
+use crate::keys::{InputEvent, KeyCode, MouseButton};
 use crate::menu_host::MenuAudio;
 use crate::ui_layer::screen_of;
 use opennml_ui::hud::message_bar::NO_TILE;
@@ -392,16 +390,6 @@ fn post_speed_messages(hud: &mut Hud, changes: &[SpeedChange], out: &mut Vec<Sou
             hud.post(id, NO_TILE, SPEED_MESSAGE_FLAGS, out);
         }
     }
-}
-
-/// Direction of the mouse wheel: `Some(true)` upward (closer), `Some(false)` downward; purely horizontal scrolling (`y
-/// == 0`) is ignored.
-pub fn wheel_up(delta: MouseScrollDelta) -> Option<bool> {
-    let y = match delta {
-        MouseScrollDelta::LineDelta(_, y) => y,
-        MouseScrollDelta::PixelDelta(p) => p.y as f32,
-    };
-    (y != 0.0).then_some(y > 0.0)
 }
 
 /// Point of the right-click from press and release point: the original chooses the action on press and triggers it on
@@ -3799,29 +3787,6 @@ mod tests {
         assert_eq!(right_click_point(start, (802.0, 448.0), true), Some(start));
         assert_eq!(right_click_point(start, (803.0, 450.0), true), None);
         assert_eq!(right_click_point(start, (800.0, 447.0), true), None);
-    }
-
-    #[test]
-    fn horizontal_wheel_scrolls_are_ignored() {
-        use winit::dpi::PhysicalPosition;
-        assert_eq!(wheel_up(MouseScrollDelta::LineDelta(0.0, 1.0)), Some(true));
-        assert_eq!(
-            wheel_up(MouseScrollDelta::LineDelta(0.0, -1.0)),
-            Some(false)
-        );
-        assert_eq!(wheel_up(MouseScrollDelta::LineDelta(2.0, 0.0)), None);
-        assert_eq!(
-            wheel_up(MouseScrollDelta::PixelDelta(PhysicalPosition::new(
-                5.0, 0.0
-            ))),
-            None
-        );
-        assert_eq!(
-            wheel_up(MouseScrollDelta::PixelDelta(PhysicalPosition::new(
-                0.0, -3.0
-            ))),
-            Some(false)
-        );
     }
 
     /// The player camera stands still under the lock and during a move, rotation or open cut of the scripts; with a
