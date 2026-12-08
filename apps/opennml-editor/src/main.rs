@@ -6,6 +6,7 @@ mod app;
 mod editor;
 mod palette_panel;
 mod preview;
+mod properties;
 mod script;
 mod texts;
 mod view;

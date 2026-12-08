@@ -144,6 +144,9 @@ impl Texts {
             Command::DeleteObjects { .. } => DELETE_OBJECTS,
             Command::PlaceObject { .. } => PLACE_OBJECT,
             Command::SetStartPosition { .. } => SET_START_POSITION,
+            Command::SetObjectProperty { .. } => crate::properties::ids::SET_PROPERTY,
+            Command::ResetObjectProperty { .. } => crate::properties::ids::RESET_PROPERTY,
+            Command::SetOwner { .. } => crate::properties::ids::SET_OWNER,
         })
     }
 

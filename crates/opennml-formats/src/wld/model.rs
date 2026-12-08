@@ -867,6 +867,64 @@ impl ObjectBlock {
     }
 }
 
+/// A `CONFIG_GUID` entry of the `[CONFIG]` block of an object as stored ([`ObjectBlock::config_entries`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ObjectConfigEntry {
+    /// `CONFIG_GUID`.
+    pub guid: u32,
+    /// `CONFIG_LABEL` (only read by the editor of the original).
+    pub label: Option<String>,
+    /// Text of the last `CONFIG_VALUE` of the entry.
+    pub value: Option<String>,
+    /// The switch when that value is read, as the run time reads it (see [`super::parse_object_config`]: it carries
+    /// over from the entries before); without a value the switch at the end of the entry.
+    pub enabled: bool,
+}
+
+impl ObjectBlock {
+    /// The entries of the `[CONFIG]` block in file order (entries without a numeric `CONFIG_GUID` are left out),
+    /// with the texts as stored. Empty without a `[CONFIG]` block or if the object does not parse.
+    pub fn config_entries(&self) -> Vec<ObjectConfigEntry> {
+        let mut bytes = Vec::new();
+        write_lines(&self.lines, &mut bytes);
+        let Ok(nodes) = parse_blocks(&decode_cp1252(&bytes)) else {
+            return Vec::new();
+        };
+        let Some(config) = nodes.first().and_then(|object| object.child("[CONFIG]")) else {
+            return Vec::new();
+        };
+        let mut active = false;
+        let mut out = Vec::new();
+        for entry in config.children_named("CONFIG_GUID") {
+            let Ok(guid) = entry.parse_arg::<u32>(0) else {
+                continue;
+            };
+            let mut label = None;
+            let mut value = None;
+            let mut enabled_at_value = None;
+            for line in entry.children() {
+                let arg = line.arg(0).map(|v| v.as_str().to_string());
+                match line.name().to_ascii_uppercase().as_str() {
+                    "CONFIG_LABEL" => label = arg,
+                    "CONFIG_ENABLE" => active = enable_state(arg.as_deref()),
+                    "CONFIG_VALUE" => {
+                        value = arg;
+                        enabled_at_value = Some(active);
+                    }
+                    _ => {}
+                }
+            }
+            out.push(ObjectConfigEntry {
+                guid,
+                label,
+                value,
+                enabled: enabled_at_value.unwrap_or(active),
+            });
+        }
+        out
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeMap;
@@ -1111,5 +1169,28 @@ mod tests {
         assert_ne!(text(&file), SAMPLE);
         file.replace_object_block(0, before);
         assert_eq!(text(&file), SAMPLE);
+    }
+
+    #[test]
+    fn config_entries_give_the_stored_texts_with_the_switch_of_the_run_time() {
+        // Entry 25 has no switch of its own: it reads the switch of 24 (off); 26 is on.
+        let text = "[OBJECT]\r\n{\r\n\tOBJ_GUID 1\r\n\t[CONFIG]\r\n\t{\r\n\t\tCONFIG_GUID 24\r\n\t\t{\r\n\t\t\tCONFIG_LABEL\t\"Ertrag Nahrung\"\r\n\t\t\tCONFIG_ENABLE\tFALSE\r\n\t\t\tCONFIG_VALUE\t\"0\"\r\n\t\t}\r\n\t\tCONFIG_GUID 25\r\n\t\t{\r\n\t\t\tCONFIG_VALUE\t\"9\"\r\n\t\t}\r\n\t\tCONFIG_GUID 26\r\n\t\t{\r\n\t\t\tCONFIG_ENABLE\tTRUE\r\n\t\t\tCONFIG_VALUE\t\"Mittel\"\r\n\t\t}\r\n\t}\r\n}\r\n";
+        let file = WldFile::parse(text.as_bytes());
+        let entry = |guid, label: Option<&str>, value: &str, enabled| ObjectConfigEntry {
+            guid,
+            label: label.map(str::to_string),
+            value: Some(value.to_string()),
+            enabled,
+        };
+        assert_eq!(
+            file.object_block(0).config_entries(),
+            [
+                entry(24, Some("Ertrag Nahrung"), "0", false),
+                entry(25, None, "9", false),
+                entry(26, None, "Mittel", true),
+            ]
+        );
+        let plain = WldFile::parse(SAMPLE.as_bytes());
+        assert_eq!(plain.object_block(1).config_entries(), []);
     }
 }
