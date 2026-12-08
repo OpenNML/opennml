@@ -99,7 +99,7 @@ pub enum Command {
 pub const NATIONS: [&str; 6] = ["WID", "PRI", "SPA", "SID", "ENG", "PAT"];
 
 /// Type of the start position objects (`OBJ_GUID`); their owner is the player slot.
-pub const START_POSITION_GUID: u32 = 4200;
+pub const START_POSITION_GUID: u32 = opennml_world::level::START_POINT_GUID;
 
 /// A resource of the starting resources (`CONFIG_GUID` 0, 1, 2 of `[RESOURCES]`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]

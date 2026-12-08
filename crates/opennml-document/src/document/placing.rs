@@ -1,15 +1,12 @@
 //! Placing objects from the palette and setting start positions.
 
 use opennml_formats::wld::NewObject;
-use opennml_world::level::START_POINT_GUID;
 
-use super::Document;
 use super::history::Undo;
-use crate::command::{Command, CommandError, ObjectId};
+use super::{Document, NEUTRAL};
+use crate::command::{Command, CommandError, ObjectId, START_POSITION_GUID};
 use crate::palette::{EntryKind, Palette};
 
-/// `OBJ_COLOR` of neutral objects.
-const NEUTRAL: i32 = 8;
 /// Player slots 0-7.
 const SLOTS: std::ops::RangeInclusive<i32> = 0..=7;
 
@@ -58,19 +55,14 @@ impl Document {
                 }
                 // The last one counts if the level has several (`World_PlaceObject` sets the start position per
                 // object; the level loader of the game does the same).
-                let existing = (0..self.wld.object_count()).rev().find(|&index| {
-                    self.wld
-                        .object(index)
-                        .is_ok_and(|o| o.guid == START_POINT_GUID && o.color == Some(slot))
-                });
-                match existing {
+                match self.start_position_index(slot) {
                     Some(index) => {
-                        let y = self.ground_height(START_POINT_GUID, x, z);
+                        let y = self.ground_height(START_POSITION_GUID, x, z);
                         let before = self.wld.object_block(index).clone();
                         self.wld.set_object_position(index, [x, y, z]);
                         Ok(Undo::Blocks(vec![(index, before)]))
                     }
-                    None => Ok(self.add(START_POINT_GUID, x, z, 0.0, slot, reuse)),
+                    None => Ok(self.add(START_POSITION_GUID, x, z, 0.0, slot, reuse)),
                 }
             }
             _ => unreachable!("only placing commands"),

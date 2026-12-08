@@ -4,15 +4,11 @@
 
 use std::collections::BTreeSet;
 
-use opennml_document::{Command, Document, EntryKind, PaletteEntry};
-use opennml_world::level::START_POINT_GUID;
+use opennml_document::{Command, Document, EntryKind, NEUTRAL, PaletteEntry, START_POSITION_GUID};
 
 use crate::editor::{Action, Editor};
 use crate::preview;
 use crate::texts::{self, Texts};
-
-/// `OBJ_COLOR` of neutral objects.
-const NEUTRAL: i32 = 8;
 
 /// State of the palette panel.
 #[derive(Debug, Clone, Default)]
@@ -103,7 +99,7 @@ impl Editor {
             let start = objects
                 .iter()
                 .rev()
-                .find(|o| o.guid == START_POINT_GUID && o.owner == Some(slot))?;
+                .find(|o| o.guid == START_POSITION_GUID && o.owner == Some(slot))?;
             Some(start.id)
         });
         if let Some(id) = placed {

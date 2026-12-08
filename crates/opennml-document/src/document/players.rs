@@ -57,8 +57,8 @@ impl Document {
         self.wld.object(index).ok().map(|o| o.position)
     }
 
-    /// Index in the `.wld` of the last start position object of `slot`.
-    fn start_position_index(&self, slot: i32) -> Option<usize> {
+    /// Index in the `.wld` of the last start position object of `slot` (the one the game uses).
+    pub(super) fn start_position_index(&self, slot: i32) -> Option<usize> {
         (0..self.ids.len()).rev().find(|&index| {
             self.wld
                 .object(index)

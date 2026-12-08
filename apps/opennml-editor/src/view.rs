@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use anyhow::Result;
 use glam::{Affine3A, Vec2, Vec3, Vec3A, Vec4};
 use opennml_client::game::options::{AspectSetting, Controls, ViewOptions, WeatherSetting};
-use opennml_document::{Command, Document, ObjectId};
+use opennml_document::{Command, Document, ObjectId, START_POSITION_GUID};
 use opennml_rda::Vfs;
 use opennml_render::scene::ViewParams;
 use opennml_view::camera::{
@@ -15,7 +15,6 @@ use opennml_view::camera::{
     toggle_free_camera,
 };
 use opennml_view::map::{MapLoad, MapView};
-use opennml_world::level::START_POINT_GUID;
 
 use crate::editor::{Action, Editor};
 
@@ -350,28 +349,6 @@ impl MapPane {
                 painter.add(egui::Shape::line(points, stroke));
             }
         };
-        // Start positions are no objects of the scene: a ring with the slot.
-        let start = egui::Stroke::new(2.0, egui::Color32::from_rgb(80, 200, 255));
-        for object in doc.objects().iter().filter(|o| o.guid == START_POINT_GUID) {
-            let center = Vec3::from(object.position);
-            ring(center, start);
-            if let Some(slot) = object.owner {
-                let clip = view_projection * center.extend(1.0);
-                if clip.w > 0.0 {
-                    let ndc = clip.truncate() / clip.w;
-                    painter.text(
-                        egui::pos2(
-                            (ndc.x + 1.0) * 0.5 * size.0 as f32 / ppp,
-                            (1.0 - ndc.y) * 0.5 * size.1 as f32 / ppp,
-                        ),
-                        egui::Align2::CENTER_CENTER,
-                        slot.to_string(),
-                        egui::FontId::proportional(16.0),
-                        start.color,
-                    );
-                }
-            }
-        }
         if let Some(target) = self.place_target {
             ring(
                 target,
@@ -394,7 +371,8 @@ impl MapPane {
         }
     }
 
-    /// The start positions of the players: a disc in the color of the slot with its number, on the ground.
+    /// The start positions (no objects of the scene): a disc in the color of the slot with its number, on the ground.
+    /// Every start position object is drawn, also one of a slot without a player.
     pub fn draw_start_positions(&self, ctx: &egui::Context, editor: &Editor, size: (u32, u32)) {
         let Some(doc) = editor.doc.as_ref() else {
             return;
@@ -403,10 +381,15 @@ impl MapPane {
         let view_projection = params.projection * params.view;
         let ppp = ctx.pixels_per_point();
         let painter = ctx.layer_painter(egui::LayerId::background());
-        for player in doc.players() {
-            let Some([x, y, z]) = player.start_position else {
+        for object in doc
+            .objects()
+            .iter()
+            .filter(|o| o.guid == START_POSITION_GUID)
+        {
+            let Some(slot) = object.owner else {
                 continue;
             };
+            let [x, y, z] = object.position;
             let clip = view_projection * Vec4::new(x, y, z, 1.0);
             if clip.w <= 0.0 {
                 continue;
@@ -416,7 +399,7 @@ impl MapPane {
                 (ndc.x + 1.0) * 0.5 * size.0 as f32 / ppp,
                 (1.0 - ndc.y) * 0.5 * size.1 as f32 / ppp,
             );
-            let [r, g, b, _] = opennml_world::markers::marker_color(player.slot);
+            let [r, g, b, _] = opennml_world::markers::marker_color(slot);
             painter.circle(
                 at,
                 11.0,
@@ -426,7 +409,7 @@ impl MapPane {
             painter.text(
                 at,
                 egui::Align2::CENTER_CENTER,
-                player.slot.to_string(),
+                slot.to_string(),
                 egui::FontId::proportional(13.0),
                 egui::Color32::WHITE,
             );
