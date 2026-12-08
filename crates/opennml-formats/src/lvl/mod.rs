@@ -5,7 +5,6 @@
 //! [`crate::config::parse_level_setup`]. [`parse_lvl`] returns the lossless file model [`LvlFile`] for the
 //! editor, which writes the file back byte for byte and derives the run-time view.
 
-mod lines;
 mod model;
 
 pub use model::*;

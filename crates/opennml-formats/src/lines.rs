@@ -5,6 +5,9 @@
 //!
 //! Each line holds at most one statement, or a lone `{` or `}` (like the game's line reader expects). Other
 //! layouts, for example `A { B 1 }` on one line, are rejected.
+//!
+//! `.lvl` uses the whole [`TextDoc`]; `.wld` uses only the lines ([`split_lines`], [`write_lines`]) and
+//! [`format_value`], since it edits its large object list block by block and accepts any layout.
 
 use std::ops::Range;
 
@@ -18,6 +21,42 @@ use crate::text::{Node, Value, decode_cp1252, encode_cp1252, parse_blocks};
 pub(crate) struct Line {
     pub text: String,
     pub end: LineEnd,
+}
+
+/// Splits bytes into lines at `\n` and `\r\n`, like [`str::lines`] in [`parse_blocks`]: a lone `\r` stays in the
+/// text. Never fails.
+pub(crate) fn split_lines(bytes: &[u8]) -> Vec<Line> {
+    let mut lines = Vec::new();
+    let mut start = 0;
+    for (i, &b) in bytes.iter().enumerate() {
+        if b == b'\n' {
+            let (text_end, end) = if i > start && bytes[i - 1] == b'\r' {
+                (i - 1, LineEnd::CrLf)
+            } else {
+                (i, LineEnd::Lf)
+            };
+            lines.push(Line {
+                text: decode_cp1252(&bytes[start..text_end]),
+                end,
+            });
+            start = i + 1;
+        }
+    }
+    if start < bytes.len() {
+        lines.push(Line {
+            text: decode_cp1252(&bytes[start..]),
+            end: LineEnd::None,
+        });
+    }
+    lines
+}
+
+/// Writes lines (cp1252 and their endings); the inverse of [`split_lines`].
+pub(crate) fn write_lines(lines: &[Line], out: &mut Vec<u8>) {
+    for line in lines {
+        out.extend_from_slice(&encode_cp1252(&line.text));
+        out.extend_from_slice(line.end.bytes());
+    }
 }
 
 /// A statement: key and arguments on line `line` (index into the lines), optionally a block.
@@ -101,29 +140,7 @@ impl TextDoc {
     /// Splits the bytes at `\n` and `\r\n` (like [`str::lines`] in [`parse_blocks`]; a lone `\r` stays in the
     /// text) and builds the tree.
     pub fn parse(bytes: &[u8]) -> Result<Self, FormatError> {
-        let mut lines = Vec::new();
-        let mut start = 0;
-        for (i, &b) in bytes.iter().enumerate() {
-            if b == b'\n' {
-                let (text_end, end) = if i > start && bytes[i - 1] == b'\r' {
-                    (i - 1, LineEnd::CrLf)
-                } else {
-                    (i, LineEnd::Lf)
-                };
-                lines.push(Line {
-                    text: decode_cp1252(&bytes[start..text_end]),
-                    end,
-                });
-                start = i + 1;
-            }
-        }
-        if start < bytes.len() {
-            lines.push(Line {
-                text: decode_cp1252(&bytes[start..]),
-                end: LineEnd::None,
-            });
-        }
-        Self::from_lines(lines)
+        Self::from_lines(split_lines(bytes))
     }
 
     fn from_lines(lines: Vec<Line>) -> Result<Self, FormatError> {
@@ -134,10 +151,7 @@ impl TextDoc {
     /// The file; byte-identical to the input of [`TextDoc::parse`] as long as nothing was changed.
     pub fn to_bytes(&self) -> Vec<u8> {
         let mut out = Vec::new();
-        for line in &self.lines {
-            out.extend_from_slice(&encode_cp1252(&line.text));
-            out.extend_from_slice(line.end.bytes());
-        }
+        write_lines(&self.lines, &mut out);
         out
     }
 
