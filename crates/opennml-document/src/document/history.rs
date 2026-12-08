@@ -245,6 +245,13 @@ impl Document {
                     .collect();
                 Ok(Undo::Removed(removed))
             }
+            Command::SetObjectProperty {
+                property, value, ..
+            } => Ok(Undo::Blocks(self.set_property(&indices, *property, value)?)),
+            Command::ResetObjectProperty { property, .. } => {
+                Ok(Undo::Blocks(self.reset_property(&indices, *property)?))
+            }
+            Command::SetOwner { owner, .. } => Ok(Undo::Blocks(self.set_owner(&indices, *owner)?)),
         }
     }
 

@@ -30,6 +30,20 @@ pub enum Command {
     RotateObjects { objects: Vec<RotateObject> },
     /// Deletes objects.
     DeleteObjects { objects: Vec<ObjectId> },
+    /// Sets property `property` (`CONFIG_GUID`) of objects to `value` and enables it; the value must suit the
+    /// property in the catalog of each object's type (a slider value within the range, a dropdown text).
+    SetObjectProperty {
+        objects: Vec<ObjectId>,
+        property: u32,
+        value: String,
+    },
+    /// Resets property `property` of objects to the default of their type (`CONFIG_ENABLE FALSE`).
+    ResetObjectProperty {
+        objects: Vec<ObjectId>,
+        property: u32,
+    },
+    /// Sets the owner of objects (`OBJ_COLOR`): player slot 0-7 or 8 for neutral. Not for start positions.
+    SetOwner { objects: Vec<ObjectId>, owner: i32 },
 }
 
 /// Target of one object of [`Command::MoveObjects`]: world position on the ground (`OBJ_POSITION` x and z).
@@ -81,6 +95,38 @@ impl Command {
             Self::MoveObjects { objects } => objects.iter().map(|o| o.id).collect(),
             Self::RotateObjects { objects } => objects.iter().map(|o| o.id).collect(),
             Self::DeleteObjects { objects } => objects.clone(),
+            Self::SetObjectProperty { objects, .. }
+            | Self::ResetObjectProperty { objects, .. }
+            | Self::SetOwner { objects, .. } => objects.clone(),
+        }
+    }
+
+    /// [`Command::SetObjectProperty`].
+    pub fn set_object_property(
+        ids: impl IntoIterator<Item = ObjectId>,
+        property: u32,
+        value: impl Into<String>,
+    ) -> Self {
+        Self::SetObjectProperty {
+            objects: ids.into_iter().collect(),
+            property,
+            value: value.into(),
+        }
+    }
+
+    /// [`Command::ResetObjectProperty`].
+    pub fn reset_object_property(ids: impl IntoIterator<Item = ObjectId>, property: u32) -> Self {
+        Self::ResetObjectProperty {
+            objects: ids.into_iter().collect(),
+            property,
+        }
+    }
+
+    /// [`Command::SetOwner`].
+    pub fn set_owner(ids: impl IntoIterator<Item = ObjectId>, owner: i32) -> Self {
+        Self::SetOwner {
+            objects: ids.into_iter().collect(),
+            owner,
         }
     }
 }
@@ -96,6 +142,16 @@ pub enum CommandError {
     DuplicateObject(ObjectId),
     #[error("a position or rotation is not a finite number")]
     NotFinite,
+    #[error("object {object} has no property {property}")]
+    UnknownProperty { object: ObjectId, property: u32 },
+    #[error("property {property} does not take the value \"{value}\"")]
+    InvalidValue { property: u32, value: String },
+    #[error("owner {0} is neither a player slot 0-7 nor 8 (neutral)")]
+    InvalidOwner(i32),
+    #[error("object {0} is a start position: its owner is its player slot")]
+    StartPosition(ObjectId),
+    #[error("the object cannot be changed: {0}")]
+    Format(String),
 }
 
 /// An object of the document as the queries give it (run-time view of its `[OBJECT]` block).

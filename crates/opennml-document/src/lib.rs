@@ -9,10 +9,13 @@
 //! `.ldg` and the level script `.abl`, plus the dialog scripts the level script starts (action 39,
 //! `<folder>/<name>.abl`).
 
+pub mod catalog;
 pub mod command;
 mod document;
 pub mod name;
 pub mod user_levels;
 
+pub use catalog::ObjectProperty;
 pub use command::{Command, CommandError, MoveObject, ObjectId, ObjectInfo, RotateObject};
+pub use document::NEUTRAL;
 pub use document::{Document, NamedFile, Origin, PlayerInfo, SaveError};

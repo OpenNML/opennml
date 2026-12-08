@@ -1,6 +1,7 @@
 //! The document of one opened level: files in their file models, the file set, saving.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 use anyhow::{Context, Result, anyhow};
 use opennml_formats::abl;
@@ -14,10 +15,14 @@ use opennml_rda::{Vfs, normalize_path, user_level_path};
 use opennml_world::level::{LevelScene, load_level};
 use opennml_world::terrain::Terrain;
 
+use crate::catalog::PropertyCatalog;
 use crate::command::ObjectId;
 use crate::name::{NameError, check_available};
 
 mod history;
+mod properties;
+
+pub use properties::NEUTRAL;
 
 use history::History;
 
@@ -96,6 +101,8 @@ pub struct Document {
     project: Project,
     /// The terrain of `.wld`, `.hlm` and `.tlm`, for the height of moved objects.
     terrain: Terrain,
+    /// Properties of the object types (game data; read, not part of the file set).
+    catalog: Arc<PropertyCatalog>,
     /// Id of every object of the `.wld`, in file order.
     ids: Vec<ObjectId>,
     /// Executed commands for undo and redo.
@@ -161,6 +168,7 @@ impl Document {
             dialogs,
             project,
             terrain,
+            catalog: Arc::new(PropertyCatalog::load(vfs, &project_path)),
             ids: (0..wld.object_count() as u32).map(ObjectId).collect(),
             wld,
             history: History::default(),
@@ -183,6 +191,11 @@ impl Document {
             }
             Origin::Own(name) => name,
         }
+    }
+
+    /// The property catalog of the project of the level.
+    pub fn catalog(&self) -> &PropertyCatalog {
+        &self.catalog
     }
 
     /// Normalized VFS path of the `.lvl` the document stands for ([`Origin::lvl_path`]).
