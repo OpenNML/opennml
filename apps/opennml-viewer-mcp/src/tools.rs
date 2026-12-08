@@ -1142,7 +1142,7 @@ impl ViewerServer {
     }
 
     #[tool(
-        description = "Queries the editor: query = {\"kind\": ...} with editor (surface: title, dialog, status, selection, camera_target = point the game camera looks at), document (origin, modified, undo/redo, counts, files), objects (filters ids, guid, area [x0, z0, x1, z1], limit; default limit 200; total = number found) or players. Further kinds pass through to the editor; an unknown kind is an error that lists the kinds the editor knows. Result as JSON."
+        description = "Queries the editor: query = {\"kind\": ...} with editor (surface: title, dialog, status, selection, camera_target = point the game camera looks at), document (origin, modified, undo/redo, counts, files), objects (filters ids, guid, area [x0, z0, x1, z1], limit; default limit 200; total = number found), players (with resources and start_position), level_defaults (resources, season), palette (types to place: filters nation, category, name, entry object/start_position/ambient, limit; default limit 200), catalog (guid: properties of a type with kind, range or options and default) or properties (id: properties of an object with default and value). Further kinds pass through to the editor; an unknown kind is an error that lists the kinds the editor knows. Result as JSON."
     )]
     async fn editor_query(
         &self,
@@ -1154,7 +1154,7 @@ impl ViewerServer {
     }
 
     #[tool(
-        description = "Executes a document command in the editor, one step of the history like a change in the surface: command = {\"op\": \"move_objects\", \"objects\": [{\"id\", \"x\", \"z\"}]} (the height follows the terrain), rotate_objects ([{\"id\", \"rotation_y\"}], radians), delete_objects ([ids]). Further ops pass through to the editor; an unknown op is an error that lists the commands the editor knows. The change shows in the window at once. Result: the document plus changed = the named objects afterwards."
+        description = "Executes a document command in the editor, one step of the history like a change in the surface: command = {\"op\": \"move_objects\", \"objects\": [{\"id\", \"x\", \"z\"}]} (the height follows the terrain), rotate_objects ([{\"id\", \"rotation_y\"}], radians), delete_objects ([ids]), place_object (guid from the palette, x, z, rotation_y, owner 0-7 or 8 neutral), set_start_position (slot, x, z), set_object_property (objects, property = guid of the catalog, value as text), reset_object_property (objects, property), set_owner (objects, owner), add_player (slot, name, nation, kind), remove_player (slot), set_player (slot, name/nation/kind), set_start_resource (slot, resource wood/food/gold, amount), set_level_resource (resource, amount), set_season (summer_day/summer_night/winter_day/winter_night). Further ops pass through to the editor; an unknown op is an error that lists the commands the editor knows. The change shows in the window at once. Result: the document plus changed = the named and the created objects afterwards."
     )]
     async fn editor_command(
         &self,

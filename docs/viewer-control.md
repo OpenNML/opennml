@@ -2532,7 +2532,7 @@ panels and dialogs, after two frames so that the panels show the last change; `o
 |---|---|---|
 | `editor_open` | `level` (game path of an original `.lvl`) or `own` (base name of an own level), `discard` (default `false`) | the document (below); with unsaved changes an error unless `discard` is `true`. Closes the dialogs of the surface |
 | `editor_query` | `query`: object with `kind` and the parameters of the kind (below) | the answer of the kind |
-| `editor_command` | `command`: a document command in its JSON form (below) | the document plus `changed`: the objects the command names, as `objects` gives them (deleted ones are missing) |
+| `editor_command` | `command`: a document command in its JSON form (below) | the document plus `changed`: the objects the command names and the object it created, as `objects` gives them (deleted ones are missing) |
 | `editor_undo` / `editor_redo` | - | the document; the error `nothing to undo` / `nothing to redo` |
 | `editor_save` | `name` (optional) | with `name` saved as own level `name` into the user levels folder, without it an own level under its name (an original level: error, it needs a name); the document plus `folder` |
 | `editor_close` | - | like the close button of the window: without unsaved changes the editor quits, otherwise it shows the warning about unsaved changes. `{"quit", ...}` plus the fields of `editor_query` `editor` |
@@ -2552,7 +2552,11 @@ in the VFS), `modified`, `undo` and `redo` (the next command in its JSON form or
 | `editor` | - | `title`, `level` (base name or `null`), `dialog` (`open`, `save_as`, `unsaved` or `null`), `status` (status line), `selection` (object ids), `free_camera`, `camera_target` (`[x, y, z]`, the point the game camera looks at, world coordinates; `null` without a map) |
 | `document` | - | the document (above) |
 | `objects` | `ids`, `guid`, `area` (`[x0, z0, x1, z1]`, world coordinates, inclusive), `limit` - all optional | `{"total", "objects"}`: the objects found in file order (`total` before `limit`), per object `id`, `guid`, `type_name`, `position` `[x, y, z]`, `rotation_y` (radians), `owner` (slot 0-7, 8 neutral, `null`), `script_name` |
-| `players` | - | the players of the level in file order: `slot`, `name` (as stored, a text ID is not resolved), `nation`, `kind` (0 human, 1 AI, 2 passive AI) |
+| `players` | - | the players of the level in file order: `slot`, `name` (as stored, a text ID is not resolved), `nation`, `kind` (0 human, 1 AI, 2 passive AI), `resources` (`{"wood", "food", "gold"}`, `null` = no own entry), `start_position` (`[x, y, z]` or `null`) |
+| `level_defaults` | - | `resources` (default starting resources of the level, as with `players`) and `season` (`summer_day`, `summer_night`, `winter_day`, `winter_night` or `null`) |
+| `palette` | `nation` (abbreviation, `none` = types without nation), `category` (prefix), `name` (part, any case), `entry` (`object`, `start_position`, `ambient`), `limit` - all optional | `{"total", "entries"}`: the types that can be placed in palette order (nation, category, name), per type `guid`, `name`, `kind`, `nation`, `category`, `neutral`, `model`, `on_water`, `default_rotation_y`, `random_rotation` |
+| `catalog` | `guid` (object type) | the property catalog of the type: `guid`, `config_file`, `properties` with `guid`, `label`, `kind` (`{"type": "slider", "min", "max"}` or `{"type": "dropdown", "options"}`) and `default` |
+| `properties` | `id` (object) | the properties of the object: per property `guid`, `label`, `kind` (`null` for an entry the catalog does not know), `default`, `value` (`null` = the default applies) |
 
 **Document commands** (`editor_command`, field `op`; an unknown `op` is an error that names the known ones). They are
 the commands of the editor document, in the JSON form the document defines; the control channel passes them through
@@ -2564,6 +2568,17 @@ the open document (`objects`): numbered in file order when the level is opened, 
 | `move_objects` | `objects`: `[{"id", "x", "z"}]` | moves the objects to the ground positions; the height follows the terrain (types standing on the water: not below the water level) |
 | `rotate_objects` | `objects`: `[{"id", "rotation_y"}]` | sets the rotation about the vertical axis (radians); rotation about X and Z and the scale stay |
 | `delete_objects` | `objects`: `[id, ...]` | deletes the objects |
+| `place_object` | `guid` (a type of `palette`, not 4200), `x`, `z`, `rotation_y`, `owner` (slot 0-7, 8 neutral) | places a new object; `changed` names it with its new id |
+| `set_start_position` | `slot` (0-7), `x`, `z` | moves the start position of the slot or places one; a slot never gets a second one |
+| `set_object_property` | `objects`, `property` (`guid` of the catalog), `value` (text: a number in the range or the text of an option) | sets the property |
+| `reset_object_property` | `objects`, `property` | back to the default of the type |
+| `set_owner` | `objects`, `owner` (0-7, 8 neutral) | sets the owner (not for start positions) |
+| `add_player` | `slot` (free, 0-7), `name`, `nation` (`WID`, `PRI`, `SPA`, `SID`, `ENG`, `PAT`), `kind` (0 human, 1 AI, 2 passive AI) | adds a player |
+| `remove_player` | `slot` | removes the player and all objects it owns (not the last player) |
+| `set_player` | `slot`, optional `name`, `nation`, `kind` | changes the player |
+| `set_start_resource` | `slot`, `resource` (`wood`, `food`, `gold`), `amount` | starting resource of the player |
+| `set_level_resource` | `resource`, `amount` | default starting resource of the level |
+| `set_season` | `season` (`summer_day`, `summer_night`, `winter_day`, `winter_night`) | season and time of day |
 
 A command that names several objects is one step of the history. A command that fails (unknown id, an id named twice,
 a value that is not a finite number) changes nothing.
@@ -2603,7 +2618,7 @@ stdio server; manages at most one viewer. It finds the repo root through `NML_RE
 | `editor_start` | `level` or `own`, `args` (list, e.g. `--settings <file>`, `--language en`), `profile` | starts `target/<profile>/opennml-editor` `--control 127.0.0.1:0 --mute [--level <path> \| --own <name>] --window-mode windowed <args>` (no `--paused`: the editor has no clock) and connects; does not build (message with `cargo build --release -p opennml-editor`). End it with `viewer_stop`, its log with `viewer_log`; `viewer_state` answers with `editor_query` `editor` |
 | `editor_attach` | `port` | connects to a running editor (`--control`) |
 | `editor_open` | `level` or `own`, `discard` | `editor_open`; result: the document |
-| `editor_query` | `query` (object with `kind`) | `editor_query`; the kind `objects` gets `limit: 200` unless the agent gives a limit; other kinds pass through unchanged |
+| `editor_query` | `query` (object with `kind`) | `editor_query`; the kinds `objects` and `palette` get `limit: 200` unless the agent gives a limit; other kinds pass through unchanged |
 | `editor_command` | `command` (object with `op`) | `editor_command`, passed through unchanged |
 | `editor_undo` / `editor_redo` | - | `editor_undo` / `editor_redo` |
 | `editor_save` | `name` (optional) | `editor_save` |

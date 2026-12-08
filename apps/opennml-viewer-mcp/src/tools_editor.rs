@@ -11,7 +11,8 @@ use serde_json::Value;
 use crate::launch::{Profile, Program};
 use crate::session::Session;
 
-/// Objects per answer of the query kind `objects` when the agent gives no `limit` (a level has thousands).
+/// Entries per answer of the query kinds `objects` and `palette` when the agent gives no `limit` (a level has
+/// thousands of objects, the palette some 500 types).
 pub const OBJECTS_LIMIT: u64 = 200;
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -67,7 +68,11 @@ pub struct EditorQueryParams {
     /// {"kind": "objects", "ids": [..], "guid": 4200, "area": [x0, z0, x1, z1], "limit": 200} (objects in file order
     /// with id, guid, type_name, position [x, y, z], rotation_y in radians, owner 0-7 or 8 neutral, script_name;
     /// total = number found; without limit at most 200), {"kind": "players"} (slot, name, nation, kind 0 human,
-    /// 1 AI, 2 passive AI). An unknown kind is an error that names all kinds the editor knows.
+    /// 1 AI, 2 passive AI, resources, start_position), {"kind": "level_defaults"} (resources, season),
+    /// {"kind": "palette", "nation": "SPA", "category": "...", "name": "palme", "entry": "object", "limit": 200}
+    /// (types to place; without limit at most 200), {"kind": "catalog", "guid": 1001} (properties of a type),
+    /// {"kind": "properties", "id": 3} (properties of an object). An unknown kind is an error that names all kinds
+    /// the editor knows.
     pub query: Value,
 }
 
@@ -76,8 +81,11 @@ pub struct EditorCommandParams {
     /// Document command, one step of the history like a change in the surface (undo there with Ctrl+Z):
     /// {"op": "move_objects", "objects": [{"id": 3, "x": 192.0, "z": 64.0}]} (ground position; the height follows
     /// the terrain), {"op": "rotate_objects", "objects": [{"id": 3, "rotation_y": 1.57}]} (radians about the
-    /// vertical axis), {"op": "delete_objects", "objects": [3, 4]}. An unknown op is an error that names all
-    /// commands the editor knows.
+    /// vertical axis), {"op": "delete_objects", "objects": [3, 4]}, {"op": "place_object", "guid": 3636, "x": ..,
+    /// "z": .., "rotation_y": 0.0, "owner": 8}, {"op": "set_start_position", "slot": 0, "x": .., "z": ..},
+    /// {"op": "set_object_property", "objects": [3], "property": 14, "value": "500"}, reset_object_property,
+    /// set_owner, add_player, remove_player, set_player, set_start_resource, set_level_resource, set_season
+    /// (docs/viewer-control.md). An unknown op is an error that names all commands the editor knows.
     pub command: Value,
 }
 
@@ -121,11 +129,14 @@ pub fn open_command(p: &EditorOpenParams) -> Command {
     }
 }
 
-/// The control command of `editor_query`; the kind `objects` gets [`OBJECTS_LIMIT`] if it has no limit.
+/// The control command of `editor_query`; the kinds `objects` and `palette` get [`OBJECTS_LIMIT`] if they have no
+/// limit.
 pub fn query_command(p: &EditorQueryParams) -> Command {
     let mut query = p.query.clone();
-    if query.get("kind").and_then(Value::as_str) == Some("objects")
-        && let Some(fields) = query.as_object_mut()
+    if matches!(
+        query.get("kind").and_then(Value::as_str),
+        Some("objects" | "palette")
+    ) && let Some(fields) = query.as_object_mut()
     {
         fields.entry("limit").or_insert(Value::from(OBJECTS_LIMIT));
     }
@@ -230,7 +241,15 @@ mod tests {
         assert_eq!(
             query_command(&palette),
             Command::EditorQuery {
-                query: json!({"kind": "palette", "nation": "SPA"})
+                query: json!({"kind": "palette", "nation": "SPA", "limit": 200})
+            }
+        );
+        let catalog: EditorQueryParams =
+            serde_json::from_value(json!({"query": {"kind": "catalog", "guid": 1001}})).unwrap();
+        assert_eq!(
+            query_command(&catalog),
+            Command::EditorQuery {
+                query: json!({"kind": "catalog", "guid": 1001})
             }
         );
         let close: EditorCloseParams = serde_json::from_value(json!({})).unwrap();

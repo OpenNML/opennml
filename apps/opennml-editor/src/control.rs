@@ -351,6 +351,13 @@ mod tests {
         .value;
         assert_eq!(players.as_array().unwrap().len(), 2, "{players}");
         assert!(players[0]["nation"].is_string());
+        assert!(players[0]["start_position"].is_array(), "{players}");
+        let defaults = ok(
+            &mut editor,
+            json!({"id": 11, "cmd": "editor_query", "query": {"kind": "level_defaults"}}),
+        )
+        .value;
+        assert!(defaults["resources"].is_object(), "{defaults}");
         let starts = ok(
             &mut editor,
             json!({"id": 9, "cmd": "editor_query", "query": {"kind": "objects", "guid": 4200}}),

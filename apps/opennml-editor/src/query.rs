@@ -28,8 +28,10 @@ pub enum Query {
         #[serde(default)]
         limit: Option<usize>,
     },
-    /// The players of the level (`[PLAYER]` in file order).
+    /// The players of the level (`[PLAYER]` in file order) with starting resources and start position.
     Players,
+    /// The defaults of the level: default resources and season.
+    LevelDefaults,
     /// Object types that can be placed (`place_object`), in the order of the palette (nation, category, name),
     /// filtered: `nation` (abbreviation, `none` = without nation), `category` (prefix), `name` (part, any case),
     /// `entry` (`object`, `start_position`, `ambient`); at most `limit`.
@@ -112,6 +114,7 @@ pub fn answer(editor: &Editor, query: Value) -> Result<Value, String> {
             json!({"total": total, "objects": rows})
         }
         Query::Players => to_value(doc()?.players())?,
+        Query::LevelDefaults => to_value(doc()?.level_defaults())?,
         Query::Palette {
             nation,
             category,
