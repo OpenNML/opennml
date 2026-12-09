@@ -4,7 +4,7 @@
 
 use opennml_document::owner::SLOTS;
 use opennml_document::{
-    Command, Document, LevelDefaults, NATIONS, PlayerInfo, Resource, Resources, Season,
+    Command, Document, LevelDefaults, NATIONS, ObjectInfo, PlayerInfo, Resource, Resources, Season,
 };
 
 use crate::texts::{self, Texts};
@@ -35,7 +35,7 @@ enum Field {
     LevelResource(Resource),
 }
 
-/// What the panel shows, taken from the document before the pass.
+/// What the panel shows, taken from the document when it changes ([`crate::level_view::LevelView`]).
 pub struct PlayersView {
     players: Vec<PlayerRow>,
     defaults: LevelDefaults,
@@ -50,9 +50,12 @@ struct PlayerRow {
 }
 
 impl PlayersView {
-    /// The players of `doc`; `display_name` resolves a stored name for display.
-    pub fn new(doc: &Document, display_name: impl Fn(&str) -> String) -> Self {
-        let objects = doc.objects();
+    /// The players of `doc` with `objects`, the objects of `doc`; `display_name` resolves a stored name for display.
+    pub fn new(
+        doc: &Document,
+        objects: &[ObjectInfo],
+        display_name: impl Fn(&str) -> String,
+    ) -> Self {
         let players = doc
             .players()
             .into_iter()
@@ -69,6 +72,17 @@ impl PlayersView {
             players,
             defaults: doc.level_defaults(),
         }
+    }
+
+    /// The players in file order.
+    pub fn infos(&self) -> impl Iterator<Item = &PlayerInfo> {
+        self.players.iter().map(|p| &p.info)
+    }
+
+    /// The level defaults.
+    #[cfg(test)]
+    pub fn defaults(&self) -> LevelDefaults {
+        self.defaults
     }
 
     fn has_slot(&self, slot: i32) -> bool {

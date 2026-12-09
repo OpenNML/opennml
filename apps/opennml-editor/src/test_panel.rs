@@ -13,13 +13,13 @@ use crate::texts;
 pub fn start_menu(editor: &mut Editor, ui: &mut egui::Ui) -> Vec<Action> {
     let t = editor.texts;
     let mut actions = Vec::new();
-    let Some(doc) = &editor.doc else {
+    let Some(level) = &editor.level else {
         ui.add_enabled(false, egui::Button::new(t.get(texts::START_TEST_PLAY)));
         return actions;
     };
-    let players: Vec<(u8, String)> = doc
-        .players()
-        .iter()
+    let players: Vec<(u8, String)> = level
+        .players
+        .infos()
         .filter_map(|p| {
             let slot = u8::try_from(p.slot).ok()?;
             let label = format!(
