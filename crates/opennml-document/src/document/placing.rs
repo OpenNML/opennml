@@ -120,6 +120,42 @@ impl Document {
         });
         let id = self.new_object_id(reuse);
         self.ids.insert(index, id);
-        Undo::Created(id)
+        Undo::Created(vec![id])
+    }
+
+    /// Carries out [`Command::DuplicateObjects`] on the objects at `indices` (checked: existing, each once): appends
+    /// a copy of each, moved by `(dx, dz)` and standing on the ground, and returns the ids of the copies. `reuse`: the
+    /// ids the copies got when the command was first executed (redo). Checks everything before changing anything.
+    pub(super) fn duplicate(
+        &mut self,
+        indices: &[usize],
+        dx: f32,
+        dz: f32,
+        reuse: &[ObjectId],
+    ) -> Result<Vec<ObjectId>, CommandError> {
+        let mut targets = Vec::with_capacity(indices.len());
+        for &index in indices {
+            let object = self
+                .wld
+                .object(index)
+                .map_err(|e| CommandError::Format(e.to_string()))?;
+            if object.guid == START_POSITION_GUID {
+                return Err(CommandError::DuplicateStartPosition(self.ids[index]));
+            }
+            let (x, z) = (object.position[0] + dx, object.position[2] + dz);
+            if !x.is_finite() || !z.is_finite() {
+                return Err(CommandError::NotFinite);
+            }
+            targets.push((index, [x, self.ground_height(object.guid, x, z), z]));
+        }
+        // The copies go after the last object, so the indices of the originals stay valid.
+        let mut created = Vec::with_capacity(targets.len());
+        for (k, (index, position)) in targets.into_iter().enumerate() {
+            let copy = self.wld.duplicate_object(index, position);
+            let id = self.new_object_id(reuse.get(k).copied());
+            self.ids.insert(copy, id);
+            created.push(id);
+        }
+        Ok(created)
     }
 }

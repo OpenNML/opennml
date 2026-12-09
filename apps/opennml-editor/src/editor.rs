@@ -19,6 +19,10 @@ use crate::texts::{self, Texts};
 /// Degrees one step of R / Shift+R turns the selected objects.
 pub const ROTATE_STEP: f32 = 15.0;
 
+/// Ground offset `[dx, dz]` of the copies when the surface duplicates the selection: a little to the side, so the copy
+/// does not hide in the original.
+pub const DUPLICATE_OFFSET: [f32; 2] = [48.0, 48.0];
+
 /// What the host does after a pass.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Action {
@@ -322,6 +326,34 @@ impl Editor {
         self.execute(Command::delete_objects(ids))
     }
 
+    /// Duplicates the selected objects by [`DUPLICATE_OFFSET`] (one step) and selects the copies. Start positions stay
+    /// out (a slot has only one); a selection of start positions only duplicates nothing.
+    pub fn duplicate_selection(&mut self) -> Vec<Action> {
+        let Some(doc) = &self.doc else {
+            return Vec::new();
+        };
+        let ids: Vec<ObjectId> = self
+            .selection
+            .iter()
+            .copied()
+            .filter(|&id| {
+                doc.object(id)
+                    .is_some_and(|o| o.guid != opennml_document::START_POSITION_GUID)
+            })
+            .collect();
+        if ids.is_empty() {
+            return Vec::new();
+        }
+        let [dx, dz] = DUPLICATE_OFFSET;
+        let actions = self.execute(Command::duplicate_objects(ids, dx, dz));
+        if let Some(doc) = &self.doc
+            && !actions.is_empty()
+        {
+            self.selection = doc.last_created_objects().iter().copied().collect();
+        }
+        actions
+    }
+
     /// Turns the selected objects by `degrees` about the vertical axis, each about its own position (one step);
     /// positive turns counterclockwise seen from above.
     pub fn rotate_selection(&mut self, degrees: f32) -> Vec<Action> {
@@ -452,8 +484,8 @@ impl Editor {
         actions
     }
 
-    /// Ctrl+Z, Ctrl+Y and Ctrl+Shift+Z, and while no text field has the focus Delete, R and Shift+R (rotate by
-    /// [`ROTATE_STEP`]) and Escape (cancels setting a start position on the map; otherwise clears the selection and
+    /// Ctrl+Z, Ctrl+Y and Ctrl+Shift+Z, and while no text field has the focus Ctrl+D (duplicate), Delete, R and
+    /// Shift+R (rotate by [`ROTATE_STEP`]) and Escape (cancels setting a start position on the map; otherwise clears the selection and
     /// ends placing a palette type).
     fn edit_shortcuts(&mut self, ctx: &egui::Context) -> Vec<Action> {
         use egui::{Key, KeyboardShortcut, Modifiers};
@@ -463,7 +495,11 @@ impl Editor {
         let redo_shift = KeyboardShortcut::new(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z);
         let undo = KeyboardShortcut::new(Modifiers::COMMAND, Key::Z);
         let redo = KeyboardShortcut::new(Modifiers::COMMAND, Key::Y);
+        let duplicate = KeyboardShortcut::new(Modifiers::COMMAND, Key::D);
         let typing = ctx.egui_wants_keyboard_input();
+        if !typing && ctx.input_mut(|i| i.consume_shortcut(&duplicate)) {
+            return self.duplicate_selection();
+        }
         let (redo_shift, undo, redo, delete, right, left, escape) = ctx.input_mut(|i| {
             let mut key = |modifiers, key| !typing && i.consume_key(modifiers, key);
             let keys = (
@@ -606,6 +642,9 @@ impl Editor {
             actions.extend(self.redo());
         }
         ui.separator();
+        if entry(ui, selected, t.get(texts::DUPLICATE), "Ctrl+D") {
+            actions.extend(self.duplicate_selection());
+        }
         if entry(ui, selected, t.get(texts::ROTATE_LEFT), "R") {
             actions.extend(self.rotate_selection(ROTATE_STEP));
         }
