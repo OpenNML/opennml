@@ -562,39 +562,19 @@ impl MapPane {
         }
     }
 
-    /// Camera inputs of a frame from egui: keys only if no text field has the focus, mouse wheel and look only if
-    /// the pointer is over the map (not over a panel or dialog). The Delete key turns the game camera (as in the
-    /// viewer) unless it went down while objects were selected (`selected`, before the pass): then it deletes them.
+    /// Camera inputs of a frame from egui: keys ([`camera_keys`]) only if no text field has the focus and Ctrl is not
+    /// held, mouse wheel and look only if the pointer is over the map (not over a panel or dialog). The Delete key
+    /// turns the game camera (as in the viewer) unless it went down while objects were selected (`selected`, before
+    /// the pass): then it deletes them.
     pub fn input(&mut self, ctx: &egui::Context, selected: bool) -> FrameInput {
         use egui::Key;
         let keys = !ctx.egui_wants_keyboard_input();
         let delete_down = ctx.input(|i| i.key_down(Key::Delete));
         self.delete_deletes = delete_down && (self.delete_deletes || selected);
-        let delete_turns = !self.delete_deletes;
+        let axis = camera_keys(ctx, !self.delete_deletes);
         let over_map = !ctx.is_pointer_over_egui();
         let ppp = ctx.pixels_per_point();
-        let (axis, wheel, look, fast) = ctx.input(|i| {
-            let axis = |plus: Key, minus: Key| {
-                if keys {
-                    i8::from(i.key_down(plus)) - i8::from(i.key_down(minus))
-                } else {
-                    0
-                }
-            };
-            let axes = [
-                axis(Key::ArrowUp, Key::ArrowDown),
-                axis(Key::ArrowRight, Key::ArrowLeft),
-                axis(Key::PageDown, Key::PageUp),
-                axis(Key::Home, Key::End),
-                if delete_turns {
-                    axis(Key::Insert, Key::Delete)
-                } else {
-                    i8::from(keys && i.key_down(Key::Insert))
-                },
-                axis(Key::W, Key::S),
-                axis(Key::D, Key::A),
-                axis(Key::E, Key::Q),
-            ];
+        let (wheel, look, fast) = ctx.input(|i| {
             let wheel: f32 = i
                 .raw
                 .events
@@ -610,7 +590,7 @@ impl MapPane {
             } else {
                 egui::Vec2::ZERO
             };
-            (axes, wheel, look, keys && i.modifiers.shift)
+            (wheel, look, keys && i.modifiers.shift)
         });
         if wheel != 0.0 && self.map.free.is_none() {
             self.controller
@@ -677,6 +657,37 @@ impl MapPane {
     }
 }
 
+/// The camera keys held in this pass, each axis -1, 0 or 1: game camera forward, right, zoom, pitch, turn (Insert and,
+/// if `delete_turns`, Delete), free camera forward (W/S), right (D/A), up (E/Q). None while a text field has the
+/// focus or Ctrl is held (Ctrl+D duplicates, Ctrl+S saves ...).
+fn camera_keys(ctx: &egui::Context, delete_turns: bool) -> [i8; 8] {
+    use egui::Key;
+    let keys = !ctx.egui_wants_keyboard_input() && !ctx.input(|i| i.modifiers.command);
+    ctx.input(|i| {
+        let axis = |plus: Key, minus: Key| {
+            if keys {
+                i8::from(i.key_down(plus)) - i8::from(i.key_down(minus))
+            } else {
+                0
+            }
+        };
+        [
+            axis(Key::ArrowUp, Key::ArrowDown),
+            axis(Key::ArrowRight, Key::ArrowLeft),
+            axis(Key::PageDown, Key::PageUp),
+            axis(Key::Home, Key::End),
+            if delete_turns {
+                axis(Key::Insert, Key::Delete)
+            } else {
+                i8::from(keys && i.key_down(Key::Insert))
+            },
+            axis(Key::W, Key::S),
+            axis(Key::D, Key::A),
+            axis(Key::E, Key::Q),
+        ]
+    })
+}
+
 /// One pass of the editor over `ui`: the surface ([`Editor::ui`]), then the camera inputs, the mouse on the map
 /// and the selection rings; during a test play (`test`) the mouse and keys go to the match instead. Returns what the
 /// host has to do and the camera inputs of the frame. `size`: pixels of the map. The window and the scripted runs
@@ -736,4 +747,45 @@ pub fn clear(encoder: &mut wgpu::CommandEncoder, target: &wgpu::TextureView) {
         ..Default::default()
     });
     drop(pass);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The camera keys of one egui pass in which `key` goes down with `modifiers` held.
+    fn keys_with(key: egui::Key, modifiers: egui::Modifiers) -> [i8; 8] {
+        let ctx = egui::Context::default();
+        let input = egui::RawInput {
+            events: vec![
+                egui::Event::ModifiersChanged(modifiers),
+                crate::testkit::key(key, modifiers),
+            ],
+            ..Default::default()
+        };
+        let mut axes = [0; 8];
+        let mut output = ctx.run_ui(input, |ui| axes = camera_keys(ui.ctx(), true));
+        output.textures_delta.clear();
+        axes
+    }
+
+    /// D strafes the free camera to the right, but Ctrl+D duplicates and leaves the camera alone; so do the other
+    /// Ctrl shortcuts (Ctrl+S, Ctrl+Z, ...) and the camera keys of the game camera.
+    #[test]
+    fn ctrl_shortcuts_do_not_move_the_camera() {
+        let none = egui::Modifiers::NONE;
+        let ctrl = egui::Modifiers::COMMAND;
+        assert_eq!(keys_with(egui::Key::D, none), [0, 0, 0, 0, 0, 0, 1, 0]);
+        assert_eq!(keys_with(egui::Key::W, none), [0, 0, 0, 0, 0, 1, 0, 0]);
+        for key in [
+            egui::Key::D,
+            egui::Key::S,
+            egui::Key::A,
+            egui::Key::E,
+            egui::Key::Q,
+        ] {
+            assert_eq!(keys_with(key, ctrl), [0; 8], "Ctrl+{key:?}");
+        }
+        assert_eq!(keys_with(egui::Key::ArrowUp, ctrl), [0; 8]);
+    }
 }
