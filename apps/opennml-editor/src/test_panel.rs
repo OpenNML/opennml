@@ -13,13 +13,13 @@ use crate::texts;
 pub fn start_menu(editor: &mut Editor, ui: &mut egui::Ui) -> Vec<Action> {
     let t = editor.texts;
     let mut actions = Vec::new();
-    let Some(doc) = &editor.doc else {
+    let Some(level) = &editor.level else {
         ui.add_enabled(false, egui::Button::new(t.get(texts::START_TEST_PLAY)));
         return actions;
     };
-    let players: Vec<(u8, String)> = doc
-        .players()
-        .iter()
+    let players: Vec<(u8, String)> = level
+        .players
+        .infos()
         .filter_map(|p| {
             let slot = u8::try_from(p.slot).ok()?;
             let label = format!(
@@ -68,7 +68,7 @@ pub fn start_menu(editor: &mut Editor, ui: &mut egui::Ui) -> Vec<Action> {
     actions
 }
 
-/// The panel of the running test play and the picture of the match in the rest of the view. The picture's area goes
+/// The panel of the running test play in the right bar and the picture of the match in the rest of the view. The picture's area goes
 /// to [`Editor::test_area`] (the host draws the match in its size and passes the input over it on).
 pub fn panel(editor: &mut Editor, ui: &mut egui::Ui) -> Vec<Action> {
     let Some(status) = editor.test.clone() else {
@@ -76,8 +76,8 @@ pub fn panel(editor: &mut Editor, ui: &mut egui::Ui) -> Vec<Action> {
     };
     let t = editor.texts;
     let mut actions = Vec::new();
-    egui::Panel::right("test_play")
-        .default_size(260.0)
+    egui::Panel::right(crate::editor::RIGHT_BAR)
+        .default_size(crate::editor::RIGHT_BAR_WIDTH)
         .show(ui, |ui| {
             ui.heading(t.get(texts::TEST_PLAY));
             ui.label(t.get(match status.kind {

@@ -316,6 +316,105 @@ fn an_invalid_command_changes_nothing() {
 }
 
 #[test]
+fn duplicating_copies_the_objects_without_their_script_names_and_survives_saving() {
+    let dir = tempfile::tempdir().unwrap();
+    let (vfs, mut doc) = open_edit(dir.path());
+    let original = files(&doc);
+    let (a, b) = (named(&doc, "kiste_a"), named(&doc, "kiste_b"));
+    let scaled = doc.objects()[1].id;
+    doc.execute(Command::duplicate_objects([a, scaled, b], 16.0, 32.0))
+        .unwrap();
+
+    // The ids of the opened objects are 0-4; the copies get new ones in the order of the command.
+    let copies = doc.last_created_objects().to_vec();
+    assert_eq!(copies, [ObjectId(5), ObjectId(6), ObjectId(7)]);
+    assert_eq!(doc.last_created(), Some(ObjectId(7)));
+    assert_eq!(doc.objects().len(), 8);
+    // The originals stay where they are.
+    assert_eq!(doc.object(a).unwrap().position, [64.0, 55.0, 64.0]);
+    let after = files(&doc);
+
+    // One step: undo is byte-identical, redo gives the copies the same ids again.
+    assert!(doc.undo());
+    assert_eq!(files(&doc), original, "byte-identical after one undo");
+    assert_eq!(doc.object(copies[0]), None);
+    assert!(doc.redo());
+    assert_eq!(files(&doc), after);
+    assert_eq!(doc.last_created_objects(), copies);
+
+    // Saved and opened again through the user levels folder: the copies follow the originals in file order.
+    doc.save_as(&vfs, "Duplicated").unwrap();
+    let reopened = Document::open(&vfs, &Origin::Own("Duplicated".into())).unwrap();
+    let world = reopened.scene(&vfs).unwrap().world;
+    assert_eq!(world.objects.len(), 8);
+    let (kiste_a, scaled_copy, kiste_b) = (&world.objects[5], &world.objects[6], &world.objects[7]);
+    // Type, owner, all three rotations, scale and properties are copied; the height follows the terrain at the new
+    // ground position (10 x / 128 + 100 z / 128).
+    assert_eq!(kiste_a.guid, 10);
+    assert_eq!(kiste_a.position, [80.0, 81.25, 96.0]);
+    assert_eq!(kiste_a.rotation, [0.1, 0.5, 0.2]);
+    assert_eq!(kiste_a.color, Some(0));
+    assert_eq!(scaled_copy.position, [336.0, 301.25, 352.0]);
+    assert_eq!(scaled_copy.scale, [2.0, 2.0, 2.0]);
+    assert_eq!(scaled_copy.color, Some(1));
+    assert_eq!(kiste_b.position, [464.0, 411.25, 480.0]);
+    assert_eq!(kiste_b.config, [(101, 50)].into());
+    // No copy takes a script name along: the level script still finds each name once.
+    assert!(
+        world.objects[5..].iter().all(|o| o.name.is_none()),
+        "{:?}",
+        &world.objects[5..]
+    );
+    assert_eq!(
+        reopened.script_names().into_iter().collect::<Vec<_>>(),
+        ["kiste_a", "kiste_b"]
+    );
+}
+
+#[test]
+fn duplicating_rejects_start_positions_and_invalid_lists() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_vfs, mut doc) = open_edit(dir.path());
+    let original = files(&doc);
+    let a = named(&doc, "kiste_a");
+    let start = doc
+        .objects()
+        .into_iter()
+        .find(|o| o.guid == opennml_document::START_POSITION_GUID)
+        .unwrap()
+        .id;
+    let cases = [
+        // A slot keeps at most one start position.
+        (
+            Command::duplicate_objects([a, start], 16.0, 16.0),
+            CommandError::DuplicateStartPosition(start),
+        ),
+        (
+            Command::duplicate_objects([], 16.0, 16.0),
+            CommandError::NoObjects,
+        ),
+        (
+            Command::duplicate_objects([ObjectId(99)], 16.0, 16.0),
+            CommandError::UnknownObject(ObjectId(99)),
+        ),
+        (
+            Command::duplicate_objects([a, a], 16.0, 16.0),
+            CommandError::DuplicateObject(a),
+        ),
+        (
+            Command::duplicate_objects([a], f32::NAN, 16.0),
+            CommandError::NotFinite,
+        ),
+    ];
+    for (command, error) in cases {
+        assert_eq!(doc.execute(command.clone()), Err(error), "{command:?}");
+        assert_eq!(files(&doc), original);
+    }
+    assert!(!doc.is_modified());
+    assert_eq!(doc.last_created_objects(), []);
+}
+
+#[test]
 fn commands_are_plain_data_with_a_stable_shape() {
     let cases = [
         (
@@ -336,6 +435,10 @@ fn commands_are_plain_data_with_a_stable_shape() {
         (
             Command::delete_objects([ObjectId(4), ObjectId(1)]),
             r#"{"op":"delete_objects","objects":[4,1]}"#,
+        ),
+        (
+            Command::duplicate_objects([ObjectId(4), ObjectId(1)], 16.0, -8.5),
+            r#"{"op":"duplicate_objects","objects":[4,1],"dx":16.0,"dz":-8.5}"#,
         ),
     ];
     for (command, json) in cases {

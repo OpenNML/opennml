@@ -32,6 +32,15 @@ pub enum Command {
     RotateObjects { objects: Vec<RotateObject> },
     /// Deletes objects.
     DeleteObjects { objects: Vec<ObjectId> },
+    /// Copies objects, each moved by `(dx, dz)` on the ground (height as for [`Command::MoveObjects`]). A copy keeps
+    /// type, owner, all rotations, scale and properties, not the script name (`OBJ_NAME`). The copies get new ids in
+    /// the order of `objects` ([`crate::Document::last_created_objects`]); redo gives them the same ids again. Start
+    /// positions are not copied (one per player slot, [`CommandError::DuplicateStartPosition`]).
+    DuplicateObjects {
+        objects: Vec<ObjectId>,
+        dx: f32,
+        dz: f32,
+    },
     /// Places a new object of a [palette](crate::Palette) type at a ground position (height as for
     /// [`Command::MoveObjects`]) with rotation about the vertical axis (radians) and owner: player slot 0-7, 8 =
     /// neutral. The start position has its own command, [`Command::SetStartPosition`]. The new object gets a new id
@@ -257,7 +266,9 @@ impl Command {
         match self {
             Self::MoveObjects { objects } => objects.iter().map(|o| o.id).collect(),
             Self::RotateObjects { objects } => objects.iter().map(|o| o.id).collect(),
-            Self::DeleteObjects { objects } => objects.clone(),
+            Self::DeleteObjects { objects } | Self::DuplicateObjects { objects, .. } => {
+                objects.clone()
+            }
             Self::PlaceObject { .. }
             | Self::SetStartPosition { .. }
             | Self::AddPlayer { .. }
@@ -269,6 +280,15 @@ impl Command {
             Self::SetObjectProperty { objects, .. }
             | Self::ResetObjectProperty { objects, .. }
             | Self::SetOwner { objects, .. } => objects.clone(),
+        }
+    }
+
+    /// [`Command::DuplicateObjects`].
+    pub fn duplicate_objects(ids: impl IntoIterator<Item = ObjectId>, dx: f32, dz: f32) -> Self {
+        Self::DuplicateObjects {
+            objects: ids.into_iter().collect(),
+            dx,
+            dz,
         }
     }
 
@@ -331,6 +351,9 @@ pub enum CommandError {
     InvalidValue { property: u32, value: String },
     #[error("object {0} is a start position: its owner is its player slot")]
     StartPosition(ObjectId),
+    /// A start position is not duplicated: a player slot has at most one ([`Command::SetStartPosition`]).
+    #[error("object {0} is a start position: a player slot has only one")]
+    DuplicateStartPosition(ObjectId),
     #[error("the object cannot be changed: {0}")]
     Format(String),
     #[error("slot {0} already has a player")]

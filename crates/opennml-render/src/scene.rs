@@ -1377,6 +1377,15 @@ impl SceneRenderer {
     pub fn instance_count(&self) -> usize {
         self.entries.len()
     }
+
+    /// Number of entries drawn in the last `update`: those with at least one layer (an invisible entry or a
+    /// camouflaged silhouette counts not).
+    pub fn drawn_object_count(&self) -> usize {
+        self.entry_instances
+            .iter()
+            .filter(|range| !range.is_empty())
+            .count()
+    }
 }
 
 /// Hit data of an entry: overall hull in model space (`ModelInstance_ComputeBoundingBox`,
@@ -3143,6 +3152,7 @@ mod tests {
         // Two entries, three instances (hut of the object level runs with A in the bind pose); hut
         // counts toward object 3, B is not selectable.
         assert_eq!(renderer.instance_count(), 2);
+        assert_eq!(renderer.drawn_object_count(), 2);
         assert_eq!(renderer.entries().len(), 2);
         assert_eq!(renderer.objects.instances().len(), 3);
         let pick = |x: f32| renderer.pick(Vec3::new(x, 60.0, -1000.0), Vec3::Z);

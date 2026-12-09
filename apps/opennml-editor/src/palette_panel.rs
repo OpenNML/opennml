@@ -5,9 +5,10 @@
 use std::collections::BTreeSet;
 
 use opennml_document::owner::{LAST_SLOT, NEUTRAL};
-use opennml_document::{Command, Document, EntryKind, PaletteEntry, START_POSITION_GUID};
+use opennml_document::{Command, Document, EntryKind, PaletteEntry};
 
 use crate::editor::{Action, Editor};
+use crate::players::PlayersView;
 use crate::preview;
 use crate::texts::{self, Texts};
 
@@ -89,17 +90,19 @@ impl Editor {
             _ => None,
         };
         let actions = self.execute(command);
-        let Some(doc) = self.doc.as_ref().filter(|_| !actions.is_empty()) else {
+        let (Some(doc), Some(level)) = (self.doc.as_ref(), self.level.as_ref()) else {
             return actions;
         };
+        if actions.is_empty() {
+            return actions;
+        }
         // The new object; a moved start position is the last one of its slot.
         let placed = doc.last_created().or_else(|| {
             let slot = start_slot?;
-            let objects = doc.objects();
-            let start = objects
-                .iter()
+            let start = level
+                .start_positions()
                 .rev()
-                .find(|o| o.guid == START_POSITION_GUID && o.owner == Some(slot))?;
+                .find(|o| o.owner == Some(slot))?;
             Some(start.id)
         });
         if let Some(id) = placed {
@@ -112,6 +115,7 @@ impl Editor {
     pub(crate) fn palette_panel(&mut self, ui: &mut egui::Ui) {
         let Editor {
             doc: Some(doc),
+            level: Some(level),
             palette,
             texts: t,
             ..
@@ -125,7 +129,7 @@ impl Editor {
             .default_size(280.0)
             .show(ui, |ui| {
                 ui.heading(t.get(texts::PALETTE));
-                chosen_type(ui, t, doc, palette);
+                chosen_type(ui, t, doc, &level.players, palette);
                 ui.separator();
                 ui.horizontal(|ui| {
                     ui.label(t.get(texts::FILTER));
@@ -146,7 +150,13 @@ impl Editor {
 }
 
 /// The chosen type: name, kind, preview, owner and rotation; or a hint how to place.
-fn chosen_type(ui: &mut egui::Ui, t: Texts, doc: &Document, palette: &mut PalettePanel) {
+fn chosen_type(
+    ui: &mut egui::Ui,
+    t: Texts,
+    doc: &Document,
+    players: &PlayersView,
+    palette: &mut PalettePanel,
+) {
     let Some(entry) = palette.chosen.and_then(|g| doc.palette().get(g)) else {
         ui.label(t.get(texts::CHOOSE_TYPE));
         return;
@@ -170,8 +180,7 @@ fn chosen_type(ui: &mut egui::Ui, t: Texts, doc: &Document, palette: &mut Palett
         }
     }
     let start = entry.kind == EntryKind::StartPosition;
-    let players = doc.players();
-    let slot_name = |slot: i32| match players.iter().find(|p| p.slot == slot) {
+    let slot_name = |slot: i32| match players.infos().find(|p| p.slot == slot) {
         Some(player) => format!("{slot} ({})", player.nation),
         None if slot == NEUTRAL => t.get(texts::NEUTRAL_NAME),
         None => slot.to_string(),
