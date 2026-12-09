@@ -443,15 +443,22 @@ impl MapPane {
     }
 
     /// Rings on the ground around the selected objects (at their drag targets) and, thinner, around the object
-    /// under the mouse pointer; the gizmo at the selection. `size`: pixels of the map.
-    pub fn draw_selection(&self, ctx: &egui::Context, editor: &Editor, size: (u32, u32)) {
+    /// under the mouse pointer; the gizmo at the selection. Only within `map_area`, the part of the window the panels
+    /// leave. `size`: pixels of the map.
+    pub fn draw_selection(
+        &self,
+        ctx: &egui::Context,
+        editor: &Editor,
+        size: (u32, u32),
+        map_area: egui::Rect,
+    ) {
         let Some(doc) = editor.doc.as_ref() else {
             return;
         };
         let params = self.params(size);
         let view_projection = params.projection * params.view;
         let ppp = ctx.pixels_per_point();
-        let painter = ctx.layer_painter(egui::LayerId::background());
+        let painter = map_painter(ctx, map_area);
         let transforms = self.preview_transforms(editor);
         let ring = |center: Vec3, stroke: egui::Stroke| {
             let points: Option<Vec<egui::Pos2>> = (0..=RING_SEGMENTS)
@@ -497,15 +504,22 @@ impl MapPane {
     }
 
     /// The start positions (no objects of the scene): a disc in the color of the slot with its number, on the ground.
-    /// Every start position object is drawn, also one of a slot without a player, unless it is hidden.
-    pub fn draw_start_positions(&self, ctx: &egui::Context, editor: &Editor, size: (u32, u32)) {
+    /// Every start position object is drawn, also one of a slot without a player, unless it is hidden. Only within
+    /// `map_area`, the part of the window the panels leave.
+    pub fn draw_start_positions(
+        &self,
+        ctx: &egui::Context,
+        editor: &Editor,
+        size: (u32, u32),
+        map_area: egui::Rect,
+    ) {
         let Some(level) = editor.level.as_ref() else {
             return;
         };
         let params = self.params(size);
         let view_projection = params.projection * params.view;
         let ppp = ctx.pixels_per_point();
-        let painter = ctx.layer_painter(egui::LayerId::background());
+        let painter = map_painter(ctx, map_area);
         for object in level
             .start_positions()
             .filter(|o| !editor.hidden.contains(&o.id))
@@ -714,11 +728,18 @@ pub fn surface(
         let ctx = ui.ctx();
         input = pane.input(ctx, selected);
         actions.extend(pane.pointer(ctx, editor, size));
-        pane.draw_selection(ctx, editor, size);
-        pane.draw_start_positions(ctx, editor, size);
+        pane.draw_selection(ctx, editor, size, map_area);
+        pane.draw_start_positions(ctx, editor, size, map_area);
         crate::performance::draw(ctx, map_area, editor, pane.drawn_objects());
     }
     (actions, input)
+}
+
+/// Painter of the overlays on the map (rings, gizmo, start positions) within `map_area`, the part of the window the
+/// panels leave.
+fn map_painter(ctx: &egui::Context, map_area: egui::Rect) -> egui::Painter {
+    ctx.layer_painter(egui::LayerId::background())
+        .with_clip_rect(map_area)
 }
 
 /// Undistorted projection.
@@ -767,6 +788,42 @@ mod tests {
         let mut output = ctx.run_ui(input, |ui| axes = camera_keys(ui.ctx(), true));
         output.textures_delta.clear();
         axes
+    }
+
+    /// Rings, gizmo and start position discs are painted only in the map area, never over a panel, the menu or the
+    /// toolbar around it.
+    #[test]
+    fn overlays_stay_in_the_map_area() {
+        let ctx = egui::Context::default();
+        let area = egui::Rect::from_min_max(egui::pos2(300.0, 60.0), egui::pos2(1260.0, 900.0));
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1600.0, 1000.0),
+            )),
+            ..Default::default()
+        };
+        let mut output = ctx.run_ui(input, |ui| {
+            let painter = map_painter(ui.ctx(), area);
+            // On the map, then over the right bar.
+            painter.circle_filled(egui::pos2(800.0, 400.0), 11.0, egui::Color32::GREEN);
+            painter.circle_filled(egui::pos2(1400.0, 400.0), 11.0, egui::Color32::RED);
+        });
+        output.textures_delta.clear();
+        let primitives = ctx.tessellate(output.shapes, output.pixels_per_point);
+        let points: Vec<egui::Pos2> = primitives
+            .iter()
+            .filter_map(|p| match &p.primitive {
+                egui::epaint::Primitive::Mesh(mesh) => Some(mesh.vertices.iter().map(|v| v.pos)),
+                egui::epaint::Primitive::Callback(_) => None,
+            })
+            .flatten()
+            .collect();
+        assert!(!points.is_empty(), "the ring on the map is drawn");
+        assert!(
+            points.iter().all(|&p| area.contains(p)),
+            "nothing outside the map area"
+        );
     }
 
     /// D strafes the free camera to the right, but Ctrl+D duplicates and leaves the camera alone; so do the other
