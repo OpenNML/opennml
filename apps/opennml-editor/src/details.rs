@@ -64,6 +64,20 @@ pub mod ids {
     pub const NOT_FINITE: i32 = 99_658;
     /// `%s`: the cause.
     pub const FORMAT_ERROR: i32 = 99_659;
+    /// `%s`: the object.
+    pub const DUPLICATE_START_POSITION: i32 = 99_820;
+    pub const NO_OBJECTS: i32 = 99_821;
+    /// `%s`: the object.
+    pub const DUPLICATE_OBJECT: i32 = 99_822;
+    pub const START_POSITION_BY_PLACE: i32 = 99_823;
+    /// `%s`: the owner.
+    pub const INVALID_OWNER: i32 = 99_824;
+    /// `%s`: the slot.
+    pub const INVALID_SLOT: i32 = 99_825;
+    /// `%s`: the object, `%s`: the property.
+    pub const UNKNOWN_PROPERTY: i32 = 99_826;
+    /// `%s`: the player type.
+    pub const UNKNOWN_KIND: i32 = 99_827;
 }
 
 /// A value of the selected objects: the same for all, or different between them.
@@ -596,8 +610,9 @@ mod tests {
     #[test]
     fn every_text_of_the_details_exists_in_both_languages() {
         for version in [GameVersion::German, GameVersion::English] {
-            for id in
-                (ids::PROPERTIES..=ids::DEFAULT_APPLIES).chain(ids::DETAILS..=ids::FORMAT_ERROR)
+            for id in (ids::PROPERTIES..=ids::DEFAULT_APPLIES)
+                .chain(ids::DETAILS..=ids::FORMAT_ERROR)
+                .chain(ids::DUPLICATE_START_POSITION..=ids::UNKNOWN_KIND)
             {
                 assert!(own_texts::text(id, version).is_some(), "{id} {version:?}");
             }
@@ -623,6 +638,63 @@ mod tests {
             english.command_error(&CommandError::NoPlayer(3)),
             "slot 3 has no player"
         );
+    }
+
+    /// Every cause of a command the status line can show is in the language of the surface, also the refused
+    /// duplicate of a start position; only a broken file keeps the cause the document gives.
+    #[test]
+    fn every_cause_of_a_command_is_translated() {
+        let german = Texts {
+            version: GameVersion::German,
+        };
+        let english = Texts {
+            version: GameVersion::English,
+        };
+        let start = CommandError::DuplicateStartPosition(ObjectId(5));
+        assert_eq!(
+            german.command_error(&start),
+            "Objekt #5 ist eine Startposition: Ein Spielerplatz hat nur eine"
+        );
+        assert_eq!(
+            english.command_error(&start),
+            "object #5 is a start position: a player slot has only one"
+        );
+        let id = ObjectId(5);
+        let causes = [
+            CommandError::NoObjects,
+            CommandError::UnknownObject(id),
+            CommandError::DuplicateObject(id),
+            CommandError::NotFinite,
+            CommandError::UnknownType(9),
+            CommandError::StartPositionByPlace,
+            CommandError::InvalidOwner(9),
+            CommandError::InvalidSlot(9),
+            CommandError::UnknownProperty {
+                object: id,
+                property: 14,
+            },
+            CommandError::InvalidValue {
+                property: 14,
+                value: "x".into(),
+            },
+            CommandError::StartPosition(id),
+            CommandError::DuplicateStartPosition(id),
+            CommandError::Format("x".into()),
+            CommandError::SlotTaken(1),
+            CommandError::NoPlayer(1),
+            CommandError::LastPlayer,
+            CommandError::UnknownNation("x".into()),
+            CommandError::UnknownKind(7),
+            CommandError::InvalidText("x".into()),
+            CommandError::NothingToChange,
+        ];
+        for cause in causes {
+            let shown = german.command_error(&cause);
+            assert_ne!(shown, cause.to_string(), "{cause:?}");
+            assert!(!shown.starts_with('#'), "{cause:?}: {shown}");
+        }
+        let file = CommandError::File("no [RESOURCES] block".into());
+        assert_eq!(german.command_error(&file), "no [RESOURCES] block");
     }
 
     /// The properties of the original data show with an own name in both languages, not with the German label of

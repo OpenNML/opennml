@@ -242,8 +242,7 @@ impl Texts {
         Some(self.get(id))
     }
 
-    /// Cause of a command that was not executed, in the language of the texts (as the document gives it for a
-    /// cause without own text).
+    /// Cause of a command that was not executed, in the language of the texts.
     pub fn command_error(&self, error: &CommandError) -> String {
         use crate::details::ids;
         let property = |guid: u32| self.property_name(guid).unwrap_or_else(|| guid.to_string());
@@ -265,8 +264,25 @@ impl Texts {
             CommandError::UnknownObject(id) => self.fill(ids::UNKNOWN_OBJECT, &[&id.to_string()]),
             CommandError::NotFinite => self.get(ids::NOT_FINITE),
             CommandError::Format(cause) => self.fill(ids::FORMAT_ERROR, &[cause]),
-            // Causes only an agent or a broken file meets keep the text of the document.
-            other => other.to_string(),
+            CommandError::DuplicateStartPosition(id) => {
+                self.fill(ids::DUPLICATE_START_POSITION, &[&id.to_string()])
+            }
+            CommandError::NoObjects => self.get(ids::NO_OBJECTS),
+            CommandError::DuplicateObject(id) => {
+                self.fill(ids::DUPLICATE_OBJECT, &[&id.to_string()])
+            }
+            CommandError::StartPositionByPlace => self.get(ids::START_POSITION_BY_PLACE),
+            CommandError::InvalidOwner(owner) => {
+                self.fill(ids::INVALID_OWNER, &[&owner.to_string()])
+            }
+            CommandError::InvalidSlot(slot) => self.fill(ids::INVALID_SLOT, &[&slot.to_string()]),
+            CommandError::UnknownProperty { object, property } => self.fill(
+                ids::UNKNOWN_PROPERTY,
+                &[&object.to_string(), &property.to_string()],
+            ),
+            CommandError::UnknownKind(kind) => self.fill(ids::UNKNOWN_KIND, &[&kind.to_string()]),
+            // A file without the layout a command needs: the cause names the file and the block.
+            CommandError::File(cause) => cause.clone(),
         }
     }
 

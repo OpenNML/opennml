@@ -213,6 +213,7 @@ mod tests {
             "editor: place menu and active owner"
         );
         assert_eq!(in_range(99_800..99_820), 5, "editor: performance display");
+        assert_eq!(in_range(99_820..99_850), 8, "editor: causes of commands");
         assert_eq!(en.len(), de.len());
         for (&(id, de), &(en_id, en)) in de.iter().zip(en) {
             assert_eq!(id, en_id, "same order");

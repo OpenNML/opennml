@@ -259,3 +259,11 @@
 99802=Frame-Zeit: Mittel %s ms, schlechteste %s ms
 99803=Gezeichnete Objekte: %d
 99804=Einstellungen nicht gespeichert: %s
+99820=Objekt %s ist eine Startposition: Ein Spielerplatz hat nur eine
+99821=der Befehl nennt kein Objekt
+99822=Objekt %s ist doppelt genannt
+99823=die Startposition wird über die Spielerplätze gesetzt
+99824=Besitzer %s ist weder ein Spielerplatz 0-7 noch 8 (neutral)
+99825=Platz %s ist kein Spielerplatz (0-7)
+99826=Objekt %s hat keine Eigenschaft %s
+99827=unbekannter Spielertyp %s

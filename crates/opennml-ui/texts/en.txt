@@ -259,3 +259,11 @@
 99802=Frame time: average %s ms, worst %s ms
 99803=Drawn objects: %d
 99804=Settings not saved: %s
+99820=object %s is a start position: a player slot has only one
+99821=the command names no object
+99822=object %s is named twice
+99823=the start position is set from the player slots
+99824=owner %s is neither a player slot 0-7 nor 8 (neutral)
+99825=slot %s is not a player slot (0-7)
+99826=object %s has no property %s
+99827=unknown player type %s
