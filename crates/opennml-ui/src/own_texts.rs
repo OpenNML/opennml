@@ -201,6 +201,7 @@ mod tests {
         assert_eq!(in_range(99_530..99_600), 18, "editor: check");
         assert_eq!(in_range(99_600..99_620), 2, "editor: duplicate");
         assert_eq!(in_range(99_620..99_660), 40, "editor: details");
+        assert_eq!(in_range(99_660..99_700), 12, "editor: outliner");
         assert_eq!(in_range(99_800..99_820), 5, "editor: performance display");
         assert_eq!(en.len(), de.len());
         for (&(id, de), &(en_id, en)) in de.iter().zip(en) {

@@ -10,6 +10,7 @@ mod editor;
 mod frame;
 mod gizmo;
 mod level_view;
+mod outliner;
 mod palette_panel;
 mod performance;
 mod players;
