@@ -11,7 +11,8 @@ use opennml_rda::Vfs;
 use opennml_world::level::level_paths;
 
 use crate::check_panel::CheckPanel;
-use crate::players::{self, PlayersPanel, PlayersView};
+use crate::level_view::LevelView;
+use crate::players::{self, PlayersPanel};
 use crate::test_play::{TestAction, TestStatus};
 use crate::texts::{self, Texts};
 
@@ -70,6 +71,8 @@ pub struct Editor {
     pub vfs: Vfs,
     pub texts: Texts,
     pub doc: Option<Document>,
+    /// What the panels show of `doc`, prepared when it changes ([`Editor::prepare_level`]); `None` without a document.
+    pub level: Option<LevelView>,
     pub open_dialog: Option<OpenDialog>,
     pub save_as: Option<SaveAsDialog>,
     /// Warning about unsaved changes, with what follows after it.
@@ -109,6 +112,7 @@ impl Editor {
             vfs,
             texts,
             doc: None,
+            level: None,
             open_dialog: None,
             save_as: None,
             unsaved: None,
@@ -133,6 +137,7 @@ impl Editor {
         match Document::open(&self.vfs, origin) {
             Ok(doc) => {
                 self.doc = Some(doc);
+                self.prepare_level();
                 self.selection.clear();
                 self.players = PlayersPanel::default();
                 self.test_slot = None;
@@ -248,6 +253,8 @@ impl Editor {
     ) -> Vec<Action> {
         match result {
             Ok(_) => {
+                // Under a new name the files are named anew.
+                self.prepare_level();
                 let name = self.doc.as_ref().map_or("", Document::base_name);
                 self.status = Some(self.texts.fill(texts::SAVED_AS, &[name]));
                 then.map_or_else(Vec::new, |pending| self.carry_out(pending))
@@ -291,13 +298,23 @@ impl Editor {
         }
     }
 
-    /// After a change of the objects: the selection keeps only objects that still exist.
+    /// After a change of the document (command, undo, redo): the view of the level is prepared anew, the selection
+    /// keeps only objects that still exist.
     pub fn objects_changed(&mut self) -> Vec<Action> {
-        if let Some(doc) = &self.doc {
-            self.selection.retain(|&id| doc.object(id).is_some());
+        self.prepare_level();
+        if let Some(level) = &self.level {
+            self.selection.retain(|&id| level.object(id).is_some());
         }
         self.status = None;
         vec![Action::ObjectsChanged]
+    }
+
+    /// Prepares what the panels show of the document anew ([`LevelView`]); every change of the document calls it.
+    fn prepare_level(&mut self) {
+        self.level = self
+            .doc
+            .as_ref()
+            .map(|doc| LevelView::new(doc, |name| self.player_name(name)));
     }
 
     /// Deletes the selected objects (one step).
@@ -661,14 +678,14 @@ impl Editor {
     }
 
     fn level_panel(&mut self, ui: &mut egui::Ui) -> Vec<Action> {
-        let Some(doc) = &self.doc else {
+        let (Some(doc), Some(level)) = (&self.doc, &self.level) else {
             return Vec::new();
         };
         let t = self.texts;
         let selected: Vec<[String; 6]> = self
             .selection
             .iter()
-            .filter_map(|&id| doc.object(id))
+            .filter_map(|&id| level.object(id))
             .map(|o| {
                 let [x, y, z] = o.position;
                 [
@@ -679,16 +696,14 @@ impl Editor {
                         Some(slot) if SLOTS.contains(&slot) => slot.to_string(),
                         _ => t.get(texts::NEUTRAL_NAME),
                     },
-                    o.script_name.unwrap_or_default(),
+                    o.script_name.clone().unwrap_or_default(),
                     format!("{x:.0}, {y:.0}, {z:.0}"),
                     format!("{:.0}°", o.rotation_y.to_degrees()),
                 ]
             })
             .collect();
         let mut buttons = (false, false, false);
-        let players_view = PlayersView::new(doc, |name| self.player_name(name));
         let mut player_command = None;
-        let files = doc.file_set();
         let origin = match doc.origin() {
             Origin::Original(path) => t.fill(texts::ORIGINAL_LEVEL, &[path]),
             Origin::Own(_) => t.get(texts::OWN_LEVEL),
@@ -740,13 +755,13 @@ impl Editor {
                     }
                     ui.small(t.get(texts::EDIT_HINT));
                     ui.separator();
-                    player_command = players::section(ui, t, &players_view, &mut self.players);
+                    player_command = players::section(ui, t, &level.players, &mut self.players);
                     ui.separator();
                     ui.heading(t.get(texts::FILES));
                     egui::Grid::new("files").striped(true).show(ui, |ui| {
-                        for file in &files {
+                        for file in level.files() {
                             ui.label(&file.name);
-                            ui.label(format!("{} B", file.bytes.len()));
+                            ui.label(format!("{} B", file.size));
                             ui.end_row();
                         }
                     });
