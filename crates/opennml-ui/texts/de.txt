@@ -191,3 +191,8 @@
 99558=Das Level wird als Karte gespielt, hat aber keine Startposition: Seine Spieler beginnen nur mit ihren gesetzten Objekten.
 99600=Duplizieren
 99601=Objekte duplizieren
+99800=Leistungsanzeige
+99801=%s FPS
+99802=Frame-Zeit: Mittel %s ms, schlechteste %s ms
+99803=Gezeichnete Objekte: %d
+99804=Einstellungen nicht gespeichert: %s

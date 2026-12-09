@@ -101,6 +101,8 @@ pub struct Editor {
     pub test_area: Option<(egui::Rect, (u32, u32))>,
     /// The panel of the check and its findings.
     pub check: CheckPanel,
+    /// The performance display over the map.
+    pub performance: crate::performance::PerformanceDisplay,
 }
 
 impl Editor {
@@ -128,6 +130,7 @@ impl Editor {
             test_slot: None,
             test_area: None,
             check: CheckPanel::default(),
+            performance: Default::default(),
         }
     }
 
@@ -592,6 +595,11 @@ impl Editor {
                             t.get(crate::check_panel::ids::CHECK),
                         ),
                     );
+                    let mut shown = self.performance.shown;
+                    let label = t.get(crate::performance::ids::PERFORMANCE_DISPLAY);
+                    if ui.checkbox(&mut shown, label).changed() {
+                        self.show_performance_display(shown);
+                    }
                 });
             });
         });
