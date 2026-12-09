@@ -199,9 +199,9 @@ impl Texts {
             Command::DuplicateObjects { .. } => DUPLICATE_OBJECTS,
             Command::PlaceObject { .. } => PLACE_OBJECT,
             Command::SetStartPosition { .. } => SET_START_POSITION,
-            Command::SetObjectProperty { .. } => crate::properties::ids::SET_PROPERTY,
-            Command::ResetObjectProperty { .. } => crate::properties::ids::RESET_PROPERTY,
-            Command::SetOwner { .. } => crate::properties::ids::SET_OWNER,
+            Command::SetObjectProperty { .. } => crate::details::ids::SET_PROPERTY,
+            Command::ResetObjectProperty { .. } => crate::details::ids::RESET_PROPERTY,
+            Command::SetOwner { .. } => crate::details::ids::SET_OWNER,
             Command::AddPlayer { .. } => ADD_PLAYER_COMMAND,
             Command::RemovePlayer { .. } => REMOVE_PLAYER_COMMAND,
             Command::SetPlayer { .. } => SET_PLAYER_COMMAND,
@@ -290,7 +290,9 @@ mod tests {
     fn every_editor_text_exists_in_both_languages() {
         for version in [GameVersion::German, GameVersion::English] {
             let players = (NONE..=SET_SEASON_COMMAND).chain(NO_FREE_SLOT..=PLAYERS_HINT);
-            for id in (FILE..=DELETE_OBJECTS)
+            // 99 212 is free (no text).
+            for id in (FILE..=PLAYERS)
+                .chain(NATION..=DELETE_OBJECTS)
                 .chain(DUPLICATE..=DUPLICATE_OBJECTS)
                 .chain(NO_NATION..=SET_START_POSITION)
                 .chain([NO_PREVIEW])

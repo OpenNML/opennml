@@ -3,7 +3,8 @@
 //! for type and script name. [`outline`] builds the rows from the prepared view of the level without egui; [`show`]
 //! draws only the rows in sight. A click in the outliner selects like a click on the map (Ctrl and Shift extend the
 //! selection), a double click moves the camera to the object; a selection made on the map scrolls the outliner to it.
-//! The eye of a row or group hides its objects in the map view, a right-click opens a menu ([`crate::hiding`]).
+//! The eye of a row or group hides its objects in the map view ([`crate::hiding`]), a right-click opens a menu
+//! ([`crate::outliner_menu`]).
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -14,6 +15,7 @@ use opennml_document::{NEUTRAL, ObjectId};
 use crate::editor::{Action, Editor};
 use crate::hiding::ids as hiding;
 use crate::level_view::LevelView;
+use crate::players::{PlayersView, slot_color};
 use crate::texts::{self, Texts};
 
 /// Texts of the outliner (own texts of the editor, `crates/opennml-ui/texts/*.txt`): 99 660-99 699.
@@ -358,15 +360,10 @@ pub fn show(editor: &mut Editor, ui: &mut egui::Ui) -> Vec<Action> {
         ui.weak(t.get(ids::NO_MATCH));
         return Vec::new();
     }
-    let level = editor.level.as_ref();
-    let players: Vec<(i32, String)> = level
-        .map(|l| {
-            l.players
-                .infos()
-                .map(|p| (p.slot, p.nation.clone()))
-                .collect()
-        })
-        .unwrap_or_default();
+    let Some(level) = editor.level.as_ref() else {
+        return Vec::new();
+    };
+    let players = &level.players;
     let row_height = ui.spacing().interact_size.y;
     let mut area = egui::ScrollArea::vertical()
         .auto_shrink(false)
@@ -402,7 +399,7 @@ pub fn show(editor: &mut Editor, ui: &mut egui::Ui) -> Vec<Action> {
                         if crate::hiding::eye(ui, state, t.get(hiding::GROUP_EYE_HINT)).clicked() {
                             group_eye = Some(outline.rows_of_group(group.key));
                         }
-                        let (label, color) = group_label(t, group.key, &players);
+                        let (label, color) = group_label(t, group.key, players);
                         let mut text = egui::RichText::new(label).strong();
                         if let Some(color) = color {
                             text = text.color(color);
@@ -431,7 +428,7 @@ pub fn show(editor: &mut Editor, ui: &mut egui::Ui) -> Vec<Action> {
                             secondary = Some(row.id);
                         }
                         response.context_menu(|ui| {
-                            if let Some(action) = crate::hiding::row_menu(ui, t, &offered) {
+                            if let Some(action) = crate::outliner_menu::row_menu(ui, t, &offered) {
                                 menu = Some(action);
                             }
                         });
@@ -490,21 +487,9 @@ fn row_button<'a>(t: Texts, row: &Row, width: f32, height: f32) -> egui::Button<
 }
 
 /// Label of a group and the color of its slot.
-fn group_label(
-    t: Texts,
-    key: GroupKey,
-    players: &[(i32, String)],
-) -> (String, Option<egui::Color32>) {
+fn group_label(t: Texts, key: GroupKey, players: &PlayersView) -> (String, Option<egui::Color32>) {
     match key {
-        GroupKey::Owner(owner) if SLOTS.contains(&owner) => {
-            let slot = t.fill(texts::SLOT_NUMBER, &[&owner.to_string()]);
-            let label = match players.iter().find(|(s, _)| *s == owner) {
-                Some((_, nation)) => format!("{slot} ({nation})"),
-                None => slot,
-            };
-            (label, owner_color(owner))
-        }
-        GroupKey::Owner(_) => (t.get(texts::NEUTRAL_NAME), None),
+        GroupKey::Owner(owner) => (players.owner_label(t, owner), owner_color(owner)),
         GroupKey::Category { nation, category } => {
             let nation = nation.map_or_else(|| t.get(texts::NO_NATION), str::to_string);
             let label = if category.is_empty() {
@@ -520,10 +505,7 @@ fn group_label(
 
 /// The color of a player slot (none for neutral).
 fn owner_color(owner: i32) -> Option<egui::Color32> {
-    SLOTS.contains(&owner).then(|| {
-        let [r, g, b, _] = opennml_world::markers::marker_color(owner);
-        egui::Color32::from_rgb(r, g, b)
-    })
+    SLOTS.contains(&owner).then(|| slot_color(owner))
 }
 
 #[cfg(test)]
@@ -531,24 +513,10 @@ mod tests {
     use std::collections::BTreeSet;
 
     use opennml_document::{NEUTRAL, Origin, START_POSITION_GUID};
-    use opennml_rda::{GameVersion, Vfs};
+    use opennml_rda::GameVersion;
 
     use super::*;
-
-    const RIVER: &str = "data/levels/multiplayer/[2players]-tintebariver.lvl";
-
-    /// An editor with the river level open; `None` without the corpus.
-    fn editor(dir: &std::path::Path) -> Option<Editor> {
-        let game = opennml_rda::testutil::corpus_game_dir()?;
-        let mut vfs = Vfs::open_game_dir(&game).unwrap();
-        vfs.mount_user_levels(dir.join("levels"));
-        let texts = Texts {
-            version: GameVersion::English,
-        };
-        let mut editor = Editor::new(vfs, texts, &crate::view::view_options(0).language_tag);
-        editor.open(&Origin::Original(RIVER.into())).unwrap();
-        Some(editor)
-    }
+    use crate::testkit::river;
 
     /// The object rows of `outline` in order.
     fn rows<'a>(outline: &'a Outline<'a>) -> Vec<&'a Row<'a>> {
@@ -577,7 +545,7 @@ mod tests {
     #[test]
     fn without_grouping_every_object_is_a_row_in_file_order() {
         let dir = tempfile::tempdir().unwrap();
-        let Some(editor) = editor(dir.path()) else {
+        let Some(editor) = river(dir.path()) else {
             return;
         };
         let level = editor.level.as_ref().unwrap();
@@ -609,7 +577,7 @@ mod tests {
     #[test]
     fn by_owner_the_slots_come_in_order_then_neutral() {
         let dir = tempfile::tempdir().unwrap();
-        let Some(editor) = editor(dir.path()) else {
+        let Some(editor) = river(dir.path()) else {
             return;
         };
         let level = editor.level.as_ref().unwrap();
@@ -653,7 +621,7 @@ mod tests {
     #[test]
     fn by_category_the_groups_follow_the_palette() {
         let dir = tempfile::tempdir().unwrap();
-        let Some(editor) = editor(dir.path()) else {
+        let Some(editor) = river(dir.path()) else {
             return;
         };
         let level = editor.level.as_ref().unwrap();
@@ -697,7 +665,7 @@ mod tests {
     #[test]
     fn the_search_finds_type_names_ignoring_case() {
         let dir = tempfile::tempdir().unwrap();
-        let Some(editor) = editor(dir.path()) else {
+        let Some(editor) = river(dir.path()) else {
             return;
         };
         let level = editor.level.as_ref().unwrap();
@@ -731,7 +699,7 @@ mod tests {
     #[test]
     fn the_search_finds_script_names_ignoring_case() {
         let dir = tempfile::tempdir().unwrap();
-        let Some(mut editor) = editor(dir.path()) else {
+        let Some(mut editor) = river(dir.path()) else {
             return;
         };
         let campaign = "data/levels/kampagne1/kamp1-1/kamp1-1.lvl";
@@ -774,7 +742,7 @@ mod tests {
     #[test]
     fn a_selection_on_the_map_is_marked_in_the_outliner_and_scrolled_to() {
         let dir = tempfile::tempdir().unwrap();
-        let Some(mut editor) = editor(dir.path()) else {
+        let Some(mut editor) = river(dir.path()) else {
             return;
         };
         let ids = shown(&editor);
@@ -798,7 +766,7 @@ mod tests {
     #[test]
     fn a_click_in_the_outliner_is_the_selection_of_the_editor() {
         let dir = tempfile::tempdir().unwrap();
-        let Some(mut editor) = editor(dir.path()) else {
+        let Some(mut editor) = river(dir.path()) else {
             return;
         };
         let ctrl = egui::Modifiers::COMMAND;
@@ -833,7 +801,7 @@ mod tests {
     #[test]
     fn shift_click_follows_the_order_of_the_rows() {
         let dir = tempfile::tempdir().unwrap();
-        let Some(mut editor) = editor(dir.path()) else {
+        let Some(mut editor) = river(dir.path()) else {
             return;
         };
         let outline = editor.outline().unwrap();
@@ -849,7 +817,7 @@ mod tests {
     #[test]
     fn a_double_click_moves_the_camera_to_the_object() {
         let dir = tempfile::tempdir().unwrap();
-        let Some(editor) = editor(dir.path()) else {
+        let Some(editor) = river(dir.path()) else {
             return;
         };
         let object = editor.level.as_ref().unwrap().objects()[7].clone();
@@ -863,7 +831,7 @@ mod tests {
     #[test]
     fn hidden_objects_stay_in_the_outliner_marked_as_hidden() {
         let dir = tempfile::tempdir().unwrap();
-        let Some(mut editor) = editor(dir.path()) else {
+        let Some(mut editor) = river(dir.path()) else {
             return;
         };
         let ids = shown(&editor);

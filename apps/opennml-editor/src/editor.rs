@@ -359,18 +359,7 @@ impl Editor {
     /// Duplicates the selected objects by [`DUPLICATE_OFFSET`] (one step) and selects the copies. Start positions stay
     /// out (a slot has only one); a selection of start positions only duplicates nothing.
     pub fn duplicate_selection(&mut self) -> Vec<Action> {
-        let Some(doc) = &self.doc else {
-            return Vec::new();
-        };
-        let ids: Vec<ObjectId> = self
-            .selection
-            .iter()
-            .copied()
-            .filter(|&id| {
-                doc.object(id)
-                    .is_some_and(|o| o.guid != opennml_document::START_POSITION_GUID)
-            })
-            .collect();
+        let ids = self.duplicable_selection();
         if ids.is_empty() {
             return Vec::new();
         }
@@ -384,16 +373,32 @@ impl Editor {
         actions
     }
 
+    /// The selected objects a duplicate copies: all but the start positions.
+    pub fn duplicable_selection(&self) -> Vec<ObjectId> {
+        let Some(level) = &self.level else {
+            return Vec::new();
+        };
+        self.selection
+            .iter()
+            .copied()
+            .filter(|&id| {
+                level
+                    .object(id)
+                    .is_some_and(|o| o.guid != opennml_document::START_POSITION_GUID)
+            })
+            .collect()
+    }
+
     /// Turns the selected objects by `degrees` about the vertical axis, each about its own position (one step);
     /// positive turns counterclockwise seen from above.
     pub fn rotate_selection(&mut self, degrees: f32) -> Vec<Action> {
-        let Some(doc) = &self.doc else {
+        let Some(level) = &self.level else {
             return Vec::new();
         };
         let targets: Vec<(ObjectId, f32)> = self
             .selection
             .iter()
-            .filter_map(|&id| doc.object(id))
+            .filter_map(|&id| level.object(id))
             .map(|o| {
                 let turned =
                     (o.rotation_y + degrees.to_radians()).rem_euclid(std::f32::consts::TAU);

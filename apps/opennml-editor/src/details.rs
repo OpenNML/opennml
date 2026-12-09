@@ -10,11 +10,32 @@ use opennml_document::owner::{OWNERS, SLOTS};
 use opennml_document::{Command, NEUTRAL, ObjectId, START_POSITION_GUID};
 
 use crate::editor::{Action, Editor, ROTATE_STEP};
-use crate::properties;
 use crate::texts::{self, Texts};
 
-/// Texts of the details (own texts of the editor, `crates/opennml-ui/texts/*.txt`): 99 620-99 659.
+/// Texts of the details (own texts of the editor, `crates/opennml-ui/texts/*.txt`): 99 350-99 366 (properties and
+/// owner), 99 620-99 659 and the causes of commands 99 820-99 849.
 pub mod ids {
+    pub const PROPERTIES: i32 = 99_350;
+    /// `%s`: the player slot.
+    pub const OWNER_SLOT: i32 = 99_351;
+    /// `%s`: the default.
+    pub const DEFAULT: i32 = 99_352;
+    pub const NO_DEFAULT: i32 = 99_353;
+    pub const RESET: i32 = 99_354;
+    pub const SET: i32 = 99_355;
+    pub const NO_PROPERTIES: i32 = 99_356;
+    pub const SAME_TYPE: i32 = 99_357;
+    pub const NOT_IN_CATALOG: i32 = 99_358;
+    pub const READ_ONLY: i32 = 99_359;
+    /// Hint under the details while a start position is selected.
+    pub const START_POSITION_HINT: i32 = 99_360;
+    /// Names of the commands of the details (undo, redo).
+    pub const SET_PROPERTY: i32 = 99_361;
+    pub const RESET_PROPERTY: i32 = 99_362;
+    pub const SET_OWNER: i32 = 99_363;
+    pub const VALUE: i32 = 99_364;
+    pub const PROPERTY: i32 = 99_365;
+    pub const DEFAULT_APPLIES: i32 = 99_366;
     pub const DETAILS: i32 = 99_620;
     pub const SELECT_HINT: i32 = 99_621;
     /// Name of the object property `CONFIG_GUID 1` (the type is in the level).
@@ -309,12 +330,12 @@ pub fn show(editor: &mut Editor, ui: &mut egui::Ui) -> Vec<Action> {
                         Shared::Mixed => MIXED.to_string(),
                     };
                     ui.strong(name);
-                    ui.weak(format!("({})", t.get(properties::ids::READ_ONLY)));
+                    ui.weak(format!("({})", t.get(ids::READ_ONLY)));
                 });
                 ui.end_row();
             });
         if details.start_position {
-            ui.small(t.get(properties::ids::START_POSITION_OWNER));
+            ui.small(t.get(ids::START_POSITION_HINT));
         }
         ui.horizontal(|ui| {
             if ui.button(t.get(texts::ROTATE_LEFT)).clicked() {
@@ -328,21 +349,21 @@ pub fn show(editor: &mut Editor, ui: &mut egui::Ui) -> Vec<Action> {
             }
         });
         ui.separator();
-        ui.strong(t.get(properties::ids::PROPERTIES));
+        ui.strong(t.get(ids::PROPERTIES));
         match &details.properties {
             None => {
-                ui.label(t.get(properties::ids::SAME_TYPE));
+                ui.label(t.get(ids::SAME_TYPE));
             }
             Some(list) if list.is_empty() => {
-                ui.label(t.get(properties::ids::NO_PROPERTIES));
+                ui.label(t.get(ids::NO_PROPERTIES));
             }
             Some(list) => {
                 egui::Grid::new("detail_properties")
                     .striped(true)
                     .num_columns(3)
                     .show(ui, |ui| {
-                        ui.strong(t.get(properties::ids::PROPERTY));
-                        ui.strong(t.get(properties::ids::VALUE));
+                        ui.strong(t.get(ids::PROPERTY));
+                        ui.strong(t.get(ids::VALUE));
                         ui.label("");
                         ui.end_row();
                         for property in list {
@@ -377,7 +398,7 @@ fn shown(value: &Shared<i32>) -> String {
 /// Name of an owner in the details.
 pub(crate) fn owner_name(t: Texts, owner: i32) -> String {
     if SLOTS.contains(&owner) {
-        t.fill(properties::ids::OWNER_SLOT, &[&owner.to_string()])
+        t.fill(ids::OWNER_SLOT, &[&owner.to_string()])
     } else {
         t.get(texts::NEUTRAL_NAME)
     }
@@ -419,10 +440,7 @@ fn rotation_field(
         let typed = text.trim().replace(',', ".").parse::<f32>().ok();
         let shown = details.rotation.same().map(|&degrees| degrees as f32);
         let changed = typed.filter(|d| d.is_finite() && shown != Some(*d));
-        let button = ui.add_enabled(
-            changed.is_some(),
-            egui::Button::new(t.get(properties::ids::SET)),
-        );
+        let button = ui.add_enabled(changed.is_some(), egui::Button::new(t.get(ids::SET)));
         if enter || button.clicked() {
             set = changed;
         }
@@ -437,7 +455,6 @@ fn property_row(
     property: &PropertyDetail,
     draft: &mut Draft,
 ) -> Option<Change> {
-    use properties::ids;
     let default = property
         .default
         .as_deref()
@@ -529,31 +546,15 @@ mod tests {
     use std::collections::BTreeSet;
 
     use opennml_document::catalog::PropertyKind;
-    use opennml_document::{Command, CommandError, NEUTRAL, ObjectId, Origin, START_POSITION_GUID};
-    use opennml_rda::{GameVersion, Vfs};
+    use opennml_document::{Command, CommandError, NEUTRAL, ObjectId, START_POSITION_GUID};
+    use opennml_rda::GameVersion;
     use opennml_ui::own_texts;
 
     use super::Shared::{Mixed, Same};
     use super::ids;
     use crate::editor::Editor;
+    use crate::testkit::river;
     use crate::texts::Texts;
-
-    const RIVER: &str = "data/levels/multiplayer/[2players]-tintebariver.lvl";
-
-    /// An editor on the original installation with a user levels folder in `dir`; `None` without the corpus.
-    fn editor(dir: &std::path::Path) -> Option<Editor> {
-        let game = opennml_rda::testutil::corpus_game_dir()?;
-        let mut vfs = Vfs::open_game_dir(&game).unwrap();
-        vfs.mount_user_levels(dir.join("levels"));
-        let texts = Texts {
-            version: GameVersion::English,
-        };
-        Some(Editor::new(
-            vfs,
-            texts,
-            &crate::view::view_options(0).language_tag,
-        ))
-    }
 
     /// Three objects of one type that has a slider property (with its GUID, minimum and maximum), and an object of
     /// another type; none is a start position.
@@ -591,12 +592,13 @@ mod tests {
         editor.selection = ids.iter().copied().collect::<BTreeSet<_>>();
     }
 
-    /// The details of a multiple selection show the values the objects share and "—" for those that differ; with
-    /// objects of different types they show no properties, without a selection nothing.
+    /// Every text of the details exists in both languages: the property names and the causes of commands too.
     #[test]
     fn every_text_of_the_details_exists_in_both_languages() {
         for version in [GameVersion::German, GameVersion::English] {
-            for id in ids::DETAILS..=ids::FORMAT_ERROR {
+            for id in
+                (ids::PROPERTIES..=ids::DEFAULT_APPLIES).chain(ids::DETAILS..=ids::FORMAT_ERROR)
+            {
                 assert!(own_texts::text(id, version).is_some(), "{id} {version:?}");
             }
         }
@@ -628,10 +630,9 @@ mod tests {
     #[test]
     fn every_property_of_the_catalog_has_a_name_in_both_languages() {
         let dir = tempfile::tempdir().unwrap();
-        let Some(mut editor) = editor(dir.path()) else {
+        let Some(editor) = river(dir.path()) else {
             return;
         };
-        editor.open(&Origin::Original(RIVER.into())).unwrap();
         let catalog = editor.doc.as_ref().unwrap().catalog();
         for version in [GameVersion::German, GameVersion::English] {
             let texts = Texts { version };
@@ -644,13 +645,14 @@ mod tests {
         }
     }
 
+    /// The details of a multiple selection show the values the objects share and "—" for those that differ; with
+    /// objects of different types they show no properties, without a selection nothing.
     #[test]
     fn the_details_show_shared_values_and_mark_differing_ones() {
         let dir = tempfile::tempdir().unwrap();
-        let Some(mut editor) = editor(dir.path()) else {
+        let Some(mut editor) = river(dir.path()) else {
             return;
         };
-        editor.open(&Origin::Original(RIVER.into())).unwrap();
         let ([a, b, c], other, (property, min, max)) = objects(&editor);
         // A known state: a and b alike (owner 1, 90°, property at its minimum), c different; a and b on one line.
         for command in [
@@ -721,10 +723,9 @@ mod tests {
     #[test]
     fn a_value_set_in_the_details_applies_to_the_whole_selection_in_one_step() {
         let dir = tempfile::tempdir().unwrap();
-        let Some(mut editor) = editor(dir.path()) else {
+        let Some(mut editor) = river(dir.path()) else {
             return;
         };
-        editor.open(&Origin::Original(RIVER.into())).unwrap();
         let ([a, b, c], _, (property, _, max)) = objects(&editor);
         editor.execute(Command::rotate_objects([(a, 10f32.to_radians())]));
         select(&mut editor, &[a, b, c]);

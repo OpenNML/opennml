@@ -7,6 +7,7 @@
 
 use std::collections::BTreeMap;
 
+use glam::Vec3;
 use opennml_document::catalog::ObjectProperty;
 use opennml_document::{Document, ObjectId, ObjectInfo, START_POSITION_GUID};
 
@@ -96,6 +97,16 @@ impl LevelView {
             .map_or(&[], |&i| self.details[i].properties.as_slice())
     }
 
+    /// The mean position of those objects of `ids` that exist; `None` if none does.
+    pub fn middle(&self, ids: impl IntoIterator<Item = ObjectId>) -> Option<Vec3> {
+        let positions: Vec<Vec3> = ids
+            .into_iter()
+            .filter_map(|id| self.object(id))
+            .map(|o| Vec3::from(o.position))
+            .collect();
+        (!positions.is_empty()).then(|| positions.iter().sum::<Vec3>() / positions.len() as f32)
+    }
+
     /// The start position objects (every one, also of a slot without a player).
     pub fn start_positions(&self) -> impl DoubleEndedIterator<Item = &ObjectInfo> {
         self.objects()
@@ -112,27 +123,9 @@ impl LevelView {
 #[cfg(test)]
 mod tests {
     use opennml_document::{Command, NATIONS, Origin};
-    use opennml_rda::{GameVersion, Vfs};
 
     use crate::editor::Editor;
-    use crate::texts::Texts;
-
-    const RIVER: &str = "data/levels/multiplayer/[2players]-tintebariver.lvl";
-
-    /// An editor on the original installation with a user levels folder in `dir`; `None` without the corpus.
-    fn editor(dir: &std::path::Path) -> Option<Editor> {
-        let game = opennml_rda::testutil::corpus_game_dir()?;
-        let mut vfs = Vfs::open_game_dir(&game).unwrap();
-        vfs.mount_user_levels(dir.join("levels"));
-        let texts = Texts {
-            version: GameVersion::English,
-        };
-        Some(Editor::new(
-            vfs,
-            texts,
-            &crate::view::view_options(0).language_tag,
-        ))
-    }
+    use crate::testkit::{RIVER, editor};
 
     /// The prepared view shows the state of the open document: its objects, players, level defaults and files.
     fn assert_current(editor: &Editor) {

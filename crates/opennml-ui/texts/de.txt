@@ -45,7 +45,6 @@
 99209=Originallevel: %s
 99210=Eigenes Level
 99211=Spieler
-99212=Platz
 99213=Volk
 99214=Typ
 99215=Mensch

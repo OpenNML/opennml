@@ -45,7 +45,6 @@
 99209=Original level: %s
 99210=Own level
 99211=Players
-99212=Slot
 99213=Nation
 99214=Type
 99215=Human

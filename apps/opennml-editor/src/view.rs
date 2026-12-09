@@ -6,7 +6,7 @@
 use std::collections::BTreeMap;
 
 use anyhow::Result;
-use glam::{Affine3A, Vec2, Vec3, Vec4};
+use glam::{Affine3A, Vec2, Vec3};
 use opennml_client::game::options::{AspectSetting, Controls, ViewOptions, WeatherSetting};
 use opennml_document::{Command, Document, ObjectId};
 use opennml_rda::Vfs;
@@ -20,6 +20,7 @@ use opennml_view::map::{MapLoad, MapView};
 use opennml_world::level::LevelScene;
 
 use crate::editor::{Action, Editor};
+use crate::players::slot_color;
 use crate::test_play::TestSession;
 
 /// Pointer travel (points) from which a press on an object drags it.
@@ -511,21 +512,13 @@ impl MapPane {
             let Some(slot) = object.owner else {
                 continue;
             };
-            let [x, y, z] = object.position;
-            let clip = view_projection * Vec4::new(x, y, z, 1.0);
-            if clip.w <= 0.0 {
+            let Some(at) = project(view_projection, Vec3::from(object.position), size, ppp) else {
                 continue;
-            }
-            let ndc = clip.truncate() / clip.w;
-            let at = egui::pos2(
-                (ndc.x + 1.0) * 0.5 * size.0 as f32 / ppp,
-                (1.0 - ndc.y) * 0.5 * size.1 as f32 / ppp,
-            );
-            let [r, g, b, _] = opennml_world::markers::marker_color(slot);
+            };
             painter.circle(
                 at,
                 11.0,
-                egui::Color32::from_rgb(r, g, b),
+                slot_color(slot),
                 egui::Stroke::new(2.0, egui::Color32::BLACK),
             );
             painter.text(
