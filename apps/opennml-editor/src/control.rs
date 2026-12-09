@@ -91,8 +91,14 @@ pub fn execute(editor: &mut Editor, command: Command) -> Result<Reply, String> {
             let doc = editor.doc.as_mut().ok_or(NO_LEVEL)?;
             let mut ids = command.object_ids();
             doc.execute(command).map_err(|e| e.to_string())?;
-            // Placing names no object: the object it created.
-            ids.extend(doc.last_created().filter(|id| !ids.contains(id)));
+            // Placing names no object, duplicating names the originals: the objects they created.
+            let created: Vec<_> = doc
+                .last_created_objects()
+                .iter()
+                .copied()
+                .filter(|id| !ids.contains(id))
+                .collect();
+            ids.extend(created);
             let actions = editor.objects_changed();
             let mut reply = summary(editor, actions)?;
             let doc = editor.doc.as_ref().ok_or(NO_LEVEL)?;
@@ -166,7 +172,11 @@ fn closing(editor: &Editor, actions: Vec<Action>) -> Reply {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::BTreeSet;
+
     use opennml_rda::{GameVersion, Vfs};
+
+    use crate::editor::DUPLICATE_OFFSET;
     use serde_json::json;
 
     use crate::texts::Texts;
@@ -464,6 +474,77 @@ mod tests {
             json!({"id": 8, "cmd": "editor_query", "query": {"kind": "properties", "id": 999999}}),
         );
         assert!(missing.contains("no object"), "{missing}");
+    }
+
+    /// The surface duplicates the selection (Ctrl+D, menu "Edit") as one step and selects the copies; start positions
+    /// stay out. An agent duplicates with `duplicate_objects`; `changed` names the originals and the copies.
+    #[test]
+    fn duplicating_the_selection_selects_the_copies() {
+        let dir = tempfile::tempdir().unwrap();
+        let Some(mut editor) = editor(dir.path()) else {
+            return;
+        };
+        ok(
+            &mut editor,
+            json!({"id": 1, "cmd": "editor_open", "level": RIVER}),
+        );
+        let doc = editor.doc.as_ref().unwrap();
+        let objects = doc.objects();
+        let start = objects
+            .iter()
+            .find(|o| o.guid == opennml_document::START_POSITION_GUID)
+            .unwrap()
+            .clone();
+        let originals: Vec<_> = objects
+            .iter()
+            .filter(|o| o.guid != opennml_document::START_POSITION_GUID)
+            .take(2)
+            .cloned()
+            .collect();
+
+        // Only a start position selected: nothing to duplicate.
+        editor.selection = BTreeSet::from([start.id]);
+        assert!(editor.duplicate_selection().is_empty());
+        assert!(!editor.doc.as_ref().unwrap().is_modified());
+
+        editor.selection = BTreeSet::from([originals[0].id, originals[1].id, start.id]);
+        assert_eq!(editor.duplicate_selection(), [Action::ObjectsChanged]);
+        let doc = editor.doc.as_ref().unwrap();
+        assert_eq!(doc.objects().len(), objects.len() + 2);
+        let copies = doc.last_created_objects().to_vec();
+        assert_eq!(editor.selection, copies.iter().copied().collect());
+        let [dx, dz] = DUPLICATE_OFFSET;
+        for (original, &copy) in originals.iter().zip(&copies) {
+            let copy = doc.object(copy).unwrap();
+            assert_eq!((copy.guid, copy.owner), (original.guid, original.owner));
+            assert_eq!(
+                [copy.position[0], copy.position[2]],
+                [original.position[0] + dx, original.position[2] + dz]
+            );
+        }
+        assert!(matches!(
+            doc.next_undo(),
+            Some(opennml_document::Command::DuplicateObjects { .. })
+        ));
+        // One step: one undo removes all copies.
+        editor.undo();
+        assert_eq!(editor.doc.as_ref().unwrap().objects().len(), objects.len());
+        assert!(editor.selection.is_empty());
+
+        let reply = ok(
+            &mut editor,
+            json!({"id": 2, "cmd": "editor_command",
+                   "command": {"op": "duplicate_objects", "objects": [originals[0].id], "dx": 100.0, "dz": 0.0}}),
+        );
+        let changed = &reply.value["changed"];
+        assert_eq!(changed.as_array().unwrap().len(), 2, "{changed}");
+        assert_eq!(changed[0]["id"], originals[0].id.0);
+        assert_eq!(changed[1]["guid"], originals[0].guid);
+        assert_eq!(changed[1]["script_name"], Value::Null);
+        assert_eq!(
+            changed[1]["position"][0].as_f64().unwrap(),
+            f64::from(originals[0].position[0] + 100.0)
+        );
     }
 
     /// An agent reads the check: a map without findings, then the start position of a slot deleted (an error) and

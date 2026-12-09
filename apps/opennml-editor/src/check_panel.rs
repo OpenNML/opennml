@@ -62,10 +62,10 @@ impl Editor {
     /// Shows what `finding` is about: its object selected and in the middle of the view, or its player slot opened in
     /// the level panel (and its start position in the middle of the view, if it has one).
     pub fn show_finding(&mut self, finding: &Finding) -> Vec<Action> {
-        let Some(doc) = &self.doc else {
+        let Some(level) = &self.level else {
             return Vec::new();
         };
-        if let Some(object) = finding.object.and_then(|id| doc.object(id)) {
+        if let Some(object) = finding.object.and_then(|id| level.object(id)) {
             self.selection = std::iter::once(object.id).collect();
             let [x, _, z] = object.position;
             return vec![Action::LookAt([x, z])];
@@ -74,8 +74,9 @@ impl Editor {
             return Vec::new();
         };
         self.players.reveal = Some(slot);
-        doc.players()
-            .iter()
+        level
+            .players
+            .infos()
             .find(|p| p.slot == slot)
             .and_then(|p| p.start_position)
             .map_or_else(Vec::new, |[x, _, z]| vec![Action::LookAt([x, z])])

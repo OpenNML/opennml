@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use anyhow::Result;
 use glam::{Affine3A, Vec2, Vec3, Vec3A, Vec4};
 use opennml_client::game::options::{AspectSetting, Controls, ViewOptions, WeatherSetting};
-use opennml_document::{Command, Document, ObjectId, START_POSITION_GUID};
+use opennml_document::{Command, Document, ObjectId};
 use opennml_rda::Vfs;
 use opennml_render::scene::ViewParams;
 use opennml_view::camera::{
@@ -380,18 +380,14 @@ impl MapPane {
     /// The start positions (no objects of the scene): a disc in the color of the slot with its number, on the ground.
     /// Every start position object is drawn, also one of a slot without a player.
     pub fn draw_start_positions(&self, ctx: &egui::Context, editor: &Editor, size: (u32, u32)) {
-        let Some(doc) = editor.doc.as_ref() else {
+        let Some(level) = editor.level.as_ref() else {
             return;
         };
         let params = self.params(size);
         let view_projection = params.projection * params.view;
         let ppp = ctx.pixels_per_point();
         let painter = ctx.layer_painter(egui::LayerId::background());
-        for object in doc
-            .objects()
-            .iter()
-            .filter(|o| o.guid == START_POSITION_GUID)
-        {
+        for object in level.start_positions() {
             let Some(slot) = object.owner else {
                 continue;
             };

@@ -50,13 +50,13 @@ struct Shown {
 
 /// The panel for the selection of `editor`; nothing without a document or selection.
 pub fn panel(editor: &mut Editor, ui: &mut egui::Ui) -> Vec<Action> {
-    let Some(doc) = &editor.doc else {
+    let (Some(doc), Some(level)) = (&editor.doc, &editor.level) else {
         return Vec::new();
     };
     let objects: Vec<_> = editor
         .selection
         .iter()
-        .filter_map(|&id| doc.object(id))
+        .filter_map(|&id| level.object(id).cloned())
         .collect();
     if objects.is_empty() {
         editor.property_panel = PropertyPanel::default();

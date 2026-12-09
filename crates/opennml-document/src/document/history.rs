@@ -52,8 +52,8 @@ pub(super) enum Undo {
     Blocks(Vec<(usize, ObjectBlock)>),
     /// The removed objects in the order of removal.
     Removed(Vec<(ObjectId, RemovedObject)>),
-    /// An object the command created (appended to the `.wld`).
-    Created(ObjectId),
+    /// The objects the command created (appended to the `.wld`, in this order).
+    Created(Vec<ObjectId>),
     /// Commands on players and level defaults ([`super::players`]).
     Players(super::players::PlayersUndo),
 }
@@ -62,7 +62,7 @@ impl Undo {
     /// The objects the command created.
     fn created(&self) -> Vec<ObjectId> {
         match self {
-            Self::Created(id) => vec![*id],
+            Self::Created(ids) => ids.clone(),
             Self::Blocks(_) | Self::Removed(_) | Self::Players(_) => Vec::new(),
         }
     }
@@ -134,10 +134,18 @@ impl Document {
     }
 
     /// The object the last applied command created ([`Command::PlaceObject`], or [`Command::SetStartPosition`] for
-    /// a slot without start position); `None` if it created none.
+    /// a slot without start position; the last copy of [`Command::DuplicateObjects`]); `None` if it created none.
     pub fn last_created(&self) -> Option<ObjectId> {
-        let index = self.history.applied.checked_sub(1)?;
-        self.history.edits[index].created.last().copied()
+        self.last_created_objects().last().copied()
+    }
+
+    /// The objects the last applied command created, in the order it created them ([`Command::DuplicateObjects`]:
+    /// the order of its objects); empty if it created none.
+    pub fn last_created_objects(&self) -> &[ObjectId] {
+        match self.history.applied.checked_sub(1) {
+            Some(index) => &self.history.edits[index].created,
+            None => &[],
+        }
     }
 
     /// A new object id, above all ids given so far (`reuse`: the id the command got when it was first executed).
@@ -289,6 +297,9 @@ impl Document {
                 }
                 Ok(Undo::Blocks(before))
             }
+            Command::DuplicateObjects { dx, dz, .. } => {
+                Ok(Undo::Created(self.duplicate(&indices, *dx, *dz, created)?))
+            }
             Command::DeleteObjects { .. } => {
                 let mut order = indices;
                 // From the back, so the indices still to remove stay valid.
@@ -334,10 +345,12 @@ impl Document {
                     self.ids.insert(index, id);
                 }
             }
-            Undo::Created(id) => {
-                let index = self.object_index(id).expect("created objects exist");
-                self.ids.remove(index);
-                self.wld.remove_object(index);
+            Undo::Created(ids) => {
+                for id in ids.into_iter().rev() {
+                    let index = self.object_index(id).expect("created objects exist");
+                    self.ids.remove(index);
+                    self.wld.remove_object(index);
+                }
             }
             Undo::Players(undo) => self.revert_players(undo),
         }
