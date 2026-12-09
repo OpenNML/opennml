@@ -1,11 +1,12 @@
 //! Map view of the open document: the scene of the document in the map view of the game, the game camera (keys and
 //! mouse wheel like the viewer) and the free camera (F2: WASD, Q/E, look with the right mouse button held). The
-//! mouse selects objects and drags the selection; the selection is drawn as rings on the map.
+//! mouse selects objects and drags the selection; the selection is drawn as rings on the map, with the gizmo
+//! ([`opennml_view::gizmo`]) at its center to move it along an axis or freely and to turn it about its center.
 
 use std::collections::BTreeMap;
 
 use anyhow::Result;
-use glam::{Affine3A, Vec2, Vec3, Vec3A, Vec4};
+use glam::{Affine3A, Vec2, Vec3, Vec4};
 use opennml_client::game::options::{AspectSetting, Controls, ViewOptions, WeatherSetting};
 use opennml_document::{Command, Document, ObjectId};
 use opennml_rda::Vfs;
@@ -14,6 +15,7 @@ use opennml_view::camera::{
     AspectMode, CameraController, CameraInput, FrameInput, FreeInput, advance_camera,
     toggle_free_camera,
 };
+use opennml_view::gizmo::{Gizmo, GizmoDrag, GizmoEdit, Handle, plane_point, project};
 use opennml_view::map::{MapLoad, MapView};
 
 use crate::editor::{Action, Editor};
@@ -51,6 +53,10 @@ pub struct MapPane {
     delete_deletes: bool,
     /// Ground point under the mouse pointer while a palette type is chosen (where a click places it).
     place_target: Option<Vec3>,
+    /// Handle of the gizmo under the mouse pointer.
+    gizmo_hover: Option<Handle>,
+    /// The drag on a handle of the gizmo.
+    gizmo_drag: Option<GizmoDrag>,
 }
 
 /// Dragging the selection with the left mouse button.
@@ -104,6 +110,8 @@ impl MapPane {
             preview_base: None,
             delete_deletes: false,
             place_target: None,
+            gizmo_hover: None,
+            gizmo_drag: None,
         })
     }
 
@@ -119,6 +127,8 @@ impl MapPane {
         // The entries are built anew: the preview of a drag is gone.
         self.preview_base = None;
         self.drag = None;
+        self.gizmo_drag = None;
+        self.gizmo_hover = None;
         self.hovered = None;
         self.map.replace_level_objects(device, queue, vfs, scene);
         Ok(())
@@ -135,7 +145,8 @@ impl MapPane {
     }
 
     /// Mouse on the map: hover, click to select (Ctrl or Shift: add or remove), drag the selection with the left
-    /// button (Escape cancels); the move is one command when the button is released. `size`: pixels of the map.
+    /// button or a handle of its gizmo (Escape cancels); the move or turn is one command when the button is released.
+    /// `size`: pixels of the map.
     pub fn pointer(
         &mut self,
         ctx: &egui::Context,
@@ -187,8 +198,29 @@ impl MapPane {
             }
             return Vec::new();
         }
+        if self.gizmo_drag.is_some() {
+            return self.gizmo_pointer(editor, &params, cursor, down, escape, size);
+        }
+        self.gizmo_hover = None;
+        if free && self.drag.is_none() && editor.players.placing_start.is_none() {
+            let gizmo = self.gizmo(editor, &params, size, ppp);
+            self.gizmo_hover = pos.and_then(|p| gizmo.as_ref()?.hit(p));
+            let pressed = press.and_then(|p| Some((gizmo.as_ref()?.hit(p)?, p)));
+            if let Some((handle, press)) = pressed {
+                let center = editor
+                    .gizmo_center()
+                    .expect("a gizmo stands at the selection");
+                let at = (f64::from(press.x * ppp), f64::from(press.y * ppp));
+                let ray = self.map.pick_ray(&params, at, size);
+                if let Some(point) = plane_point(ray.origin, ray.direction, center.y) {
+                    self.hovered = None;
+                    self.gizmo_drag = Some(GizmoDrag::start(handle, center, point));
+                }
+                return Vec::new();
+            }
+        }
         self.hovered = cursor
-            .filter(|_| free && self.drag.is_none())
+            .filter(|_| free && self.drag.is_none() && self.gizmo_hover.is_none())
             .and_then(|c| self.map.hovered(&params, c, size));
         if let Some(slot) = editor.players.placing_start {
             // The next click on the map sets the start position of the slot; nothing is selected meanwhile.
@@ -272,41 +304,119 @@ impl MapPane {
         }
     }
 
-    /// Ground offset of every dragged object (index in `map.scene.objects` -> offset including the new height).
-    fn drag_offsets(&self, doc: &Document) -> BTreeMap<usize, Vec3> {
-        let Some(drag) = &self.drag else {
+    /// A drag on the gizmo: follows the pointer on the plane through the center and shows a preview; at the release
+    /// the change becomes one command; Escape (or a selection gone meanwhile) cancels it.
+    fn gizmo_pointer(
+        &mut self,
+        editor: &mut Editor,
+        params: &ViewParams,
+        cursor: Option<(f64, f64)>,
+        down: bool,
+        escape: bool,
+        size: (u32, u32),
+    ) -> Vec<Action> {
+        let drag = self.gizmo_drag.as_mut().expect("gizmo drag");
+        if escape || editor.selection.is_empty() {
+            self.gizmo_drag = None;
+            self.clear_preview();
+            return Vec::new();
+        }
+        if let Some(cursor) = cursor {
+            let ray = self.map.pick_ray(params, cursor, size);
+            if let Some(point) = plane_point(ray.origin, ray.direction, drag.center.y) {
+                drag.update(point);
+            }
+        }
+        if down {
+            self.preview(editor);
+            return Vec::new();
+        }
+        // Released: one command.
+        let drag = self.gizmo_drag.take().expect("gizmo drag");
+        self.clear_preview();
+        match drag.edit() {
+            Some(edit) => editor.apply_gizmo(&edit),
+            None => Vec::new(),
+        }
+    }
+
+    /// The gizmo of the selection on the screen (at its target while the selection is dragged); `None` without a
+    /// selection, while placing or setting a start position, or behind the camera.
+    fn gizmo(
+        &self,
+        editor: &Editor,
+        params: &ViewParams,
+        size: (u32, u32),
+        ppp: f32,
+    ) -> Option<Gizmo> {
+        if editor.placing() || editor.players.placing_start.is_some() {
+            return None;
+        }
+        let mut center = editor.gizmo_center()?;
+        let offset = match (
+            self.gizmo_drag.as_ref().and_then(GizmoDrag::edit),
+            &self.drag,
+        ) {
+            (Some(GizmoEdit::Move(offset)), _) => Some(offset),
+            (_, Some(drag)) => drag.offset,
+            _ => None,
+        };
+        if let Some(offset) = offset {
+            center += Vec3::new(offset.x, 0.0, offset.y);
+        }
+        Gizmo::layout(center, params.view, params.projection, size, ppp)
+    }
+
+    /// The change of the selection the preview shows: a drag of the selection or on the gizmo.
+    fn preview_edit(&self) -> Option<GizmoEdit> {
+        match &self.drag {
+            Some(drag) => drag.offset.map(GizmoEdit::Move),
+            None => self.gizmo_drag.as_ref()?.edit(),
+        }
+    }
+
+    /// Change of the world matrix of every previewed object (index in `map.scene.objects` -> transform applied after
+    /// its world matrix): moved and turned to its target, the height on the terrain.
+    fn preview_transforms(&self, editor: &Editor) -> BTreeMap<usize, Affine3A> {
+        let Some(doc) = editor.doc.as_ref() else {
             return BTreeMap::new();
         };
-        let Some(offset) = drag.offset else {
+        let Some(edit) = self.preview_edit() else {
             return BTreeMap::new();
         };
-        drag.objects
+        editor
+            .selection
             .iter()
-            .filter_map(|&(id, guid, [x, y, z])| {
-                let (nx, nz) = (x + offset.x, z + offset.y);
-                let ny = doc.ground_height(guid, nx, nz);
-                Some((
-                    self.scene_index(doc, id)?,
-                    Vec3::new(nx - x, ny - y, nz - z),
-                ))
+            .filter_map(|&id| doc.object(id))
+            .filter_map(|o| {
+                let [x, y, z] = o.position;
+                let (to, _) = edit.apply(Vec2::new(x, z), 0.0);
+                let height = doc.ground_height(o.guid, to.x, to.y);
+                let turn = match edit {
+                    GizmoEdit::Move(_) => Affine3A::IDENTITY,
+                    GizmoEdit::Rotate { angle, .. } => {
+                        Affine3A::from_mat3(opennml_world::math::game_rotation_y(angle))
+                    }
+                };
+                let transform = Affine3A::from_translation(Vec3::new(to.x, height, to.y))
+                    * turn
+                    * Affine3A::from_translation(-Vec3::new(x, y, z));
+                Some((self.scene_index(doc, o.id)?, transform))
             })
             .collect()
     }
 
-    /// Draws the dragged objects at their targets (the models only; shadows and effects follow after the move).
+    /// Draws the dragged objects at their targets (the models only; shadows and effects follow after the command).
     fn preview(&mut self, editor: &Editor) {
-        let Some(doc) = editor.doc.as_ref() else {
-            return;
-        };
-        let offsets = self.drag_offsets(doc);
+        let transforms = self.preview_transforms(editor);
         let entries = self.map.renderer.entries_mut();
         let base = self
             .preview_base
             .get_or_insert_with(|| entries.iter().map(|e| e.world).collect());
         for (entry, world) in entries.iter_mut().zip(base.iter()) {
             entry.world = *world;
-            if let Some(offset) = entry.object.and_then(|o| offsets.get(&o)) {
-                entry.world.translation += Vec3A::from(*offset);
+            if let Some(transform) = entry.object.and_then(|o| transforms.get(&o)) {
+                entry.world = *transform * *world;
             }
         }
     }
@@ -326,7 +436,7 @@ impl MapPane {
     }
 
     /// Rings on the ground around the selected objects (at their drag targets) and, thinner, around the object
-    /// under the mouse pointer. `size`: pixels of the map.
+    /// under the mouse pointer; the gizmo at the selection. `size`: pixels of the map.
     pub fn draw_selection(&self, ctx: &egui::Context, editor: &Editor, size: (u32, u32)) {
         let Some(doc) = editor.doc.as_ref() else {
             return;
@@ -335,20 +445,13 @@ impl MapPane {
         let view_projection = params.projection * params.view;
         let ppp = ctx.pixels_per_point();
         let painter = ctx.layer_painter(egui::LayerId::background());
-        let offsets = self.drag_offsets(doc);
+        let transforms = self.preview_transforms(editor);
         let ring = |center: Vec3, stroke: egui::Stroke| {
             let points: Option<Vec<egui::Pos2>> = (0..=RING_SEGMENTS)
                 .map(|k| {
                     let angle = k as f32 / RING_SEGMENTS as f32 * std::f32::consts::TAU;
                     let p = center + Vec3::new(angle.cos(), 0.0, angle.sin()) * RING_RADIUS;
-                    let clip = view_projection * Vec4::new(p.x, p.y, p.z, 1.0);
-                    (clip.w > 0.0).then(|| {
-                        let ndc = clip.truncate() / clip.w;
-                        egui::pos2(
-                            (ndc.x + 1.0) * 0.5 * size.0 as f32 / ppp,
-                            (1.0 - ndc.y) * 0.5 * size.1 as f32 / ppp,
-                        )
-                    })
+                    project(view_projection, p, size, ppp)
                 })
                 .collect();
             if let Some(points) = points {
@@ -371,9 +474,18 @@ impl MapPane {
         let selected = egui::Stroke::new(2.5, egui::Color32::from_rgb(255, 210, 40));
         for &id in &editor.selection {
             if let Some(k) = self.scene_index(doc, id) {
-                let offset = offsets.get(&k).copied().unwrap_or(Vec3::ZERO);
-                ring(self.map.scene.objects[k].position + offset, selected);
+                let position = self.map.scene.objects[k].position;
+                let transform = transforms.get(&k).copied().unwrap_or(Affine3A::IDENTITY);
+                ring(transform.transform_point3(position), selected);
             }
+        }
+        if let Some(gizmo) = self.gizmo(editor, &params, size, ppp) {
+            let highlighted = self
+                .gizmo_drag
+                .as_ref()
+                .map(|d| d.handle)
+                .or(self.gizmo_hover);
+            gizmo.paint(&painter, highlighted);
         }
     }
 
