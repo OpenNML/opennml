@@ -12,15 +12,17 @@ mod gizmo;
 mod hiding;
 mod level_view;
 mod outliner;
+mod outliner_menu;
 mod performance;
 mod placing;
 mod players;
 mod preview;
-mod properties;
 mod query;
 mod script;
 mod test_panel;
 mod test_play;
+#[cfg(test)]
+mod testkit;
 mod texts;
 mod view;
 

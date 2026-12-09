@@ -174,29 +174,9 @@ mod tests {
     use super::*;
     use std::collections::BTreeSet;
 
-    use opennml_rda::{GameVersion, Vfs};
-
-    use crate::editor::DUPLICATE_OFFSET;
     use serde_json::json;
 
-    use crate::texts::Texts;
-
-    const RIVER: &str = "data/levels/multiplayer/[2players]-tintebariver.lvl";
-
-    /// An editor on the original installation with a user levels folder in `dir`; `None` without the corpus.
-    fn editor(dir: &std::path::Path) -> Option<Editor> {
-        let game = opennml_rda::testutil::corpus_game_dir()?;
-        let mut vfs = Vfs::open_game_dir(&game).unwrap();
-        vfs.mount_user_levels(dir.join("levels"));
-        let texts = Texts {
-            version: GameVersion::English,
-        };
-        Some(Editor::new(
-            vfs,
-            texts,
-            &crate::view::view_options(0).language_tag,
-        ))
-    }
+    use crate::testkit::{RIVER, editor};
 
     fn run(editor: &mut Editor, line: Value) -> Result<Reply, String> {
         let request: opennml_control::Request = serde_json::from_value(line).unwrap();
@@ -513,7 +493,7 @@ mod tests {
         assert_eq!(doc.objects().len(), objects.len() + 2);
         let copies = doc.last_created_objects().to_vec();
         assert_eq!(editor.selection, copies.iter().copied().collect());
-        let [dx, dz] = DUPLICATE_OFFSET;
+        let [dx, dz] = editor.duplicate_offset();
         for (original, &copy) in originals.iter().zip(&copies) {
             let copy = doc.object(copy).unwrap();
             assert_eq!((copy.guid, copy.owner), (original.guid, original.owner));

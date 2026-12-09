@@ -10,31 +10,18 @@ use opennml_rda::Vfs;
 use opennml_world::level::LevelScene;
 
 use crate::editor::{Action, Editor};
-use crate::texts::{self, Texts};
 
-/// Texts of hiding and the context menu of the outliner (own texts of the editor, `crates/opennml-ui/texts/*.txt`):
-/// 99 700-99 729.
+/// Texts of hiding (own texts of the editor, `crates/opennml-ui/texts/*.txt`): 99 700-99 729, shared with the context
+/// menu of the outliner ([`crate::outliner_menu::ids`]).
 pub mod ids {
     pub const HIDE: i32 = 99_700;
     pub const SHOW: i32 = 99_701;
-    pub const CAMERA_HERE: i32 = 99_702;
     /// Tooltip of the eye of a row.
     pub const EYE_HINT: i32 = 99_703;
     /// Tooltip of the eye of a group.
     pub const GROUP_EYE_HINT: i32 = 99_704;
     /// `%d`: hidden objects.
     pub const HIDDEN_COUNT: i32 = 99_705;
-}
-
-/// An entry of the context menu of an outliner row; each acts on the selection.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum RowAction {
-    Delete,
-    Duplicate,
-    /// The camera moves to the middle of the selection.
-    CameraHere,
-    Hide,
-    Show,
 }
 
 /// The scene of `doc` for the map view ([`Document::scene`]) without the objects in `hidden`: they are neither drawn
@@ -98,77 +85,6 @@ impl Editor {
             .iter()
             .copied()
             .filter(|id| !self.hidden.contains(id))
-    }
-
-    /// A right click on the row of object `id`: a row outside the selection becomes the selection, so the context
-    /// menu acts on it; on a selected row the selection stays.
-    pub fn outliner_secondary_click(&mut self, id: ObjectId) {
-        if !self.selection.contains(&id) {
-            self.outliner_click(id, egui::Modifiers::NONE);
-        }
-    }
-
-    /// The entries the context menu offers for the selection: delete and camera here, duplicate with an object that
-    /// is not a start position, hide with a shown object, show with a hidden one.
-    pub fn row_actions(&self) -> Vec<RowAction> {
-        let Some(level) = &self.level else {
-            return Vec::new();
-        };
-        let objects: Vec<_> = self
-            .selection
-            .iter()
-            .filter_map(|&id| level.object(id))
-            .collect();
-        if objects.is_empty() {
-            return Vec::new();
-        }
-        let duplicable = objects
-            .iter()
-            .any(|o| o.guid != opennml_document::START_POSITION_GUID);
-        let hidden = |o: &&opennml_document::ObjectInfo| self.hidden.contains(&o.id);
-        [
-            (RowAction::Delete, true),
-            (RowAction::Duplicate, duplicable),
-            (RowAction::CameraHere, true),
-            (RowAction::Hide, !objects.iter().all(hidden)),
-            (RowAction::Show, objects.iter().any(hidden)),
-        ]
-        .into_iter()
-        .filter_map(|(action, offered)| offered.then_some(action))
-        .collect()
-    }
-
-    /// Carries out an entry of the context menu on the selection.
-    pub fn outliner_menu(&mut self, action: RowAction) -> Vec<Action> {
-        let selection: Vec<ObjectId> = self.selection.iter().copied().collect();
-        match action {
-            RowAction::Delete => self.delete_selection(),
-            RowAction::Duplicate => self.duplicate_selection(),
-            RowAction::CameraHere => self.look_at_selection(),
-            RowAction::Hide => self.hide(selection),
-            RowAction::Show => self.show(selection),
-        }
-    }
-
-    /// The camera moves to the middle of the selected objects (none without a selection).
-    fn look_at_selection(&self) -> Vec<Action> {
-        let Some(level) = &self.level else {
-            return Vec::new();
-        };
-        let ground: Vec<[f32; 2]> = self
-            .selection
-            .iter()
-            .filter_map(|&id| level.object(id))
-            .map(|o| [o.position[0], o.position[2]])
-            .collect();
-        if ground.is_empty() {
-            return Vec::new();
-        }
-        let n = ground.len() as f32;
-        let [x, z] = ground
-            .iter()
-            .fold([0.0, 0.0], |[x, z], p| [x + p[0], z + p[1]]);
-        vec![Action::LookAt([x / n, z / n])]
     }
 
     /// The eye of a row: shows object `id` if it is hidden, hides it otherwise.
@@ -253,52 +169,17 @@ pub fn eye(ui: &mut egui::Ui, state: Eye, hint: String) -> egui::Response {
     response.on_hover_text(hint)
 }
 
-/// The entries of the context menu of a row into `ui`; those not `offered` for the selection are disabled. Returns
-/// the chosen one.
-pub fn row_menu(ui: &mut egui::Ui, t: Texts, offered: &[RowAction]) -> Option<RowAction> {
-    let mut chosen = None;
-    for (action, text, keys) in [
-        (RowAction::Delete, t.get(texts::DELETE), "Del"),
-        (RowAction::Duplicate, t.get(texts::DUPLICATE), "Ctrl+D"),
-        (RowAction::CameraHere, t.get(ids::CAMERA_HERE), ""),
-        (RowAction::Hide, t.get(ids::HIDE), ""),
-        (RowAction::Show, t.get(ids::SHOW), ""),
-    ] {
-        let button = egui::Button::new(text).shortcut_text(keys);
-        if ui.add_enabled(offered.contains(&action), button).clicked() {
-            chosen = Some(action);
-            ui.close();
-        }
-    }
-    chosen
-}
-
 #[cfg(test)]
 mod tests {
     use std::collections::BTreeSet;
 
     use opennml_document::{ObjectId, Origin};
-    use opennml_rda::{GameVersion, Vfs};
+    use opennml_rda::GameVersion;
 
-    use super::RowAction;
     use crate::editor::{Action, Editor};
     use crate::outliner::{GroupKey, Line};
+    use crate::testkit::{RIVER, key, pass, river};
     use crate::texts::Texts;
-
-    const RIVER: &str = "data/levels/multiplayer/[2players]-tintebariver.lvl";
-
-    /// An editor with the river level open; `None` without the corpus.
-    fn editor(dir: &std::path::Path) -> Option<Editor> {
-        let game = opennml_rda::testutil::corpus_game_dir()?;
-        let mut vfs = Vfs::open_game_dir(&game).unwrap();
-        vfs.mount_user_levels(dir.join("levels"));
-        let texts = Texts {
-            version: GameVersion::English,
-        };
-        let mut editor = Editor::new(vfs, texts, &crate::view::view_options(0).language_tag);
-        editor.open(&Origin::Original(RIVER.into())).unwrap();
-        Some(editor)
-    }
 
     /// The IDs of the objects the map view of `editor` shows (and can hit).
     fn on_the_map(editor: &Editor) -> BTreeSet<ObjectId> {
@@ -315,7 +196,7 @@ mod tests {
     #[test]
     fn hidden_objects_leave_the_map_but_not_the_file_set() {
         let dir = tempfile::tempdir().unwrap();
-        let Some(mut editor) = editor(dir.path()) else {
+        let Some(mut editor) = river(dir.path()) else {
             return;
         };
         let files = editor.doc.as_ref().unwrap().file_set();
@@ -343,7 +224,7 @@ mod tests {
     #[test]
     fn deleted_objects_leave_the_hidden_ones_and_undo_brings_them_back_visible() {
         let dir = tempfile::tempdir().unwrap();
-        let Some(mut editor) = editor(dir.path()) else {
+        let Some(mut editor) = river(dir.path()) else {
             return;
         };
         let all = on_the_map(&editor);
@@ -367,7 +248,7 @@ mod tests {
     #[test]
     fn hidden_objects_leave_the_selection() {
         let dir = tempfile::tempdir().unwrap();
-        let Some(mut editor) = editor(dir.path()) else {
+        let Some(mut editor) = river(dir.path()) else {
             return;
         };
         let ids: Vec<ObjectId> = on_the_map(&editor).into_iter().take(3).collect();
@@ -419,7 +300,7 @@ mod tests {
     #[test]
     fn the_eye_of_a_row_hides_and_shows_its_object() {
         let dir = tempfile::tempdir().unwrap();
-        let Some(mut editor) = editor(dir.path()) else {
+        let Some(mut editor) = river(dir.path()) else {
             return;
         };
         let id = eyes(&editor)[5].0;
@@ -442,7 +323,7 @@ mod tests {
     #[test]
     fn the_eye_of_a_group_hides_all_its_rows_then_shows_them() {
         let dir = tempfile::tempdir().unwrap();
-        let Some(mut editor) = editor(dir.path()) else {
+        let Some(mut editor) = river(dir.path()) else {
             return;
         };
         // By owner: slot 0, slot 2 and neutral.
@@ -475,38 +356,10 @@ mod tests {
         assert_eq!(neutral_row.2, 41);
     }
 
-    /// One pass of the surface of `editor` in `ctx` (1600x1000 points) with `events`.
-    fn pass(ctx: &egui::Context, editor: &mut Editor, events: Vec<egui::Event>) -> Vec<Action> {
-        let input = egui::RawInput {
-            screen_rect: Some(egui::Rect::from_min_size(
-                egui::Pos2::ZERO,
-                egui::vec2(1600.0, 1000.0),
-            )),
-            events,
-            ..Default::default()
-        };
-        let mut actions = Vec::new();
-        let mut output = ctx.run_ui(input, |ui| actions.extend(editor.ui(ui)));
-        // No renderer takes the font textures.
-        output.textures_delta.clear();
-        actions
-    }
-
-    /// A key pressed with `modifiers`.
-    fn key(key: egui::Key, modifiers: egui::Modifiers) -> egui::Event {
-        egui::Event::Key {
-            key,
-            physical_key: None,
-            pressed: true,
-            repeat: false,
-            modifiers,
-        }
-    }
-
     #[test]
     fn delete_and_ctrl_d_work_while_the_outliner_has_the_focus() {
         let dir = tempfile::tempdir().unwrap();
-        let Some(mut editor) = editor(dir.path()) else {
+        let Some(mut editor) = river(dir.path()) else {
             return;
         };
         let tree = on_the_map(&editor).into_iter().nth(10).unwrap();
@@ -562,7 +415,6 @@ mod tests {
         let german = Texts {
             version: GameVersion::German,
         };
-        assert_eq!(german.get(super::ids::CAMERA_HERE), "Kamera hierhin");
         assert_eq!(
             german.fill(super::ids::HIDDEN_COUNT, &["3"]),
             "3 ausgeblendet"
@@ -572,7 +424,7 @@ mod tests {
     #[test]
     fn the_gizmo_leaves_hidden_objects_alone() {
         let dir = tempfile::tempdir().unwrap();
-        let Some(mut editor) = editor(dir.path()) else {
+        let Some(mut editor) = river(dir.path()) else {
             return;
         };
         let ids: Vec<ObjectId> = on_the_map(&editor).into_iter().skip(10).take(2).collect();
@@ -593,94 +445,5 @@ mod tests {
         let edit = opennml_view::gizmo::GizmoEdit::Move(glam::Vec2::new(64.0, 0.0));
         let command = editor.gizmo_command(&edit).unwrap();
         assert_eq!(command.object_ids(), [shown]);
-    }
-
-    #[test]
-    fn a_right_click_selects_the_row_and_its_menu_acts_on_the_selection() {
-        let dir = tempfile::tempdir().unwrap();
-        let Some(mut editor) = editor(dir.path()) else {
-            return;
-        };
-        editor.outliner.grouping = crate::outliner::Grouping::None;
-        let ids: Vec<ObjectId> = eyes(&editor).iter().map(|&(id, _)| id).collect();
-        // Not a start position: the first objects of the river level are trees.
-        let level = editor.level.as_ref().unwrap();
-        let ids: Vec<ObjectId> = ids
-            .into_iter()
-            .filter(|&id| level.object(id).unwrap().guid != opennml_document::START_POSITION_GUID)
-            .take(3)
-            .collect();
-        // A right click on a row outside the selection selects it.
-        editor.selection = BTreeSet::from([ids[0], ids[1]]);
-        editor.outliner_secondary_click(ids[2]);
-        assert_eq!(editor.selection, BTreeSet::from([ids[2]]));
-        // On a selected row it keeps the selection.
-        editor.selection = BTreeSet::from([ids[0], ids[1]]);
-        editor.outliner_secondary_click(ids[1]);
-        assert_eq!(editor.selection, BTreeSet::from([ids[0], ids[1]]));
-        // Camera here: to the middle of the selection.
-        let level = editor.level.as_ref().unwrap();
-        let [a, b] = [ids[0], ids[1]].map(|id| level.object(id).unwrap().position);
-        let middle = [(a[0] + b[0]) / 2.0, (a[2] + b[2]) / 2.0];
-        assert_eq!(
-            editor.outliner_menu(RowAction::CameraHere),
-            [Action::LookAt(middle)]
-        );
-        // Hide and show the selection.
-        assert_eq!(
-            editor.outliner_menu(RowAction::Hide),
-            [Action::ObjectsChanged]
-        );
-        assert_eq!(editor.hidden, BTreeSet::from([ids[0], ids[1]]));
-        assert!(editor.selection.is_empty());
-        editor.outliner_secondary_click(ids[0]);
-        assert_eq!(
-            editor.outliner_menu(RowAction::Show),
-            [Action::ObjectsChanged]
-        );
-        assert_eq!(editor.hidden, BTreeSet::from([ids[1]]));
-        // Duplicate: the copies are selected.
-        let before = editor.level.as_ref().unwrap().objects().len();
-        editor.selection = BTreeSet::from([ids[0], ids[2]]);
-        assert_eq!(
-            editor.outliner_menu(RowAction::Duplicate),
-            [Action::ObjectsChanged]
-        );
-        assert_eq!(editor.level.as_ref().unwrap().objects().len(), before + 2);
-        let copies = editor.selection.clone();
-        assert!(copies.iter().all(|id| !ids.contains(id)));
-        // Delete: the selection is gone, one step.
-        assert_eq!(
-            editor.outliner_menu(RowAction::Delete),
-            [Action::ObjectsChanged]
-        );
-        assert_eq!(editor.level.as_ref().unwrap().objects().len(), before);
-        assert!(
-            copies
-                .iter()
-                .all(|&id| editor.level.as_ref().unwrap().object(id).is_none())
-        );
-        // What the menu offers for a selection: hide only with a shown object, show only with a hidden one.
-        editor.selection = BTreeSet::from([ids[0]]);
-        assert_eq!(
-            editor.row_actions(),
-            [
-                RowAction::Delete,
-                RowAction::Duplicate,
-                RowAction::CameraHere,
-                RowAction::Hide
-            ]
-        );
-        editor.selection = BTreeSet::from([ids[0], ids[1]]);
-        assert_eq!(
-            editor.row_actions(),
-            [
-                RowAction::Delete,
-                RowAction::Duplicate,
-                RowAction::CameraHere,
-                RowAction::Hide,
-                RowAction::Show
-            ]
-        );
     }
 }

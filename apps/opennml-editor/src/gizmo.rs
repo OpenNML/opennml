@@ -12,23 +12,17 @@ impl Editor {
     /// Where the gizmo of the selection stands: the mean position of the selected objects shown on the map
     /// ([`Editor::map_selection`]); `None` without such a selection.
     pub fn gizmo_center(&self) -> Option<Vec3> {
-        let doc = self.doc.as_ref()?;
-        let positions: Vec<Vec3> = self
-            .map_selection()
-            .filter_map(|id| doc.object(id))
-            .map(|o| Vec3::from(o.position))
-            .collect();
-        (!positions.is_empty()).then(|| positions.iter().sum::<Vec3>() / positions.len() as f32)
+        self.level.as_ref()?.middle(self.map_selection())
     }
 
     /// The command `edit` makes on the selection: "move objects" for a move, "rotate objects" for a turn (objects
     /// away from the center of the turn move along in the same command); hidden objects stay where they are. `None`
     /// without a selection on the map.
     pub fn gizmo_command(&self, edit: &GizmoEdit) -> Option<Command> {
-        let doc = self.doc.as_ref()?;
+        let level = self.level.as_ref()?;
         let objects: Vec<_> = self
             .map_selection()
-            .filter_map(|id| doc.object(id))
+            .filter_map(|id| level.object(id))
             .collect();
         if objects.is_empty() {
             return None;
@@ -62,27 +56,9 @@ mod tests {
     use std::f32::consts::FRAC_PI_2;
 
     use opennml_document::ObjectId;
-    use opennml_rda::{GameVersion, Vfs};
 
     use super::*;
-    use crate::texts::Texts;
-
-    const RIVER: &str = "data/levels/multiplayer/[2players]-tintebariver.lvl";
-
-    /// An editor with the river level of the original installation open; `None` without the corpus.
-    fn editor(dir: &std::path::Path) -> Option<Editor> {
-        let game = opennml_rda::testutil::corpus_game_dir()?;
-        let mut vfs = Vfs::open_game_dir(&game).unwrap();
-        vfs.mount_user_levels(dir.join("levels"));
-        let texts = Texts {
-            version: GameVersion::English,
-        };
-        let mut editor = Editor::new(vfs, texts, &crate::view::view_options(0).language_tag);
-        editor
-            .open(&opennml_document::Origin::Original(RIVER.into()))
-            .unwrap();
-        Some(editor)
-    }
+    use crate::testkit::river;
 
     /// Two objects of the level that are not start positions, and their ground positions.
     fn two_objects(editor: &Editor) -> [(ObjectId, Vec2, f32); 2] {
@@ -104,7 +80,7 @@ mod tests {
     #[test]
     fn the_gizmo_stands_at_the_middle_of_the_selection() {
         let dir = tempfile::tempdir().unwrap();
-        let Some(mut editor) = editor(dir.path()) else {
+        let Some(mut editor) = river(dir.path()) else {
             return;
         };
         assert_eq!(editor.gizmo_center(), None);
@@ -118,7 +94,7 @@ mod tests {
     #[test]
     fn a_move_with_the_gizmo_is_one_step_for_the_whole_selection() {
         let dir = tempfile::tempdir().unwrap();
-        let Some(mut editor) = editor(dir.path()) else {
+        let Some(mut editor) = river(dir.path()) else {
             return;
         };
         let original = editor.doc.as_ref().unwrap().file_set();
@@ -142,7 +118,7 @@ mod tests {
     #[test]
     fn a_turn_with_the_gizmo_carries_the_selection_around_its_middle_in_one_step() {
         let dir = tempfile::tempdir().unwrap();
-        let Some(mut editor) = editor(dir.path()) else {
+        let Some(mut editor) = river(dir.path()) else {
             return;
         };
         let original = editor.doc.as_ref().unwrap().file_set();
@@ -179,7 +155,7 @@ mod tests {
     #[test]
     fn a_single_object_turns_in_place() {
         let dir = tempfile::tempdir().unwrap();
-        let Some(mut editor) = editor(dir.path()) else {
+        let Some(mut editor) = river(dir.path()) else {
             return;
         };
         let [(a, pa, _), _] = two_objects(&editor);
@@ -200,7 +176,7 @@ mod tests {
     #[test]
     fn without_a_selection_the_gizmo_makes_no_command() {
         let dir = tempfile::tempdir().unwrap();
-        let Some(mut editor) = editor(dir.path()) else {
+        let Some(mut editor) = river(dir.path()) else {
             return;
         };
         assert!(

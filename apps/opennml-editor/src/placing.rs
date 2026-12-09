@@ -1,15 +1,16 @@
 //! Placing from the toolbar: "+ Place" opens the place menu (a search field, then nation, category and type as
 //! submenus; hovering a type shows its model). Choosing a type starts placing: the toolbar shows the type and an ×,
 //! R and Shift+R set the rotation, and one click on the map places one object with the active owner, selects it and
-//! ends placing. Escape, a right click, the × and a dialog end placing without a command. Start positions are set
+//! ends placing. Escape, a right-click, the × and a dialog end placing without a command. Start positions are set
 //! from the player slots of the level panel.
 
 use std::collections::BTreeSet;
 
-use opennml_document::owner::{NEUTRAL, SLOTS};
+use opennml_document::owner::NEUTRAL;
 use opennml_document::{Command, Document, EntryKind, PaletteEntry};
 
 use crate::editor::{Action, Editor};
+use crate::players::slot_color;
 use crate::preview;
 use crate::texts::{self, Texts};
 
@@ -134,7 +135,7 @@ impl Editor {
         self.placing = None;
     }
 
-    /// A right click on the map (without turning the view): ends placing, or else setting a start position.
+    /// A right-click on the map (without turning the view): ends placing, or else setting a start position.
     pub fn right_click_on_map(&mut self) {
         if self.placing.take().is_none() {
             self.players.placing_start = None;
@@ -218,24 +219,6 @@ impl Editor {
         Some(doc.palette().get(guid)?.model.clone())
     }
 
-    /// Name of an owner in the toolbar: the slot with the nation of its player, or neutral.
-    fn owner_label(&self, owner: i32) -> String {
-        let t = self.texts;
-        if !SLOTS.contains(&owner) {
-            return t.get(texts::NEUTRAL_NAME);
-        }
-        let slot = t.fill(texts::SLOT_NUMBER, &[&owner.to_string()]);
-        let nation = self
-            .level
-            .as_ref()
-            .and_then(|level| level.players.infos().find(|p| p.slot == owner))
-            .map(|p| p.nation.clone());
-        match nation {
-            Some(nation) => format!("{slot} ({nation})"),
-            None => slot,
-        }
-    }
-
     /// The part of the toolbar for placing: "+ Place" with its menu, the active owner in the color of its slot, and
     /// while placing the type with its rotation and an ×.
     pub(crate) fn place_tools(&mut self, ui: &mut egui::Ui) {
@@ -302,20 +285,21 @@ impl Editor {
     /// The choice of the active owner, each owner in the color of its slot.
     fn active_owner_field(&mut self, ui: &mut egui::Ui) {
         let t = self.texts;
-        let colored = |owner: i32, text: String| {
-            let [r, g, b, _] = opennml_world::markers::marker_color(owner);
-            egui::RichText::new(text)
+        let Some(level) = &self.level else {
+            return;
+        };
+        let label = |owner: i32| {
+            egui::RichText::new(level.players.owner_label(t, owner))
                 .strong()
-                .color(egui::Color32::from_rgb(r, g, b))
+                .color(slot_color(owner))
         };
         let mut choice = self.active_owner;
         ui.label(t.get(ids::ACTIVE_OWNER));
         egui::ComboBox::from_id_salt("active_owner")
-            .selected_text(colored(choice, self.owner_label(choice)))
+            .selected_text(label(choice))
             .show_ui(ui, |ui| {
                 for owner in self.owner_choices() {
-                    let label = colored(owner, self.owner_label(owner));
-                    ui.selectable_value(&mut choice, owner, label);
+                    ui.selectable_value(&mut choice, owner, label(owner));
                 }
             })
             .response
@@ -459,62 +443,15 @@ mod tests {
 
     use opennml_document::owner::NEUTRAL;
     use opennml_document::{Command, EntryKind, Origin};
-    use opennml_rda::{GameVersion, Vfs};
+    use opennml_rda::GameVersion;
 
     use crate::editor::{Action, Editor};
+    use crate::testkit::{RIVER, editor, key, river};
     use crate::texts::Texts;
 
-    const RIVER: &str = "data/levels/multiplayer/[2players]-tintebariver.lvl";
-
-    /// An editor on the original installation with a user levels folder in `dir`; `None` without the corpus.
-    fn editor(dir: &std::path::Path) -> Option<Editor> {
-        let game = opennml_rda::testutil::corpus_game_dir()?;
-        let mut vfs = Vfs::open_game_dir(&game).unwrap();
-        vfs.mount_user_levels(dir.join("levels"));
-        let texts = Texts {
-            version: GameVersion::English,
-        };
-        Some(Editor::new(
-            vfs,
-            texts,
-            &crate::view::view_options(0).language_tag,
-        ))
-    }
-
-    /// The editor with the river level open.
-    fn river(dir: &std::path::Path) -> Option<Editor> {
-        let mut editor = editor(dir)?;
-        editor.open(&Origin::Original(RIVER.into())).unwrap();
-        Some(editor)
-    }
-
-    /// One pass of the surface without window and GPU, with `events` as input.
+    /// One pass of the surface in a fresh egui context, with `events` as input.
     fn pass(editor: &mut Editor, events: Vec<egui::Event>) -> Vec<Action> {
-        let ctx = egui::Context::default();
-        let input = egui::RawInput {
-            screen_rect: Some(egui::Rect::from_min_size(
-                egui::Pos2::ZERO,
-                egui::vec2(1600.0, 1000.0),
-            )),
-            events,
-            ..Default::default()
-        };
-        let mut actions = Vec::new();
-        let mut output = ctx.run_ui(input, |ui| actions.extend(editor.ui(ui)));
-        // No renderer takes the font textures.
-        output.textures_delta.clear();
-        actions
-    }
-
-    /// A key pressed with `modifiers`.
-    fn key(key: egui::Key, modifiers: egui::Modifiers) -> egui::Event {
-        egui::Event::Key {
-            key,
-            physical_key: None,
-            pressed: true,
-            repeat: false,
-            modifiers,
-        }
+        crate::testkit::pass(&egui::Context::default(), editor, events)
     }
 
     /// The player slots of the open level in file order.
@@ -597,7 +534,7 @@ mod tests {
         assert_eq!(editor.doc.as_ref().unwrap().objects().len(), before + 1);
     }
 
-    /// Escape, a right click on the map, the × and a dialog end placing without a command; the selection stays.
+    /// Escape, a right-click on the map, the × and a dialog end placing without a command; the selection stays.
     #[test]
     fn placing_ends_without_a_command() {
         let dir = tempfile::tempdir().unwrap();
@@ -613,7 +550,7 @@ mod tests {
                 let escape = key(egui::Key::Escape, egui::Modifiers::NONE);
                 assert!(pass(editor, vec![escape]).is_empty());
             }),
-            ("right click", Editor::right_click_on_map),
+            ("right-click", Editor::right_click_on_map),
             ("x", Editor::cancel_placing),
             ("dialog", Editor::show_open_dialog),
         ];

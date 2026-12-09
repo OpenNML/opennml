@@ -142,6 +142,7 @@ impl Stage<'_> {
             .pane
             .as_ref()
             .map(|pane| pane.map.camera.target.to_array());
+        editor.camera_forward = self.pane.as_ref().and_then(MapPane::ground_forward);
         quit
     }
 
