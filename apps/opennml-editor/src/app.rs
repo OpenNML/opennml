@@ -38,7 +38,7 @@ pub struct App {
     shell: Option<WindowShell>,
     egui: Option<EguiLayer>,
     pane: Option<MapPane>,
-    /// Model preview of the palette.
+    /// Model preview of the place menu.
     preview: Option<ModelPreview>,
     /// The running test play.
     test: Option<TestSession>,

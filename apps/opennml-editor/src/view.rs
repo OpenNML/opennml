@@ -51,7 +51,7 @@ pub struct MapPane {
     preview_base: Option<Vec<Affine3A>>,
     /// The Delete key went down while objects were selected: it deletes and does not turn the camera.
     delete_deletes: bool,
-    /// Ground point under the mouse pointer while a palette type is chosen (where a click places it).
+    /// Ground point under the mouse pointer while placing (where a click places the type).
     place_target: Option<Vec3>,
     /// Handle of the gizmo under the mouse pointer.
     gizmo_hover: Option<Handle>,
@@ -146,7 +146,8 @@ impl MapPane {
 
     /// Mouse on the map: hover, click to select (Ctrl or Shift: add or remove), drag the selection with the left
     /// button or a handle of its gizmo (Escape cancels); the move or turn is one command when the button is released.
-    /// `size`: pixels of the map.
+    /// While placing a click places the type; a right click (not turning the view) ends placing or setting a start
+    /// position. `size`: pixels of the map.
     pub fn pointer(
         &mut self,
         ctx: &egui::Context,
@@ -155,7 +156,7 @@ impl MapPane {
     ) -> Vec<Action> {
         let ppp = ctx.pixels_per_point();
         let free = !ctx.is_pointer_over_egui() && !editor.dialog_open();
-        let (pos, press, down, add, escape) = ctx.input(|i| {
+        let (pos, press, down, add, escape, right_click) = ctx.input(|i| {
             (
                 // The last position of the frame, also if the pointer left the window right after it.
                 i.events
@@ -179,13 +180,18 @@ impl MapPane {
                 i.pointer.primary_down(),
                 i.modifiers.command || i.modifiers.shift,
                 i.key_pressed(egui::Key::Escape),
+                // Released without travelling or holding long: a click, not looking around.
+                i.pointer.secondary_clicked(),
             )
         });
         let params = self.params(size);
         let cursor = pos.map(|p| (f64::from(p.x * ppp), f64::from(p.y * ppp)));
-        // Placing a palette type: a click on the ground places it, objects are not selected.
+        if right_click && free && self.drag.is_none() {
+            editor.right_click_on_map();
+        }
+        // Placing: a click on the ground places the type, objects are not selected.
         self.place_target = None;
-        if editor.placing() && self.drag.is_none() {
+        if editor.placing.is_some() && self.drag.is_none() {
             self.hovered = None;
             self.place_target = cursor
                 .filter(|_| free)
@@ -349,7 +355,7 @@ impl MapPane {
         size: (u32, u32),
         ppp: f32,
     ) -> Option<Gizmo> {
-        if editor.placing() || editor.players.placing_start.is_some() {
+        if editor.placing.is_some() || editor.players.placing_start.is_some() {
             return None;
         }
         let mut center = editor.gizmo_center()?;

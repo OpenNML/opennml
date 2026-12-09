@@ -426,7 +426,7 @@ fn group_label(
 ) -> (String, Option<egui::Color32>) {
     match key {
         GroupKey::Owner(owner) if SLOTS.contains(&owner) => {
-            let slot = format!("{} {owner}", t.get(texts::SLOT));
+            let slot = t.fill(texts::SLOT_NUMBER, &[&owner.to_string()]);
             let label = match players.iter().find(|(s, _)| *s == owner) {
                 Some((_, nation)) => format!("{slot} ({nation})"),
                 None => slot,

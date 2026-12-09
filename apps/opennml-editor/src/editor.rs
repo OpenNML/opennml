@@ -100,8 +100,12 @@ pub struct Editor {
     pub players: PlayersPanel,
     /// Player names as text IDs resolved (`29081 RED`): the texts of the installation.
     game_texts: Option<opennml_ui::assets::Texts>,
-    /// The palette panel and the type being placed.
-    pub palette: crate::palette_panel::PalettePanel,
+    /// The placing mode: the type the next click on the map places; `None` while selecting.
+    pub placing: Option<crate::placing::Placing>,
+    /// The place menu of the toolbar.
+    pub place_menu: crate::placing::PlaceMenu,
+    /// Owner of the objects placed from the toolbar: a slot with a player (0-7) or neutral (8).
+    pub active_owner: i32,
     /// The running test play (mirror of the host's match, set every frame); `None` while editing.
     pub test: Option<TestStatus>,
     /// Slot chosen for the next test play (`None`: the first human player).
@@ -136,7 +140,9 @@ impl Editor {
             details_panel: Default::default(),
             players: PlayersPanel::default(),
             game_texts,
-            palette: Default::default(),
+            placing: None,
+            place_menu: Default::default(),
+            active_owner: opennml_document::owner::NEUTRAL,
             test: None,
             test_slot: None,
             test_area: None,
@@ -154,6 +160,8 @@ impl Editor {
                 self.prepare_level();
                 self.selection.clear();
                 self.players = PlayersPanel::default();
+                self.placing = None;
+                self.reset_active_owner();
                 self.test_slot = None;
                 self.status = None;
                 self.check.result = None;
@@ -169,6 +177,7 @@ impl Editor {
 
     /// Shows the dialog "Open level" with the levels of the installation and the user levels folder.
     pub fn show_open_dialog(&mut self) {
+        self.cancel_placing();
         self.open_dialog = Some(OpenDialog {
             filter: String::new(),
             originals: level_paths(&self.vfs),
@@ -179,6 +188,7 @@ impl Editor {
 
     /// Shows the dialog "Save level as", prefilled with the base name of an own level.
     pub fn show_save_as(&mut self, then: Option<Pending>) {
+        self.cancel_placing();
         let name = match self.doc.as_ref().map(Document::origin) {
             Some(Origin::Own(name)) => name.clone(),
             _ => String::new(),
@@ -190,6 +200,7 @@ impl Editor {
     pub fn request(&mut self, pending: Pending) -> Vec<Action> {
         if self.doc.as_ref().is_some_and(Document::is_modified) {
             self.unsaved = Some(pending);
+            self.cancel_placing();
             return Vec::new();
         }
         self.carry_out(pending)
@@ -314,9 +325,10 @@ impl Editor {
     }
 
     /// After a change of the document (command, undo, redo): the view of the level is prepared anew, the selection
-    /// keeps only objects that still exist.
+    /// keeps only objects that still exist, an active owner without player falls to neutral.
     pub fn objects_changed(&mut self) -> Vec<Action> {
         self.prepare_level();
+        self.keep_active_owner();
         if let Some(level) = &self.level {
             self.selection.retain(|&id| level.object(id).is_some());
         }
@@ -408,7 +420,7 @@ impl Editor {
         }
     }
 
-    /// Is a dialog open (the map takes no input then)?
+    /// Is a dialog open (the map takes no input then; opening one ends placing)?
     pub fn dialog_open(&self) -> bool {
         self.open_dialog.is_some() || self.save_as.is_some() || self.unsaved.is_some()
     }
@@ -437,6 +449,7 @@ impl Editor {
     pub fn ui(&mut self, ui: &mut egui::Ui) -> Vec<Action> {
         self.test_area = None;
         if self.test.is_some() {
+            self.cancel_placing();
             let mut actions = self.test_menu(ui);
             self.status_line(ui);
             actions.extend(crate::test_panel::panel(self, ui));
@@ -451,7 +464,6 @@ impl Editor {
         actions.extend(crate::check_panel::panel(self, ui));
         actions.extend(self.level_panel(ui));
         actions.extend(self.right_bar(ui));
-        self.palette_panel(ui);
         if self.doc.is_none() {
             self.no_level_hint(ui);
         }
@@ -501,8 +513,9 @@ impl Editor {
     }
 
     /// Ctrl+Z, Ctrl+Y and Ctrl+Shift+Z, and while no text field has the focus Ctrl+D (duplicate), Delete, R and
-    /// Shift+R (rotate by [`ROTATE_STEP`]) and Escape (cancels setting a start position on the map; otherwise clears the selection and
-    /// ends placing a palette type).
+    /// Shift+R (rotate the selection by [`ROTATE_STEP`], while placing the object to be placed) and Escape (ends
+    /// setting a start position on the map, else placing, else clears the selection). While placing or setting a start
+    /// position Escape ends it also if a text field has the focus (not while a menu is open: Escape closes it).
     fn edit_shortcuts(&mut self, ctx: &egui::Context) -> Vec<Action> {
         use egui::{Key, KeyboardShortcut, Modifiers};
         if self.doc.is_none() {
@@ -516,6 +529,8 @@ impl Editor {
         if !typing && ctx.input_mut(|i| i.consume_shortcut(&duplicate)) {
             return self.duplicate_selection();
         }
+        let ends_mode = (self.placing.is_some() || self.players.placing_start.is_some())
+            && !egui::Popup::is_any_open(ctx);
         let (redo_shift, undo, redo, delete, right, left, escape) = ctx.input_mut(|i| {
             let mut key = |modifiers, key| !typing && i.consume_key(modifiers, key);
             let keys = (
@@ -524,6 +539,7 @@ impl Editor {
                 key(Modifiers::NONE, Key::R),
                 key(Modifiers::NONE, Key::Escape),
             );
+            let escape = keys.3 || (ends_mode && i.consume_key(Modifiers::NONE, Key::Escape));
             (
                 i.consume_shortcut(&redo_shift),
                 i.consume_shortcut(&undo),
@@ -531,7 +547,7 @@ impl Editor {
                 keys.0,
                 keys.1,
                 keys.2,
-                keys.3,
+                escape,
             )
         });
         let mut actions = Vec::new();
@@ -543,15 +559,19 @@ impl Editor {
         if delete {
             actions.extend(self.delete_selection());
         }
-        if left {
-            actions.extend(self.rotate_selection(ROTATE_STEP));
-        } else if right {
-            actions.extend(self.rotate_selection(-ROTATE_STEP));
+        let step = match (left, right) {
+            (true, _) => Some(ROTATE_STEP),
+            (false, true) => Some(-ROTATE_STEP),
+            _ => None,
+        };
+        match step {
+            Some(degrees) if self.placing.is_some() => self.turn_placing(degrees),
+            Some(degrees) => actions.extend(self.rotate_selection(degrees)),
+            None => {}
         }
-        // One Escape ends one thing: setting a start position first, else the selection and placing.
-        if escape && self.players.placing_start.take().is_none() {
+        // One Escape ends one thing: setting a start position first, else placing, else the selection.
+        if escape && self.players.placing_start.take().is_none() && self.placing.take().is_none() {
             self.selection.clear();
-            self.palette.chosen = None;
         }
         actions
     }
@@ -678,7 +698,8 @@ impl Editor {
         actions
     }
 
-    /// The toolbar under the menu: save, undo and redo, test play and check, enabled like their menu entries.
+    /// The toolbar under the menu: save, undo and redo, "+ Place" and the active owner, test play and check, enabled
+    /// like their menu entries.
     fn toolbar(&mut self, ui: &mut egui::Ui) -> Vec<Action> {
         let t = self.texts;
         let doc = self.doc.as_ref();
@@ -726,7 +747,8 @@ impl Editor {
                     actions.extend(self.redo());
                 }
                 ui.separator();
-                // "+ Place" and the active owner come here.
+                self.place_tools(ui);
+                ui.separator();
                 let start = format!("{} (F5)", t.get(texts::START_TEST_PLAY));
                 if button(ui, has_doc, texts::TEST_PLAY, start) {
                     actions.push(Action::StartTestPlay(self.test_slot));
@@ -789,6 +811,7 @@ impl Editor {
         };
         let t = self.texts;
         let mut player_command = None;
+        let placing_start = self.players.placing_start;
         let origin = match doc.origin() {
             Origin::Original(path) => t.fill(texts::ORIGINAL_LEVEL, &[path]),
             Origin::Own(_) => t.get(texts::OWN_LEVEL),
@@ -824,6 +847,10 @@ impl Editor {
                     }
                 });
             });
+        // Setting a start position on the map ends placing.
+        if self.players.placing_start.is_some() && self.players.placing_start != placing_start {
+            self.cancel_placing();
+        }
         match player_command {
             Some(command) => self.execute(command),
             None => Vec::new(),

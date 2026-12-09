@@ -164,8 +164,8 @@ impl Stage<'_> {
         }
     }
 
-    /// Moves the camera of the map by `input` and advances map and model preview by `dt_ms`; the palette gets the
-    /// preview of the chosen type.
+    /// Moves the camera of the map by `input` and advances map and model preview by `dt_ms`; the place menu gets the
+    /// preview of the type under the pointer or being placed.
     pub fn animate(
         &mut self,
         editor: &mut Editor,
@@ -176,7 +176,7 @@ impl Stage<'_> {
         if let Some(pane) = self.pane.as_mut() {
             pane.advance(&editor.vfs, input, self.size, dt_ms);
         }
-        let model = editor.chosen_model();
+        let model = editor.preview_model();
         if let Some(preview) = preview {
             preview.update(
                 self.device,
@@ -185,7 +185,7 @@ impl Stage<'_> {
                 model.as_deref(),
                 dt_ms,
             );
-            editor.palette.preview = preview.texture_for(model.as_deref());
+            editor.place_menu.preview = preview.texture_for(model.as_deref());
         }
     }
 }

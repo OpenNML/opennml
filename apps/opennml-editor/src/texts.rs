@@ -19,7 +19,6 @@ pub const NAME: i32 = 99_208;
 pub const ORIGINAL_LEVEL: i32 = 99_209;
 pub const OWN_LEVEL: i32 = 99_210;
 pub const PLAYERS: i32 = 99_211;
-pub const SLOT: i32 = 99_212;
 pub const NATION: i32 = 99_213;
 pub const KIND: i32 = 99_214;
 pub const HUMAN: i32 = 99_215;
@@ -87,7 +86,7 @@ pub const DELETE_OBJECTS: i32 = 99_267;
 // Duplicating: 99 600-99 619.
 pub const DUPLICATE: i32 = 99_600;
 pub const DUPLICATE_OBJECTS: i32 = 99_601;
-pub const PALETTE: i32 = 99_300;
+// Placing: 99 300-99 349 (place menu and active owner in the toolbar: `crate::placing::ids`).
 pub const NO_NATION: i32 = 99_301;
 pub const START_POSITION: i32 = 99_302;
 pub const AMBIENT_EFFECT: i32 = 99_303;
@@ -95,8 +94,6 @@ pub const PLACE_HINT: i32 = 99_304;
 pub const CHOOSE_TYPE: i32 = 99_305;
 pub const PLACE_OBJECT: i32 = 99_306;
 pub const SET_START_POSITION: i32 = 99_307;
-/// `%d`: number of types.
-pub const PALETTE_COUNT: i32 = 99_308;
 pub const NO_PREVIEW: i32 = 99_309;
 
 // Players, start positions and level defaults: 99 400-99 449 (the start position and the name of its command are
@@ -295,7 +292,8 @@ mod tests {
             let players = (NONE..=SET_SEASON_COMMAND).chain(NO_FREE_SLOT..=PLAYERS_HINT);
             for id in (FILE..=DELETE_OBJECTS)
                 .chain(DUPLICATE..=DUPLICATE_OBJECTS)
-                .chain(PALETTE..=NO_PREVIEW)
+                .chain(NO_NATION..=SET_START_POSITION)
+                .chain([NO_PREVIEW])
                 .chain(players)
                 .chain(TEST_PLAY..=FIRST_HUMAN)
             {
