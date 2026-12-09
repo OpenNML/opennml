@@ -287,13 +287,21 @@ impl Document {
                 Ok(Undo::Blocks(before))
             }
             Command::RotateObjects { objects } => {
-                if objects.iter().any(|o| !o.rotation_y.is_finite()) {
+                if objects.iter().any(|o| {
+                    !o.rotation_y.is_finite()
+                        || o.position.is_some_and(|p| p.iter().any(|v| !v.is_finite()))
+                }) {
                     return Err(CommandError::NotFinite);
                 }
                 let mut before = Vec::with_capacity(indices.len());
                 for (&index, target) in indices.iter().zip(objects) {
                     before.push((index, self.wld.object_block(index).clone()));
                     self.wld.set_object_rotation_y(index, target.rotation_y);
+                    if let Some([x, z]) = target.position {
+                        let guid = self.wld.object(index).map_or(0, |o| o.guid);
+                        let y = self.ground_height(guid, x, z);
+                        self.wld.set_object_position(index, [x, y, z]);
+                    }
                 }
                 Ok(Undo::Blocks(before))
             }

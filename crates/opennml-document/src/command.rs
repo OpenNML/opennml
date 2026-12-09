@@ -27,6 +27,8 @@ pub enum Command {
     /// below the water level, see [`crate::Document::ground_height`]).
     MoveObjects { objects: Vec<MoveObject> },
     /// Sets the rotation of objects about the vertical axis (`OBJ_YROT`); rotation about X and Z and the scale stay.
+    /// An object with a `position` also moves there (height as for [`Command::MoveObjects`]): a group turned about
+    /// its center is one step.
     RotateObjects { objects: Vec<RotateObject> },
     /// Deletes objects.
     DeleteObjects { objects: Vec<ObjectId> },
@@ -206,11 +208,14 @@ pub struct MoveObject {
     pub z: f32,
 }
 
-/// Target of one object of [`Command::RotateObjects`]: rotation about the vertical axis in radians.
+/// Target of one object of [`Command::RotateObjects`]: rotation about the vertical axis in radians and, if the object
+/// moves along (turned about a center other than itself), the new ground position `[x, z]`.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct RotateObject {
     pub id: ObjectId,
     pub rotation_y: f32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub position: Option<[f32; 2]>,
 }
 
 impl Command {
@@ -226,10 +231,25 @@ impl Command {
 
     /// [`Command::RotateObjects`] from `(id, radians)`.
     pub fn rotate_objects(targets: impl IntoIterator<Item = (ObjectId, f32)>) -> Self {
+        Self::rotate_objects_to(
+            targets
+                .into_iter()
+                .map(|(id, rotation_y)| (id, rotation_y, None)),
+        )
+    }
+
+    /// [`Command::RotateObjects`] from `(id, radians, new ground position [x, z] or None)`.
+    pub fn rotate_objects_to(
+        targets: impl IntoIterator<Item = (ObjectId, f32, Option<[f32; 2]>)>,
+    ) -> Self {
         Self::RotateObjects {
             objects: targets
                 .into_iter()
-                .map(|(id, rotation_y)| RotateObject { id, rotation_y })
+                .map(|(id, rotation_y, position)| RotateObject {
+                    id,
+                    rotation_y,
+                    position,
+                })
                 .collect(),
         }
     }
