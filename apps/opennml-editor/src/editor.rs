@@ -22,7 +22,7 @@ pub const ROTATE_STEP: f32 = 15.0;
 /// does not hide in the original.
 pub const DUPLICATE_OFFSET: [f32; 2] = [48.0, 48.0];
 
-/// The bar on the right: the details of the selection while editing (the outliner joins above them), the panel of a
+/// The bar on the right: the outliner and below it the details of the selection while editing, the panel of a
 /// running test play instead. One ID, so both keep the width the user gave the bar.
 pub const RIGHT_BAR: &str = "right_bar";
 /// Width of the right bar before the user drags it.
@@ -90,6 +90,10 @@ pub struct Editor {
     pub camera_target: Option<[f32; 3]>,
     /// Selected objects of the document.
     pub selection: BTreeSet<ObjectId>,
+    /// Objects hidden in the map view (view state only: not saved, a test play shows them); the outliner marks them.
+    pub hidden: BTreeSet<ObjectId>,
+    /// Grouping, search and scrolling of the outliner.
+    pub outliner: crate::outliner::OutlinerPanel,
     /// Value fields of the details.
     pub details_panel: crate::details::DetailsPanel,
     /// Panel of the players, start positions and level defaults.
@@ -127,6 +131,8 @@ impl Editor {
             free_camera: false,
             camera_target: None,
             selection: BTreeSet::new(),
+            hidden: BTreeSet::new(),
+            outliner: Default::default(),
             details_panel: Default::default(),
             players: PlayersPanel::default(),
             game_texts,
@@ -734,7 +740,7 @@ impl Editor {
         actions
     }
 
-    /// The right bar while editing: the details of the selection (nothing without a document).
+    /// The right bar while editing: the outliner above the details of the selection (nothing without a document).
     fn right_bar(&mut self, ui: &mut egui::Ui) -> Vec<Action> {
         if self.doc.is_none() {
             return Vec::new();
@@ -743,7 +749,15 @@ impl Editor {
         egui::Panel::right(RIGHT_BAR)
             .default_size(RIGHT_BAR_WIDTH)
             .show(ui, |ui| {
-                // The outliner takes the upper part of the bar (a top panel inside it with a divider to drag).
+                // The outliner takes the upper part of the bar, the details the rest; the divider between them drags.
+                let height = ui.available_height();
+                egui::Panel::top("outliner")
+                    .resizable(true)
+                    .default_size(height * 0.5)
+                    .size_range(120.0..=(height - 120.0).max(120.0))
+                    .show(ui, |ui| {
+                        actions.extend(crate::outliner::show(self, ui));
+                    });
                 actions.extend(crate::details::show(self, ui));
             });
         actions

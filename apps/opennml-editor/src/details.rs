@@ -375,7 +375,7 @@ fn shown(value: &Shared<i32>) -> String {
 }
 
 /// Name of an owner in the details.
-fn owner_name(t: Texts, owner: i32) -> String {
+pub(crate) fn owner_name(t: Texts, owner: i32) -> String {
     if SLOTS.contains(&owner) {
         t.fill(properties::ids::OWNER_SLOT, &[&owner.to_string()])
     } else {

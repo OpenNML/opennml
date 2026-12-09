@@ -9,6 +9,7 @@ mod details;
 mod editor;
 mod frame;
 mod level_view;
+mod outliner;
 mod palette_panel;
 mod performance;
 mod players;
