@@ -203,6 +203,11 @@ mod tests {
         assert_eq!(in_range(99_620..99_660), 40, "editor: details");
         assert_eq!(in_range(99_660..99_700), 12, "editor: outliner");
         assert_eq!(
+            in_range(99_700..99_730),
+            6,
+            "editor: hiding and outliner menu"
+        );
+        assert_eq!(
             in_range(99_730..99_780),
             8,
             "editor: place menu and active owner"

@@ -17,6 +17,7 @@ use opennml_view::camera::{
 };
 use opennml_view::gizmo::{Gizmo, GizmoDrag, GizmoEdit, Handle, plane_point, project};
 use opennml_view::map::{MapLoad, MapView};
+use opennml_world::level::LevelScene;
 
 use crate::editor::{Action, Editor};
 use crate::test_play::TestSession;
@@ -84,16 +85,16 @@ impl Drag {
 }
 
 impl MapPane {
-    /// Builds the map of `doc` (its scene through the memory layer, [`Document::scene`]) for targets of `format`.
+    /// Builds the map of `scene` (the scene of the document without its hidden objects, [`Editor::map_scene`]) for
+    /// targets of `format`.
     pub fn build(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         format: wgpu::TextureFormat,
         vfs: &Vfs,
-        doc: &Document,
+        scene: LevelScene,
         view: &ViewOptions,
     ) -> Result<Self> {
-        let scene = doc.scene(vfs)?;
         let map = MapView::build(device, queue, format, vfs, MapLoad::from_scene(scene), view)?;
         Ok(Self {
             map,
@@ -115,15 +116,15 @@ impl MapPane {
         })
     }
 
-    /// Shows the objects of `doc` anew after a change (command, undo, redo); camera and view stay.
+    /// Shows the objects of `scene` anew after a change (command, undo, redo, objects hidden or shown; the scene of
+    /// the document without its hidden objects, [`Editor::map_scene`]); camera and view stay.
     pub fn refresh_objects(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         vfs: &Vfs,
-        doc: &Document,
-    ) -> Result<()> {
-        let scene = doc.scene(vfs)?;
+        scene: LevelScene,
+    ) {
         // The entries are built anew: the preview of a drag is gone.
         self.preview_base = None;
         self.drag = None;
@@ -131,7 +132,6 @@ impl MapPane {
         self.gizmo_hover = None;
         self.hovered = None;
         self.map.replace_level_objects(device, queue, vfs, scene);
-        Ok(())
     }
 
     fn params(&self, size: (u32, u32)) -> ViewParams {
@@ -264,9 +264,8 @@ impl MapPane {
                     press,
                     start,
                     objects: editor
-                        .selection
-                        .iter()
-                        .filter_map(|&id| doc.object(id))
+                        .map_selection()
+                        .filter_map(|id| doc.object(id))
                         .map(|o| (o.id, o.guid, o.position))
                         .collect(),
                     pressed: already.then_some(id),
@@ -496,7 +495,7 @@ impl MapPane {
     }
 
     /// The start positions (no objects of the scene): a disc in the color of the slot with its number, on the ground.
-    /// Every start position object is drawn, also one of a slot without a player.
+    /// Every start position object is drawn, also one of a slot without a player, unless it is hidden.
     pub fn draw_start_positions(&self, ctx: &egui::Context, editor: &Editor, size: (u32, u32)) {
         let Some(level) = editor.level.as_ref() else {
             return;
@@ -505,7 +504,10 @@ impl MapPane {
         let view_projection = params.projection * params.view;
         let ppp = ctx.pixels_per_point();
         let painter = ctx.layer_painter(egui::LayerId::background());
-        for object in level.start_positions() {
+        for object in level
+            .start_positions()
+            .filter(|o| !editor.hidden.contains(&o.id))
+        {
             let Some(slot) = object.owner else {
                 continue;
             };

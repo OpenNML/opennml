@@ -33,7 +33,7 @@ pub const RIGHT_BAR_WIDTH: f32 = 340.0;
 pub enum Action {
     /// A new document is open (or the document was saved under a new name): rebuild the map view.
     Reload,
-    /// The objects of the document changed (command, undo, redo): show them anew.
+    /// The objects of the document changed (command, undo, redo) or objects were hidden or shown: show them anew.
     ObjectsChanged,
     /// Switch between the game camera and the free camera.
     ToggleFreeCamera,
@@ -159,6 +159,7 @@ impl Editor {
                 self.doc = Some(doc);
                 self.prepare_level();
                 self.selection.clear();
+                self.hidden.clear();
                 self.players = PlayersPanel::default();
                 self.placing = None;
                 self.reset_active_owner();
@@ -325,12 +326,14 @@ impl Editor {
     }
 
     /// After a change of the document (command, undo, redo): the view of the level is prepared anew, the selection
-    /// keeps only objects that still exist, an active owner without player falls to neutral.
+    /// and the hidden objects keep only objects that still exist (undo brings a deleted object back visible), an
+    /// active owner without player falls to neutral.
     pub fn objects_changed(&mut self) -> Vec<Action> {
         self.prepare_level();
         self.keep_active_owner();
         if let Some(level) = &self.level {
             self.selection.retain(|&id| level.object(id).is_some());
+            self.hidden.retain(|&id| level.object(id).is_some());
         }
         self.status = None;
         vec![Action::ObjectsChanged]
@@ -525,7 +528,8 @@ impl Editor {
         let undo = KeyboardShortcut::new(Modifiers::COMMAND, Key::Z);
         let redo = KeyboardShortcut::new(Modifiers::COMMAND, Key::Y);
         let duplicate = KeyboardShortcut::new(Modifiers::COMMAND, Key::D);
-        let typing = ctx.egui_wants_keyboard_input();
+        // Only typing blocks the keys: with the focus on another widget (e.g. in the outliner) they act as on the map.
+        let typing = ctx.text_edit_focused();
         if !typing && ctx.input_mut(|i| i.consume_shortcut(&duplicate)) {
             return self.duplicate_selection();
         }
