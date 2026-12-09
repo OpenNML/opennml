@@ -2600,7 +2600,7 @@ the open document (`objects`): numbered in file order when the level is opened, 
 | `op` | Fields | Effect |
 |---|---|---|
 | `move_objects` | `objects`: `[{"id", "x", "z"}]` | moves the objects to the ground positions; the height follows the terrain (types standing on the water: not below the water level) |
-| `rotate_objects` | `objects`: `[{"id", "rotation_y"}]` | sets the rotation about the vertical axis (radians); rotation about X and Z and the scale stay |
+| `rotate_objects` | `objects`: `[{"id", "rotation_y", "position"?}]` | sets the rotation about the vertical axis (radians); rotation about X and Z and the scale stay; an object with `position` (`[x, z]`) also moves there, the height follows the terrain (a group turned about its center, one step) |
 | `delete_objects` | `objects`: `[id, ...]` | deletes the objects |
 | `duplicate_objects` | `objects`: `[id, ...]` (no start position), `dx`, `dz` | copies the objects, each moved by `dx`, `dz` on the ground (the height follows the terrain); a copy keeps type, owner, all rotations, scale and properties, not the script name; `changed` names the originals, then the copies with their new ids in the order of `objects` (the surface: Ctrl+D, menu "Edit", offset 48, 48; the copies become the selection) |
 | `place_object` | `guid` (a type of `palette`, not 4200), `x`, `z`, `rotation_y`, `owner` (slot 0-7, 8 neutral) | places a new object; `changed` names it with its new id |
