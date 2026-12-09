@@ -189,3 +189,8 @@
 99556=Ein Skript des Levels verwendet den Namen "%s" eines gelöschten Objekts.
 99557=Objekt %s (%s) gehört Platz %s, der keinen Spieler hat.
 99558=Das Level wird als Karte gespielt, hat aber keine Startposition: Seine Spieler beginnen nur mit ihren gesetzten Objekten.
+99800=Leistungsanzeige
+99801=%s FPS
+99802=Frame-Zeit: Mittel %s ms, schlechteste %s ms
+99803=Gezeichnete Objekte: %d
+99804=Einstellungen nicht gespeichert: %s

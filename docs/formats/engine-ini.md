@@ -201,5 +201,7 @@ the same bytes when read and written (`installation_engine_ini_round_trips`).
 | Key | Type | Default | Meaning |
 |---|---|---|---|
 | `NetTurnRaster` | int | 0 | Turn raster level for a match created in the menu (`LAN3`); `LAN3` has no choice field for it, so set it by hand: 0 "Original" (`T` 8/`V` 4), 1 "LAN" (4/2), 2 "LAN fast" (2/1). A value outside 0 ... 2 counts as 0 when reading (warning). |
+| `EditorPerformanceDisplay` | bool | 0 | The level editor shows its performance display (frame rate, frame time, drawn objects) in a corner of the map; switched in its menu View. |
 
-Tests: `engine_ini::tests::engine_ini_keeps_net_turn_raster`.
+Tests: `engine_ini::tests::engine_ini_keeps_net_turn_raster`,
+`engine_ini::tests::engine_ini_keeps_the_editor_performance_display`.

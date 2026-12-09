@@ -635,6 +635,8 @@ engine_config! {
     // Stage of the turn raster (0 "Original" 8/4, 1 "LAN" 4/2, 2 "LAN fast" 2/1), the last choice in
     // `LAN3`; a value outside 0 to 2 counts as 0 when reading ([`parse_engine_ini_onto`]).
     net_turn_raster: i32 = 0 => "NetTurnRaster",
+    // The level editor shows its performance display (frame rate, frame time, drawn objects) over the map.
+    editor_performance_display: bool = false => "EditorPerformanceDisplay",
 }
 
 /// Highest stage of `NetTurnRaster` (0 to 2).
@@ -915,6 +917,27 @@ mod tests {
         };
         let (back, _) = parse_engine_ini_onto(base, &write_engine_ini(&EngineConfig::default()));
         assert_eq!(back.net_turn_raster, 2);
+    }
+
+    #[test]
+    fn engine_ini_keeps_the_editor_performance_display() {
+        // Own key of the editor: off by default and then not written (installation byte-identical); on, it is
+        // written after `SoundManager` and read back.
+        assert!(!EngineConfig::default().editor_performance_display);
+        assert!(!write_engine_ini(&EngineConfig::default()).contains("EditorPerformanceDisplay"));
+        let cfg = EngineConfig {
+            editor_performance_display: true,
+            net_turn_raster: 1,
+            ..EngineConfig::default()
+        };
+        let text = write_engine_ini(&cfg);
+        assert!(
+            text.ends_with("</></></><NetTurnRaster>1</><EditorPerformanceDisplay>1</></>"),
+            "{text}"
+        );
+        let (back, warnings) = parse_engine_ini(&text);
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert_eq!(back, cfg);
     }
 
     #[test]

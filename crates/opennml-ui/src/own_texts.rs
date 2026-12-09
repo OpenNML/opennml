@@ -199,6 +199,7 @@ mod tests {
         );
         assert_eq!(in_range(99_480..99_530), 15, "editor: test play");
         assert_eq!(in_range(99_530..99_600), 18, "editor: check");
+        assert_eq!(in_range(99_800..99_820), 5, "editor: performance display");
         assert_eq!(en.len(), de.len());
         for (&(id, de), &(en_id, en)) in de.iter().zip(en) {
             assert_eq!(id, en_id, "same order");
