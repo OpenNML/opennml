@@ -104,7 +104,7 @@
 99301=Without nation
 99302=Start position
 99303=Ambient effect
-99304=Click on the map to place one object. R and Shift+R turn it, Esc or a right click cancels.
+99304=Click on the map to place one object. R and Shift+R turn it, Esc or a right-click cancels.
 99305=Choose a type, then click on the map to place it.
 99306=place object
 99307=set start position
@@ -239,7 +239,7 @@
 99667=%d of %d objects, %d selected
 99668=Other types
 99669=No object matches the search.
-99670=Click selects, Ctrl+click and Shift+click extend the selection, a double-click moves the camera to the object, a right click opens a menu, the eye hides the object in the map view.
+99670=Click selects, Ctrl+click and Shift+click extend the selection, a double-click moves the camera to the object, a right-click opens a menu, the eye hides the object in the map view.
 99671=Clear the search
 99700=Hide
 99701=Show
@@ -250,7 +250,7 @@
 99730=Place
 99731=Search type, category or GUID
 99732=Placing: %s
-99733=Cancel placing (Esc, right click)
+99733=Cancel placing (Esc, right-click)
 99734=Owner:
 99735=Active owner: objects you place get this owner (neutral types stay neutral).
 99736=No type found.

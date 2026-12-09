@@ -100,7 +100,7 @@ impl Editor {
             .filter(|id| !self.hidden.contains(id))
     }
 
-    /// A right click on the row of object `id`: a row outside the selection becomes the selection, so the context
+    /// A right-click on the row of object `id`: a row outside the selection becomes the selection, so the context
     /// menu acts on it; on a selected row the selection stays.
     pub fn outliner_secondary_click(&mut self, id: ObjectId) {
         if !self.selection.contains(&id) {
@@ -610,7 +610,7 @@ mod tests {
             .filter(|&id| level.object(id).unwrap().guid != opennml_document::START_POSITION_GUID)
             .take(3)
             .collect();
-        // A right click on a row outside the selection selects it.
+        // A right-click on a row outside the selection selects it.
         editor.selection = BTreeSet::from([ids[0], ids[1]]);
         editor.outliner_secondary_click(ids[2]);
         assert_eq!(editor.selection, BTreeSet::from([ids[2]]));

@@ -3,7 +3,7 @@
 //! for type and script name. [`outline`] builds the rows from the prepared view of the level without egui; [`show`]
 //! draws only the rows in sight. A click in the outliner selects like a click on the map (Ctrl and Shift extend the
 //! selection), a double click moves the camera to the object; a selection made on the map scrolls the outliner to it.
-//! The eye of a row or group hides its objects in the map view, a right click opens a menu ([`crate::hiding`]).
+//! The eye of a row or group hides its objects in the map view, a right-click opens a menu ([`crate::hiding`]).
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -386,7 +386,7 @@ pub fn show(editor: &mut Editor, ui: &mut egui::Ui) -> Vec<Action> {
     let grouped = editor.outliner.grouping != Grouping::None;
     let mut clicked = None;
     let mut double_clicked = None;
-    // The eye of a row or group: the objects whose eye was clicked; a right click and the entry of its menu.
+    // The eye of a row or group: the objects whose eye was clicked; a right-click and the entry of its menu.
     let mut group_eye: Option<Vec<ObjectId>> = None;
     let mut row_eye = None;
     let mut secondary = None;
@@ -463,7 +463,7 @@ pub fn show(editor: &mut Editor, ui: &mut egui::Ui) -> Vec<Action> {
     actions
 }
 
-/// The row of an object: type and script name on the left, the owner in the colour of its slot on the right.
+/// The row of an object: type and script name on the left, the owner in the color of its slot on the right.
 fn row_button<'a>(t: Texts, row: &Row, width: f32, height: f32) -> egui::Button<'a> {
     let type_name = row
         .type_name
@@ -489,7 +489,7 @@ fn row_button<'a>(t: Texts, row: &Row, width: f32, height: f32) -> egui::Button<
         .truncate()
 }
 
-/// Label of a group and the colour of its slot.
+/// Label of a group and the color of its slot.
 fn group_label(
     t: Texts,
     key: GroupKey,
@@ -518,7 +518,7 @@ fn group_label(
     }
 }
 
-/// The colour of a player slot (none for neutral).
+/// The color of a player slot (none for neutral).
 fn owner_color(owner: i32) -> Option<egui::Color32> {
     SLOTS.contains(&owner).then(|| {
         let [r, g, b, _] = opennml_world::markers::marker_color(owner);

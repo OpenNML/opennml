@@ -146,7 +146,7 @@ impl MapPane {
 
     /// Mouse on the map: hover, click to select (Ctrl or Shift: add or remove), drag the selection with the left
     /// button or a handle of its gizmo (Escape cancels); the move or turn is one command when the button is released.
-    /// While placing a click places the type; a right click (not turning the view) ends placing or setting a start
+    /// While placing a click places the type; a right-click (not turning the view) ends placing or setting a start
     /// position. `size`: pixels of the map.
     pub fn pointer(
         &mut self,

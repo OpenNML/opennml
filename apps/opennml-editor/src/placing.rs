@@ -1,7 +1,7 @@
 //! Placing from the toolbar: "+ Place" opens the place menu (a search field, then nation, category and type as
 //! submenus; hovering a type shows its model). Choosing a type starts placing: the toolbar shows the type and an ×,
 //! R and Shift+R set the rotation, and one click on the map places one object with the active owner, selects it and
-//! ends placing. Escape, a right click, the × and a dialog end placing without a command. Start positions are set
+//! ends placing. Escape, a right-click, the × and a dialog end placing without a command. Start positions are set
 //! from the player slots of the level panel.
 
 use std::collections::BTreeSet;
@@ -134,7 +134,7 @@ impl Editor {
         self.placing = None;
     }
 
-    /// A right click on the map (without turning the view): ends placing, or else setting a start position.
+    /// A right-click on the map (without turning the view): ends placing, or else setting a start position.
     pub fn right_click_on_map(&mut self) {
         if self.placing.take().is_none() {
             self.players.placing_start = None;
@@ -597,7 +597,7 @@ mod tests {
         assert_eq!(editor.doc.as_ref().unwrap().objects().len(), before + 1);
     }
 
-    /// Escape, a right click on the map, the × and a dialog end placing without a command; the selection stays.
+    /// Escape, a right-click on the map, the × and a dialog end placing without a command; the selection stays.
     #[test]
     fn placing_ends_without_a_command() {
         let dir = tempfile::tempdir().unwrap();
@@ -613,7 +613,7 @@ mod tests {
                 let escape = key(egui::Key::Escape, egui::Modifiers::NONE);
                 assert!(pass(editor, vec![escape]).is_empty());
             }),
-            ("right click", Editor::right_click_on_map),
+            ("right-click", Editor::right_click_on_map),
             ("x", Editor::cancel_placing),
             ("dialog", Editor::show_open_dialog),
         ];
