@@ -13,7 +13,7 @@
 //! - `frames N`: `N` frames without input;
 //! - `close`: closing the window was requested (as by the close button of the window);
 //! - `shot FILE`: picture of the editor into `FILE` (relative to the folder of the script);
-//! - `state`: logs title, selection and objects of the document, the players, the level defaults, the status line,
+//! - `state`: logs title, selection, hidden and objects of the document, the players, the level defaults, the status line,
 //!   active owner and placing mode and the findings of the last check.
 //!
 //! A frame lasts 25 ms.
@@ -250,6 +250,7 @@ fn log_state(editor: &Editor, at: &str) {
         doc.next_undo(),
         doc.next_redo()
     );
+    log::info!("{at}: hidden in the map view {:?}", editor.hidden);
     for &id in &editor.selection {
         if let Some(object) = doc.object(id) {
             log::info!("{at}: selected {object:?}");
