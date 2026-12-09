@@ -131,6 +131,37 @@ fn rotating_turns_about_the_vertical_axis_only() {
 }
 
 #[test]
+fn rotating_about_a_center_moves_the_objects_on_the_terrain_in_one_step() {
+    let dir = tempfile::tempdir().unwrap();
+    let (vfs, mut doc) = open_edit(dir.path());
+    let original = files(&doc);
+    let before = doc.scene(&vfs).unwrap();
+    let (a, b) = (named(&doc, "kiste_a"), named(&doc, "kiste_b"));
+    // A group turned about its center: each object gets a new rotation and a new ground position; an object
+    // without a position (here `b`) keeps its place.
+    doc.execute(Command::rotate_objects_to([
+        (a, 1.25, Some([192.0, 64.0])),
+        (b, 0.5, None),
+    ]))
+    .unwrap();
+
+    let scene = doc.scene(&vfs).unwrap();
+    let kiste = placed(&scene, "kiste_a");
+    assert_eq!(kiste.rotation.to_array(), [0.1, 1.25, 0.2]);
+    // Terrain height at (192, 64): 10 * 1.5 + 100 * 0.5.
+    assert_eq!(kiste.position.to_array(), [192.0, 65.0, 64.0]);
+    assert_eq!(
+        placed(&scene, "kiste_b").position,
+        placed(&before, "kiste_b").position
+    );
+    assert_eq!(placed(&scene, "kiste_b").rotation.y, 0.5);
+
+    assert!(doc.undo());
+    assert_eq!(files(&doc), original, "byte-identical after one undo");
+    assert!(!doc.undo(), "turn and move were one step");
+}
+
+#[test]
 fn deleting_objects_takes_their_script_names_along_in_every_state() {
     let dir = tempfile::tempdir().unwrap();
     let (vfs, mut doc) = open_edit(dir.path());
@@ -271,6 +302,10 @@ fn an_invalid_command_changes_nothing() {
             Command::rotate_objects([(a, f32::INFINITY)]),
             CommandError::NotFinite,
         ),
+        (
+            Command::rotate_objects_to([(a, 1.0, Some([f32::NAN, 1.0]))]),
+            CommandError::NotFinite,
+        ),
     ];
     for (command, error) in cases {
         assert_eq!(doc.execute(command.clone()), Err(error), "{command:?}");
@@ -290,6 +325,13 @@ fn commands_are_plain_data_with_a_stable_shape() {
         (
             Command::rotate_objects([(ObjectId(0), 1.5), (ObjectId(7), -0.25)]),
             r#"{"op":"rotate_objects","objects":[{"id":0,"rotation_y":1.5},{"id":7,"rotation_y":-0.25}]}"#,
+        ),
+        (
+            Command::rotate_objects_to([
+                (ObjectId(2), 0.5, Some([96.0, 32.5])),
+                (ObjectId(5), 1.0, None),
+            ]),
+            r#"{"op":"rotate_objects","objects":[{"id":2,"rotation_y":0.5,"position":[96.0,32.5]},{"id":5,"rotation_y":1.0}]}"#,
         ),
         (
             Command::delete_objects([ObjectId(4), ObjectId(1)]),
