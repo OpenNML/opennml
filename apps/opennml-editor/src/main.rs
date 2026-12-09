@@ -7,6 +7,7 @@ mod check_panel;
 mod control;
 mod editor;
 mod frame;
+mod gizmo;
 mod palette_panel;
 mod players;
 mod preview;
