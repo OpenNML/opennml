@@ -1,11 +1,13 @@
 //! What the panels show of the open document, prepared once per state of the document: the objects (with the start
-//! positions), the player slots with the level defaults and the files of the file set. Preparing it parses the objects
+//! positions, their type names and properties), the player slots with the level defaults and the files of the file
+//! set. Preparing it parses the objects
 //! and writes the file set, so it does not run every frame but only when the document changes: on opening, after a
 //! command, undo and redo, and after saving (a new name renames the files). [`crate::editor::Editor`] keeps it in
 //! [`crate::editor::Editor::level`].
 
 use std::collections::BTreeMap;
 
+use opennml_document::catalog::ObjectProperty;
 use opennml_document::{Document, ObjectId, ObjectInfo, START_POSITION_GUID};
 
 use crate::players::PlayersView;
@@ -16,10 +18,20 @@ pub struct LevelView {
     objects: Vec<ObjectInfo>,
     /// Index into `objects` per object.
     index: BTreeMap<ObjectId, usize>,
+    /// Type name and properties per object, in the order of `objects`.
+    details: Vec<ObjectDetails>,
     /// The player slots and the level defaults.
     pub players: PlayersView,
     /// The files of the file set.
     files: Vec<FileEntry>,
+}
+
+/// What the details show of one object besides its [`ObjectInfo`].
+struct ObjectDetails {
+    /// Name of its type in the project file (`None` for a type the project does not know).
+    type_name: Option<String>,
+    /// Its properties ([`Document::object_properties`]).
+    properties: Vec<ObjectProperty>,
 }
 
 /// One file of the file set as the level panel lists it.
@@ -36,6 +48,13 @@ impl LevelView {
     pub fn new(doc: &Document, display_name: impl Fn(&str) -> String) -> Self {
         let objects = doc.objects();
         let index = objects.iter().enumerate().map(|(i, o)| (o.id, i)).collect();
+        let details = objects
+            .iter()
+            .map(|o| ObjectDetails {
+                type_name: doc.type_name(o.guid).map(str::to_string),
+                properties: doc.object_properties(o.id).unwrap_or_default(),
+            })
+            .collect();
         let players = PlayersView::new(doc, &objects, display_name);
         let files = doc
             .file_set()
@@ -48,6 +67,7 @@ impl LevelView {
         Self {
             objects,
             index,
+            details,
             players,
             files,
         }
@@ -61,6 +81,19 @@ impl LevelView {
     /// The object `id`, if it exists.
     pub fn object(&self, id: ObjectId) -> Option<&ObjectInfo> {
         self.index.get(&id).map(|&i| &self.objects[i])
+    }
+
+    /// Name of the type of object `id` in the project file.
+    pub fn type_name(&self, id: ObjectId) -> Option<&str> {
+        let i = *self.index.get(&id)?;
+        self.details[i].type_name.as_deref()
+    }
+
+    /// The properties of object `id` (none for an unknown object).
+    pub fn properties(&self, id: ObjectId) -> &[ObjectProperty] {
+        self.index
+            .get(&id)
+            .map_or(&[], |&i| self.details[i].properties.as_slice())
     }
 
     /// The start position objects (every one, also of a slot without a player).
@@ -106,6 +139,11 @@ mod tests {
         let doc = editor.doc.as_ref().unwrap();
         let level = editor.level.as_ref().unwrap();
         assert_eq!(level.objects(), doc.objects());
+        for object in level.objects() {
+            assert_eq!(level.type_name(object.id), doc.type_name(object.guid));
+            let properties = doc.object_properties(object.id).unwrap();
+            assert_eq!(level.properties(object.id), properties.as_slice());
+        }
         let players: Vec<_> = level.players.infos().cloned().collect();
         assert_eq!(players, doc.players());
         assert_eq!(level.players.defaults(), doc.level_defaults());

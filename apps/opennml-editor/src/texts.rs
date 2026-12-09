@@ -2,7 +2,7 @@
 //! language of the edition like the other own texts, or the language chosen with `--language`.
 
 use opennml_document::name::{MAX_NAME_LEN, NameError};
-use opennml_document::{Command, Resource, SaveError, Season};
+use opennml_document::{Command, CommandError, Resource, SaveError, Season};
 use opennml_rda::GameVersion;
 use opennml_ui::own_texts;
 
@@ -226,6 +226,46 @@ impl Texts {
             Season::WinterDay => WINTER_DAY,
             Season::WinterNight => WINTER_NIGHT,
         })
+    }
+
+    /// Own name of the object property `CONFIG_GUID` `guid` (the labels of the original data are German);
+    /// `None` for a property without one.
+    pub fn property_name(&self, guid: u32) -> Option<String> {
+        use crate::details::ids;
+        let id = match guid {
+            1 => ids::IN_LEVEL,
+            10..=34 => ids::COST_FOOD + (guid - 10) as i32,
+            _ => return None,
+        };
+        Some(self.get(id))
+    }
+
+    /// Cause of a command that was not executed, in the language of the texts (as the document gives it for a
+    /// cause without own text).
+    pub fn command_error(&self, error: &CommandError) -> String {
+        use crate::details::ids;
+        let property = |guid: u32| self.property_name(guid).unwrap_or_else(|| guid.to_string());
+        match error {
+            CommandError::InvalidValue {
+                property: guid,
+                value,
+            } => self.fill(ids::INVALID_VALUE, &[&property(*guid), value]),
+            CommandError::StartPosition(id) => {
+                self.fill(ids::START_POSITION_OWNER, &[&id.to_string()])
+            }
+            CommandError::NothingToChange => self.get(ids::NOTHING_TO_CHANGE),
+            CommandError::InvalidText(text) => self.fill(ids::INVALID_TEXT, &[text]),
+            CommandError::SlotTaken(slot) => self.fill(ids::SLOT_TAKEN, &[&slot.to_string()]),
+            CommandError::NoPlayer(slot) => self.fill(ids::NO_PLAYER, &[&slot.to_string()]),
+            CommandError::LastPlayer => self.get(ids::LAST_PLAYER),
+            CommandError::UnknownType(guid) => self.fill(ids::UNKNOWN_TYPE, &[&guid.to_string()]),
+            CommandError::UnknownNation(nation) => self.fill(ids::UNKNOWN_NATION, &[nation]),
+            CommandError::UnknownObject(id) => self.fill(ids::UNKNOWN_OBJECT, &[&id.to_string()]),
+            CommandError::NotFinite => self.get(ids::NOT_FINITE),
+            CommandError::Format(cause) => self.fill(ids::FORMAT_ERROR, &[cause]),
+            // Causes only an agent or a broken file meets keep the text of the document.
+            other => other.to_string(),
+        }
     }
 
     /// Name of a player type (`PLAYER_TYPE`).

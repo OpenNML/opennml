@@ -4,7 +4,6 @@
 
 use std::collections::BTreeSet;
 
-use opennml_document::owner::SLOTS;
 use opennml_document::user_levels::own_levels;
 use opennml_document::{Command, Document, ObjectId, Origin};
 use opennml_rda::Vfs;
@@ -18,6 +17,12 @@ use crate::texts::{self, Texts};
 
 /// Degrees one step of R / Shift+R turns the selected objects.
 pub const ROTATE_STEP: f32 = 15.0;
+
+/// The bar on the right: the details of the selection while editing (the outliner joins above them), the panel of a
+/// running test play instead. One ID, so both keep the width the user gave the bar.
+pub const RIGHT_BAR: &str = "right_bar";
+/// Width of the right bar before the user drags it.
+pub const RIGHT_BAR_WIDTH: f32 = 340.0;
 
 /// What the host does after a pass.
 #[derive(Debug, Clone, PartialEq)]
@@ -81,8 +86,8 @@ pub struct Editor {
     pub camera_target: Option<[f32; 3]>,
     /// Selected objects of the document.
     pub selection: BTreeSet<ObjectId>,
-    /// Value fields of the panel "Properties".
-    pub property_panel: crate::properties::PropertyPanel,
+    /// Value fields of the details.
+    pub details_panel: crate::details::DetailsPanel,
     /// Panel of the players, start positions and level defaults.
     pub players: PlayersPanel,
     /// Player names as text IDs resolved (`29081 RED`): the texts of the installation.
@@ -116,7 +121,7 @@ impl Editor {
             free_camera: false,
             camera_target: None,
             selection: BTreeSet::new(),
-            property_panel: Default::default(),
+            details_panel: Default::default(),
             players: PlayersPanel::default(),
             game_texts,
             palette: Default::default(),
@@ -270,7 +275,8 @@ impl Editor {
         match doc.execute(command) {
             Ok(()) => self.objects_changed(),
             Err(error) => {
-                self.status = Some(self.texts.fill(texts::NOT_CHANGED, &[&error.to_string()]));
+                let cause = self.texts.command_error(&error);
+                self.status = Some(self.texts.fill(texts::NOT_CHANGED, &[&cause]));
                 Vec::new()
             }
         }
@@ -385,8 +391,8 @@ impl Editor {
         resolved.unwrap_or_else(|| name.to_string())
     }
 
-    /// One pass of the surface: menu, level panel, status line, dialogs; during a test play its panel and picture
-    /// instead of the panels for editing.
+    /// One pass of the surface: menu, toolbar, status line, check, level panel on the left, right bar, dialogs;
+    /// during a test play its panel in the right bar and its picture instead of the panels for editing.
     pub fn ui(&mut self, ui: &mut egui::Ui) -> Vec<Action> {
         self.test_area = None;
         if self.test.is_some() {
@@ -399,11 +405,12 @@ impl Editor {
         let mut actions = Vec::new();
         actions.extend(self.shortcuts(ui.ctx()));
         actions.extend(self.menu(ui));
+        actions.extend(self.toolbar(ui));
         self.status_line(ui);
         actions.extend(crate::check_panel::panel(self, ui));
         actions.extend(self.level_panel(ui));
+        actions.extend(self.right_bar(ui));
         self.palette_panel(ui);
-        actions.extend(crate::properties::panel(self, ui));
         if self.doc.is_none() {
             self.no_level_hint(ui);
         }
@@ -618,6 +625,83 @@ impl Editor {
         actions
     }
 
+    /// The toolbar under the menu: save, undo and redo, test play and check, enabled like their menu entries.
+    fn toolbar(&mut self, ui: &mut egui::Ui) -> Vec<Action> {
+        let t = self.texts;
+        let doc = self.doc.as_ref();
+        let has_doc = doc.is_some();
+        let undo = doc.and_then(Document::next_undo).map(|c| t.command(c));
+        let redo = doc.and_then(Document::next_redo).map(|c| t.command(c));
+        let mut actions = Vec::new();
+        egui::Panel::top("toolbar").show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().button_padding = egui::vec2(8.0, 3.0);
+                // The switch between objects, terrain and scenario comes first here later.
+                let button = |ui: &mut egui::Ui, enabled: bool, id: i32, hint: String| {
+                    ui.add_enabled(enabled, egui::Button::new(t.get(id)))
+                        .on_hover_text(hint)
+                        .on_disabled_hover_text(t.get(id))
+                        .clicked()
+                };
+                if button(
+                    ui,
+                    has_doc,
+                    texts::SAVE,
+                    format!("{} (Ctrl+S)", t.get(texts::SAVE)),
+                ) {
+                    actions.extend(self.save(None));
+                }
+                ui.separator();
+                let hint = |id, command: &Option<String>, keys: &str| match command {
+                    Some(command) => format!("{} ({command}) - {keys}", t.get(id)),
+                    None => format!("{} - {keys}", t.get(id)),
+                };
+                if button(
+                    ui,
+                    undo.is_some(),
+                    texts::UNDO,
+                    hint(texts::UNDO, &undo, "Ctrl+Z"),
+                ) {
+                    actions.extend(self.undo());
+                }
+                if button(
+                    ui,
+                    redo.is_some(),
+                    texts::REDO,
+                    hint(texts::REDO, &redo, "Ctrl+Y"),
+                ) {
+                    actions.extend(self.redo());
+                }
+                ui.separator();
+                // "+ Place" and the active owner come here.
+                let start = format!("{} (F5)", t.get(texts::START_TEST_PLAY));
+                if button(ui, has_doc, texts::TEST_PLAY, start) {
+                    actions.push(Action::StartTestPlay(self.test_slot));
+                }
+                let check = crate::check_panel::ids::CHECK_LEVEL;
+                if button(ui, has_doc, check, format!("{} (F7)", t.get(check))) {
+                    self.run_check();
+                }
+            });
+        });
+        actions
+    }
+
+    /// The right bar while editing: the details of the selection (nothing without a document).
+    fn right_bar(&mut self, ui: &mut egui::Ui) -> Vec<Action> {
+        if self.doc.is_none() {
+            return Vec::new();
+        }
+        let mut actions = Vec::new();
+        egui::Panel::right(RIGHT_BAR)
+            .default_size(RIGHT_BAR_WIDTH)
+            .show(ui, |ui| {
+                // The outliner takes the upper part of the bar (a top panel inside it with a divider to drag).
+                actions.extend(crate::details::show(self, ui));
+            });
+        actions
+    }
+
     fn status_line(&mut self, ui: &mut egui::Ui) {
         let t = self.texts;
         egui::Panel::bottom("status").show(ui, |ui| {
@@ -643,27 +727,6 @@ impl Editor {
             return Vec::new();
         };
         let t = self.texts;
-        let selected: Vec<[String; 6]> = self
-            .selection
-            .iter()
-            .filter_map(|&id| level.object(id))
-            .map(|o| {
-                let [x, y, z] = o.position;
-                [
-                    o.id.0.to_string(),
-                    doc.type_name(o.guid)
-                        .map_or_else(|| o.guid.to_string(), |n| format!("{n} ({})", o.guid)),
-                    match o.owner {
-                        Some(slot) if SLOTS.contains(&slot) => slot.to_string(),
-                        _ => t.get(texts::NEUTRAL_NAME),
-                    },
-                    o.script_name.clone().unwrap_or_default(),
-                    format!("{x:.0}, {y:.0}, {z:.0}"),
-                    format!("{:.0}°", o.rotation_y.to_degrees()),
-                ]
-            })
-            .collect();
-        let mut buttons = (false, false, false);
         let mut player_command = None;
         let origin = match doc.origin() {
             Origin::Original(path) => t.fill(texts::ORIGINAL_LEVEL, &[path]),
@@ -684,38 +747,6 @@ impl Editor {
                         ui.colored_label(ui.visuals().warn_fg_color, t.get(texts::UNSAVED_STATUS));
                     }
                     ui.separator();
-                    ui.heading(t.get(texts::SELECTION));
-                    if selected.is_empty() {
-                        ui.label(t.get(texts::NOTHING_SELECTED));
-                    } else {
-                        ui.label(t.fill(texts::SELECTED_COUNT, &[&selected.len().to_string()]));
-                        egui::Grid::new("selection").striped(true).show(ui, |ui| {
-                            for id in [
-                                texts::OBJECT,
-                                texts::TYPE,
-                                texts::OWNER,
-                                texts::SCRIPT_NAME,
-                                texts::POSITION,
-                                texts::ROTATION,
-                            ] {
-                                ui.strong(t.get(id));
-                            }
-                            ui.end_row();
-                            for row in &selected {
-                                for cell in row {
-                                    ui.label(cell);
-                                }
-                                ui.end_row();
-                            }
-                        });
-                        ui.horizontal(|ui| {
-                            buttons.0 = ui.button(t.get(texts::ROTATE_LEFT)).clicked();
-                            buttons.1 = ui.button(t.get(texts::ROTATE_RIGHT)).clicked();
-                            buttons.2 = ui.button(t.get(texts::DELETE)).clicked();
-                        });
-                    }
-                    ui.small(t.get(texts::EDIT_HINT));
-                    ui.separator();
                     player_command = players::section(ui, t, &level.players, &mut self.players);
                     ui.separator();
                     ui.heading(t.get(texts::FILES));
@@ -732,16 +763,10 @@ impl Editor {
                     }
                 });
             });
-        let mut actions = match buttons {
-            (true, _, _) => self.rotate_selection(ROTATE_STEP),
-            (_, true, _) => self.rotate_selection(-ROTATE_STEP),
-            (_, _, true) => self.delete_selection(),
-            _ => Vec::new(),
-        };
-        if let Some(command) = player_command {
-            actions.extend(self.execute(command));
+        match player_command {
+            Some(command) => self.execute(command),
+            None => Vec::new(),
         }
-        actions
     }
 
     fn no_level_hint(&self, ui: &mut egui::Ui) {
