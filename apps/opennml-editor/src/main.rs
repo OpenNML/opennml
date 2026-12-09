@@ -7,6 +7,7 @@ mod check_panel;
 mod control;
 mod editor;
 mod frame;
+mod level_view;
 mod palette_panel;
 mod players;
 mod preview;
