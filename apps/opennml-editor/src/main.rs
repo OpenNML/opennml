@@ -10,6 +10,7 @@ mod editor;
 mod frame;
 mod level_view;
 mod palette_panel;
+mod performance;
 mod players;
 mod preview;
 mod properties;
@@ -212,7 +213,7 @@ fn main() -> Result<()> {
         None => opennml_ui::own_texts::language(&vfs),
     };
     let language_tag = view_options(0).language_tag;
-    let mut editor = Editor::new(vfs, Texts { version }, &language_tag);
+    let mut editor = Editor::new(vfs, Texts { version }, &language_tag).with_settings(settings);
     let origin = match (&cli.level, &cli.own) {
         (Some(path), _) => Some(Origin::Original(path.clone())),
         (None, Some(name)) => Some(Origin::Own(name.clone())),

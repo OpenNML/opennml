@@ -83,6 +83,10 @@ pub const NOT_CHANGED: i32 = 99_264;
 pub const MOVE_OBJECTS: i32 = 99_265;
 pub const ROTATE_OBJECTS: i32 = 99_266;
 pub const DELETE_OBJECTS: i32 = 99_267;
+
+// Duplicating: 99 600-99 619.
+pub const DUPLICATE: i32 = 99_600;
+pub const DUPLICATE_OBJECTS: i32 = 99_601;
 pub const PALETTE: i32 = 99_300;
 pub const NO_NATION: i32 = 99_301;
 pub const START_POSITION: i32 = 99_302;
@@ -195,6 +199,7 @@ impl Texts {
             Command::MoveObjects { .. } => MOVE_OBJECTS,
             Command::RotateObjects { .. } => ROTATE_OBJECTS,
             Command::DeleteObjects { .. } => DELETE_OBJECTS,
+            Command::DuplicateObjects { .. } => DUPLICATE_OBJECTS,
             Command::PlaceObject { .. } => PLACE_OBJECT,
             Command::SetStartPosition { .. } => SET_START_POSITION,
             Command::SetObjectProperty { .. } => crate::properties::ids::SET_PROPERTY,
@@ -289,6 +294,7 @@ mod tests {
         for version in [GameVersion::German, GameVersion::English] {
             let players = (NONE..=SET_SEASON_COMMAND).chain(NO_FREE_SLOT..=PLAYERS_HINT);
             for id in (FILE..=DELETE_OBJECTS)
+                .chain(DUPLICATE..=DUPLICATE_OBJECTS)
                 .chain(PALETTE..=NO_PREVIEW)
                 .chain(players)
                 .chain(TEST_PLAY..=FIRST_HUMAN)

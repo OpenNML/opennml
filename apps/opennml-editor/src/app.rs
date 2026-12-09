@@ -126,11 +126,15 @@ impl App {
 
     fn frame(&mut self, event_loop: &ActiveEventLoop) {
         let now = Instant::now();
-        let dt_ms = self
+        let frame_ms = self
             .last_frame
             .replace(now)
-            .map_or(0.0, |last| (now - last).as_secs_f32() * 1000.0)
-            .min(100.0);
+            .map(|last| (now - last).as_secs_f32() * 1000.0);
+        // The performance display sees the real frame time, the views at most 100 ms.
+        if let Some(ms) = frame_ms {
+            self.editor.performance.frames.record(ms);
+        }
+        let dt_ms = frame_ms.map_or(0.0, |ms| ms.min(100.0));
         let now_ms = (now - self.started).as_secs_f64() * 1000.0;
         let (Some(shell), Some(egui)) = (&self.shell, &mut self.egui) else {
             return;

@@ -66,6 +66,7 @@ impl Run {
             ..Default::default()
         };
         self.time += f64::from(FRAME_MS) / 1000.0;
+        editor.performance.frames.record(FRAME_MS);
         let mut passes = Passes::default();
         let test = &mut self.test;
         self.egui.run_input(&self.device, &self.queue, input, |ui| {

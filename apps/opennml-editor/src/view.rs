@@ -320,6 +320,11 @@ impl MapPane {
         }
     }
 
+    /// Number of objects drawn in the last frame (performance display).
+    pub fn drawn_objects(&self) -> usize {
+        self.map.renderer.drawn_object_count()
+    }
+
     /// Rings on the ground around the selected objects (at their drag targets) and, thinner, around the object
     /// under the mouse pointer. `size`: pixels of the map.
     pub fn draw_selection(&self, ctx: &egui::Context, editor: &Editor, size: (u32, u32)) {
@@ -560,6 +565,8 @@ pub fn surface(
 ) -> (Vec<Action>, FrameInput) {
     let selected = !editor.selection.is_empty();
     let mut actions = editor.ui(ui);
+    // What the panels leave of the window: the visible area of the map.
+    let map_area = ui.available_rect_before_wrap();
     let mut input = FrameInput::default();
     if let Some(test) = test {
         if let Some((rect, _)) = editor.test_area {
@@ -573,6 +580,7 @@ pub fn surface(
         actions.extend(pane.pointer(ctx, editor, size));
         pane.draw_selection(ctx, editor, size);
         pane.draw_start_positions(ctx, editor, size);
+        crate::performance::draw(ctx, map_area, editor, pane.drawn_objects());
     }
     (actions, input)
 }
