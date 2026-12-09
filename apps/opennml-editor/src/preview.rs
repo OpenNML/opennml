@@ -1,5 +1,5 @@
-//! Model preview of the palette: the model browser of the viewer ([`BrowserView`]) draws the model of the chosen
-//! type, turning slowly, into a texture that the palette panel shows as an image.
+//! Model preview of the place menu: the model browser of the viewer ([`BrowserView`]) draws the model of a
+//! type, turning slowly, into a texture that the place menu and the toolbar show as an image.
 
 use opennml_rda::Vfs;
 use opennml_render::CAPTURE_FORMAT;
@@ -18,7 +18,7 @@ pub struct ModelPreview {
     browser: Option<BrowserView>,
     view: wgpu::TextureView,
     id: egui::TextureId,
-    /// Model shown, as chosen ([`crate::editor::Editor::chosen_model`]).
+    /// Model shown, as chosen ([`crate::editor::Editor::preview_model`]).
     model: Option<String>,
     /// The browser could load the model.
     loaded: bool,
@@ -56,7 +56,7 @@ impl ModelPreview {
         }
     }
 
-    /// The texture for the palette panel if it shows `model` (the model chosen in the last pass).
+    /// The texture for the place menu if it shows `model` (the model chosen in the last pass).
     pub fn texture_for(&self, model: Option<&str>) -> Option<egui::TextureId> {
         (self.loaded && model.is_some() && self.model.as_deref() == model).then_some(self.id)
     }
