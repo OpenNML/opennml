@@ -26,6 +26,7 @@ pub mod keys_ini;
 pub mod kimodule;
 pub mod ldg;
 pub mod lightdata;
+mod lines;
 pub mod localisation;
 pub mod lvl;
 pub mod messages;

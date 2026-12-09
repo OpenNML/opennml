@@ -1,7 +1,7 @@
 //! Debug UI with egui: object inspector, players and accounts, tick and checksum (key I), plus the
 //! selection box (the selection itself is shown by the ground rings, `markers`). Game-related
 //! indicators stay in the original font (overlay). The rows arise without egui (testable);
-//! [`EguiLayer`] binds egui to window and GPU. The window does not intervene in the simulation; the
+//! `opennml_view::egui_layer::EguiLayer` binds egui to window and GPU. The window does not intervene in the simulation; the
 //! debug button "complete immediately" of the queue sits in the "Economy" window next to "x"
 //! ([`crate::economy_ui`], command `DebugCompleteOrder`).
 
@@ -15,7 +15,6 @@ use opennml_sim::module::gather::{Gather, load, status as gather_status};
 use opennml_sim::module::{MODULE_NAMES, ModuleKind, construct, fight_near};
 use opennml_sim::object::GameObject;
 use opennml_sim::state::{Control, SimState};
-use winit::window::Window;
 
 use opennml_client::game::sim_host::SimHost;
 
@@ -825,185 +824,6 @@ pub fn build(
         });
 }
 
-/// Texture changes of a pass: `upload` for every new or changed texture, the freed ones go to
-/// `free_after_paint` (free them only after painting). Empties the delta: egui checks in the debug build on
-/// dropping that nothing was left unprocessed.
-fn apply_textures(
-    mut delta: egui::TexturesDelta,
-    mut upload: impl FnMut(egui::TextureId, &egui::epaint::ImageDelta),
-    free_after_paint: &mut Vec<egui::TextureId>,
-) {
-    for (id, deltas) in delta.set.drain() {
-        for image in &deltas {
-            upload(id, image);
-        }
-    }
-    free_after_paint.extend(delta.free.drain());
-}
-
-/// egui on window and GPU: input, one pass per frame, painting over the finished frame.
-pub struct EguiLayer {
-    pub ctx: egui::Context,
-    state: egui_winit::State,
-    renderer: egui_wgpu::Renderer,
-    paint: Vec<egui::ClippedPrimitive>,
-    textures_free: Vec<egui::TextureId>,
-}
-
-impl EguiLayer {
-    /// Without animations (expanding and collapsing, fading in): same steps yield same frames.
-    pub fn new(window: &Window, device: &wgpu::Device, format: wgpu::TextureFormat) -> Self {
-        let ctx = egui::Context::default();
-        ctx.all_styles_mut(|style| style.animation_time = 0.0);
-        let state = egui_winit::State::new(
-            ctx.clone(),
-            egui::ViewportId::ROOT,
-            window,
-            Some(window.scale_factor() as f32),
-            None,
-            Some(device.limits().max_texture_dimension_2d as usize),
-        );
-        let renderer =
-            egui_wgpu::Renderer::new(device, format, egui_wgpu::RendererOptions::default());
-        Self {
-            ctx,
-            state,
-            renderer,
-            paint: Vec::new(),
-            textures_free: Vec::new(),
-        }
-    }
-
-    /// Window event to egui; `true` if egui claims it for itself (e.g. a click into the
-    /// window).
-    pub fn on_window_event(&mut self, window: &Window, event: &winit::event::WindowEvent) -> bool {
-        self.state.on_window_event(window, event).consumed
-    }
-
-    /// Screen point (physical pixels) in egui points.
-    fn points(&self, x: f64, y: f64) -> Pos2 {
-        let ppp = self.ctx.pixels_per_point();
-        Pos2::new(x as f32 / ppp, y as f32 / ppp)
-    }
-
-    /// Mouse movement of the control channel to egui (takes effect in the next pass).
-    pub fn pointer_moved(&mut self, x: f64, y: f64) {
-        let pos = self.points(x, y);
-        self.state
-            .egui_input_mut()
-            .events
-            .push(egui::Event::PointerMoved(pos));
-    }
-
-    /// Pointer of the control channel leaves the window.
-    pub fn pointer_gone(&mut self) {
-        self.state
-            .egui_input_mut()
-            .events
-            .push(egui::Event::PointerGone);
-    }
-
-    /// Mouse button of the control channel to egui; `true` if the point lies over an egui window of the
-    /// last pass (then a press belongs to egui, not to the map).
-    pub fn pointer_button(
-        &mut self,
-        x: f64,
-        y: f64,
-        primary: bool,
-        pressed: bool,
-        shift: bool,
-        ctrl: bool,
-    ) -> bool {
-        let pos = self.points(x, y);
-        self.state
-            .egui_input_mut()
-            .events
-            .push(egui::Event::PointerButton {
-                pos,
-                button: if primary {
-                    egui::PointerButton::Primary
-                } else {
-                    egui::PointerButton::Secondary
-                },
-                pressed,
-                modifiers: egui::Modifiers {
-                    shift,
-                    ctrl,
-                    command: ctrl,
-                    ..Default::default()
-                },
-            });
-        self.ctx
-            .layer_id_at(pos)
-            .is_some_and(|l| l.order != egui::Order::Background)
-    }
-
-    /// One pass at time `now_ms` of the virtual clock (instead of the real time of egui-winit): take
-    /// over input, run `build`, queue textures and triangles.
-    pub fn run(
-        &mut self,
-        window: &Window,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        now_ms: f64,
-        mut build: impl FnMut(&egui::Context),
-    ) {
-        let mut input = self.state.take_egui_input(window);
-        input.time = Some(now_ms / 1000.0);
-        let output = self.ctx.run_ui(input, |ui| build(ui.ctx()));
-        self.state
-            .handle_platform_output(window, output.platform_output);
-        let renderer = &mut self.renderer;
-        apply_textures(
-            output.textures_delta,
-            |id, delta| renderer.update_texture(device, queue, id, delta),
-            &mut self.textures_free,
-        );
-        self.paint = self.ctx.tessellate(output.shapes, output.pixels_per_point);
-    }
-
-    /// Paints the last pass over `target` (size in physical pixels).
-    pub fn paint(
-        &mut self,
-        device: &wgpu::Device,
-        queue: &wgpu::Queue,
-        encoder: &mut wgpu::CommandEncoder,
-        target: &wgpu::TextureView,
-        size: (u32, u32),
-    ) {
-        let screen = egui_wgpu::ScreenDescriptor {
-            size_in_pixels: [size.0, size.1],
-            pixels_per_point: self.ctx.pixels_per_point(),
-        };
-        let extra = self
-            .renderer
-            .update_buffers(device, queue, encoder, &self.paint, &screen);
-        if !extra.is_empty() {
-            queue.submit(extra);
-        }
-        let mut pass = encoder
-            .begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("egui"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: target,
-                    depth_slice: None,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Load,
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                ..Default::default()
-            })
-            .forget_lifetime();
-        self.renderer.render(&mut pass, &self.paint, &screen);
-        drop(pass);
-        for id in std::mem::take(&mut self.textures_free) {
-            self.renderer.free_texture(&id);
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1335,38 +1155,6 @@ mod tests {
         });
         assert!(!output.shapes.is_empty());
         output.drop_without_applying_deltas();
-    }
-
-    /// The texture delta is consumed (egui checks in the debug build on dropping that it is empty): first
-    /// upload the font atlas and a loaded texture, after dropping the handle queue the release.
-    #[test]
-    fn apply_textures_consumes_delta() {
-        let ctx = egui::Context::default();
-        let mut handle = None;
-        let output = ctx.run_ui(egui::RawInput::default(), |ui| {
-            ui.label("Rank");
-            handle = Some(ui.ctx().load_texture(
-                "rank",
-                egui::ColorImage::filled([4, 4], Color32::WHITE),
-                egui::TextureOptions::NEAREST,
-            ));
-        });
-        let id = handle.as_ref().unwrap().id();
-        let mut uploaded = Vec::new();
-        let mut free = Vec::new();
-        apply_textures(output.textures_delta, |id, _| uploaded.push(id), &mut free);
-        assert!(uploaded.contains(&egui::TextureId::default()));
-        assert!(uploaded.contains(&id));
-        assert!(free.is_empty());
-
-        drop(handle);
-        let output = ctx.run_ui(egui::RawInput::default(), |ui| {
-            ui.label("Rank");
-        });
-        uploaded.clear();
-        apply_textures(output.textures_delta, |id, _| uploaded.push(id), &mut free);
-        assert!(uploaded.is_empty());
-        assert_eq!(free, vec![id]);
     }
 
     #[test]

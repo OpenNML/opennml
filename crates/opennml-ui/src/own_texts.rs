@@ -1,7 +1,7 @@
 //! Own texts of the reimplementation: IDs from 99 100 on for elements and rows that the original does not have - the
 //! network rows in `LEVELINFO` (the selection field `TURNRASTER` in `LAN3` was dropped), the messages when hosting
 //! from a network savegame, and the messages of the game data check in the lobby and of a failed network start
-//! (re/multiplayer-menus L.18). Placeholders `%s` and `%d` are filled in order when a text is shown ([`fill`]). One
+//! (re/multiplayer-menus L.18). From 99 200 on follow the texts of the editor (`opennml-editor`). Placeholders `%s` and `%d` are filled in order when a text is shown ([`fill`]). One
 //! text per edition (German, English) in `texts/de.txt` and `texts/en.txt`; [`crate::assets::Texts::load`] inserts
 //! the texts of the detected edition into the table (only numbers that the installation does not occupy itself),
 //! afterwards [`crate::assets::Texts::resolve`] resolves them like texts from `localisation.*`. Without a detected
@@ -77,6 +77,8 @@ pub const SAVE_DAMAGED: i32 = 99_128;
 /// Message when a single-player savegame does not fit the game data of this installation (rules, map or map
 /// description missing or different).
 pub const SAVE_MISMATCH: i32 = 99_129;
+/// Name of an own map in the map list for skirmish and multiplayer: `%s` the base name of the level.
+pub const OWN_LEVEL: i32 = 99_130;
 
 /// German texts, one line per text (`<ID>=<text>`).
 const DE: &str = include_str!("../texts/de.txt");
@@ -183,7 +185,20 @@ mod tests {
     #[test]
     fn both_columns_have_the_same_placeholders() {
         let (de, en) = tables();
-        assert_eq!(de.len(), 30);
+        // Counted per range of IDs, so texts added in another range leave these lines alone.
+        let in_range =
+            |range: std::ops::Range<i32>| de.iter().filter(|(id, _)| range.contains(id)).count();
+        assert_eq!(in_range(99_100..99_200), 31, "game");
+        assert_eq!(in_range(99_200..99_300), 68, "editor");
+        assert_eq!(in_range(99_300..99_350), 10, "editor: palette");
+        assert_eq!(in_range(99_350..99_400), 17, "editor: properties");
+        assert_eq!(
+            in_range(99_400..99_450),
+            28,
+            "editor: players and level defaults"
+        );
+        assert_eq!(in_range(99_480..99_530), 15, "editor: test play");
+        assert_eq!(in_range(99_530..99_600), 18, "editor: check");
         assert_eq!(en.len(), de.len());
         for (&(id, de), &(en_id, en)) in de.iter().zip(en) {
             assert_eq!(id, en_id, "same order");

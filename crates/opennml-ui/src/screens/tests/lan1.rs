@@ -633,14 +633,22 @@ fn own_texts_resolve_per_edition() {
             "[CENTER]Der Spielstand passt nicht zu den Spieldaten dieser Installation.",
             "[CENTER]The saved game does not match the game data of this installation.",
         ),
+        (
+            own_texts::OWN_LEVEL,
+            99_130,
+            "%s (eigenes Level)",
+            "%s (own level)",
+        ),
     ];
     for (id, number, de, en) in data {
         assert_eq!(id, number);
         assert_eq!(own_texts::text(id, German), Some(de));
         assert_eq!(own_texts::text(id, English), Some(en));
     }
-    assert_eq!(own_texts::text(99_130, German), None);
-    assert_eq!(own_texts::all(English).count(), 30);
+    assert_eq!(own_texts::text(99_131, German), None);
+    // The editor's texts follow from 99 200 on.
+    let game_texts = own_texts::all(English).filter(|&(id, _)| id < 99_200);
+    assert_eq!(game_texts.count(), 31);
 
     let mut texts = Texts::from_entries(&[(99_101, "Own")]);
     texts.add_own_texts(English);

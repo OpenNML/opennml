@@ -2,13 +2,11 @@
 //! camera.
 
 mod app;
-mod browser;
 mod combat_overlay;
 mod config;
 mod debug_ui;
 mod dialogs;
 mod economy_ui;
-mod effect_browser;
 mod hud_view;
 mod ki_ui;
 #[cfg(test)]
@@ -30,20 +28,22 @@ use opennml_client::control::{self, ControlEvent};
 use opennml_client::settings::settings_path_for;
 use opennml_client::window::WindowMode;
 use opennml_control::parse_control_addr;
-use opennml_rda::{Vfs, find_game_dir, read_remembered, remembered_file};
+use opennml_rda::{
+    USER_LEVELS_DIR, Vfs, find_game_dir, read_remembered, remembered_file, user_dir,
+};
 use opennml_render::{BackendChoice, CAPTURE_FORMAT, headless_device, render_to_image};
 use winit::event_loop::{ControlFlow, EventLoop};
 
-use crate::browser::{BrowserView, find_model, model_paths};
 use crate::config::{
     AspectSetting, Config, LightSetting, MAX_GAME_SPEED, MAX_PARTICLES_QUALITY, MAX_SHADOW_QUALITY,
     MAX_TERRAIN_QUALITY, MAX_VOLUME, Overrides, WeatherSetting, match_setup,
 };
 use crate::dialogs::DialogBrowser;
-use opennml_client::game::map::MapView;
 use opennml_client::game::overlay::{
     OverlayInfo, browser_lines, effect_line, environment_line, overlay_lines, shadow_line,
 };
+use opennml_view::browser::{BrowserView, find_model, model_paths};
+use opennml_view::map::MapView;
 
 #[derive(Parser)]
 #[command(name = "opennml-viewer", about = "Viewer for No Man's Land")]
@@ -533,8 +533,12 @@ fn main() -> Result<()> {
             .and_then(read_remembered),
     )?
     .path;
-    let vfs = Vfs::open_game_dir(&game_dir)
+    let mut vfs = Vfs::open_game_dir(&game_dir)
         .with_context(|| format!("opening archives in {}", game_dir.display()))?;
+    // Own levels (`userlevels:/<name>/<name>.lvl`): `levels` in the user folder, as in OpenNML; only read.
+    if let Some(user) = user_dir(cli.settings.as_deref(), false) {
+        vfs.mount_user_levels(user.join(USER_LEVELS_DIR));
+    }
     // Blood switch of the localisation (`BloodModeEnabled`, O-392): once per program, `bloodmode` toggles it.
     opennml_client::game::blood::init_from_localisation(&vfs, &config.language_tag);
     // `--mission`: level from campaign.ini; unknown names are an error before window and GPU.

@@ -1309,6 +1309,39 @@ impl MapView {
             .set_level_shadows(device, queue, vfs, &mut self.models, &self.scene, quality);
     }
 
+    /// Map without a simulation (editor): takes over the objects of `scene`, the same level after an edit of its
+    /// objects. The `.wld`, placed objects and start points of the scene replace the current ones; models, shadows
+    /// and the effects of the objects are built anew. Terrain, light, weather and camera stay.
+    pub fn replace_level_objects(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        vfs: &Vfs,
+        scene: LevelScene,
+    ) {
+        debug_assert!(
+            self.sim.is_none(),
+            "objects of a match come from its simulation"
+        );
+        self.scene.world = scene.world;
+        self.scene.objects = scene.objects;
+        self.scene.start_points = scene.start_points;
+        self.renderer
+            .set_objects(vfs, &self.scene, &mut self.models);
+        self.renderer.set_level_shadows(
+            device,
+            queue,
+            vfs,
+            &mut self.models,
+            &self.scene,
+            self.shadow_quality,
+        );
+        self.entry_of = entry_index(&self.renderer);
+        self.object_of = sim_index(&self.scene.objects);
+        self.sim_starts = vec![None; self.renderer.entries().len()];
+        self.set_particles_quality(vfs, self.particles_quality);
+    }
+
     /// Sets `ParticlesQuality` and recreates the effects as if the map were reloaded
     /// (ambient effects from 1, permanent effects from 2); game time and randomness of the effects keep running.
     pub fn set_particles_quality(&mut self, vfs: &Vfs, quality: u8) {

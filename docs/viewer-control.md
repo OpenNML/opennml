@@ -38,6 +38,8 @@ Without `--control` the viewer behaves as before (the clock then always runs in 
   switches `--control 127.0.0.1:0`, `--paused`, `--mute`). It does not build: if the exe is missing, the message
   names `cargo build --release -p opennml-game`. `viewer_state`, `viewer_input` and `viewer_time` then return the state of
   the UI; `viewer_attach` always assumes the viewer (`hello` does not distinguish the programs).
+- The level editor `opennml-editor` has a control channel of its own with the commands `editor_*` (see "Editor
+  (`editor_*`)"); the MCP server starts it with `editor_start` and attaches to it with `editor_attach`.
 
 ## Protocol
 
@@ -51,7 +53,7 @@ the main thread. Request lines are at most 1 MiB long.
 
 | Command | Parameters | Result |
 |---|---|---|
-| `hello` | - | `{"protocol": 51, "pid", "backend", "adapter"}` (backend/adapter `null` as long as the GPU is not ready) |
+| `hello` | - | `{"protocol": 52, "pid", "backend", "adapter"}` (backend/adapter `null` as long as the GPU is not ready) |
 | `key` | `code` (winit spelling, e.g. `ArrowUp`, `KeyB`, `F11`), `action`: `down`/`up`/`tap`, optional `repeat` (only with `down`: that many further press events as automatic repeat; otherwise the error `repeat only with down`) | `null` |
 | `mouse_move` | `x`, `y` (window pixels) | `null` |
 | `mouse_leave` | - | `null` |
@@ -2509,6 +2511,121 @@ the last frame (on the map including debug window, selection marks and frames of
 window in the last size other than 0. `rgba_hash` is FNV-1a (64 bit) over the RGBA pixels of the full image: equal
 checksum = pixel-identical. `max_size` shrinks only the PNG (longest side).
 
+## Editor (`editor_*`)
+
+The level editor `opennml-editor` takes part in the control channel with the same protocol:
+
+    opennml-editor --control 127.0.0.1:0 [--level <path> | --own <name>] [--settings <file>] [--mute]
+
+As in the viewer, the port is bound before the window opens and the log line `Steuerkanal: 127.0.0.1:<PORT>` names
+it; `--control` together with `--screenshot` or `--script` is an error. The agent works live in the running editor:
+every command goes through the same methods as the surface. A change made over the channel is one step of the same
+history (Ctrl+Z in the window undoes it, `editor_undo` undoes a change made by hand), and the map, the panels and the
+title (`*` for unsaved changes) show it at once. The editor has no virtual clock: `pause`, `resume`, `step` and the
+input commands are not available there.
+
+The editor understands `hello`, `state` (like `editor_query` `editor`), `screenshot` (the window as it shows now, map,
+panels and dialogs, after two frames so that the panels show the last change; `overlay` and `pointer` are ignored),
+`quit` (ends the editor without asking, also with unsaved changes) and these commands:
+
+| Command | Parameters | Result |
+|---|---|---|
+| `editor_open` | `level` (game path of an original `.lvl`) or `own` (base name of an own level), `discard` (default `false`) | the document (below); with unsaved changes an error unless `discard` is `true`. Closes the dialogs of the surface |
+| `editor_query` | `query`: object with `kind` and the parameters of the kind (below) | the answer of the kind |
+| `editor_command` | `command`: a document command in its JSON form (below) | the document plus `changed`: the objects the command names and the object it created, as `objects` gives them (deleted ones are missing) |
+| `editor_undo` / `editor_redo` | - | the document; the error `nothing to undo` / `nothing to redo` |
+| `editor_save` | `name` (optional) | with `name` saved as own level `name` into the user levels folder, without it an own level under its name (an original level: error, it needs a name); the document plus `folder` |
+| `editor_close` | - | like the close button of the window: without unsaved changes the editor quits, otherwise it shows the warning about unsaved changes. `{"quit", ...}` plus the fields of `editor_query` `editor` |
+| `editor_dialog` | `answer`: `save`/`discard`/`cancel` | answers the warning: `save` saves (an original level opens "Save level as") and quits, `discard` quits without saving, `cancel` closes the warning; `cancel` also closes the dialogs "Open level" and "Save level as". Result like `editor_close`; error if no warning is open |
+| `editor_test_start` | `slot` (optional, 0-7), `paused` (default `false`) | starts a test play of the working state (below); `slot` is the player's slot, without it the first human player of the level. The window runs the match in real time; with `paused` it waits at step 0, so that `editor_test_step` counts from there. Result: the report. Error if one runs already, the check of the level reports errors (`check` below) or the match cannot start |
+| `editor_test_step` | `steps` (1-20000) | runs the test play exactly `steps` simulation steps without input, also while it is paused (one frame of 50 ms game time per step); the speed of the panel stays. Result: the report |
+| `editor_test_report` | - | the report of the running test play, `{"running": false}` without one |
+| `editor_test_set` | `paused`, `speed` (0-19), `fog_off`, `slot` (0-7) - at least one | settings as in the panel of the test play: pause of the game, game speed, fog of war off, the slot played (an occupied slot: view, selection and commands; its control stays). Result: the report |
+| `editor_test_end` | - | ends the test play; the editor shows the working state again, unchanged. `{"running": false, "steps", "document"}` |
+
+Errors name the cause; commands that need a level answer `no level open (editor_open first)` without one.
+
+**Test play.** The file set of the working state goes into the memory layer of a copy of the VFS under the path of the
+level, and the match starts from there the same way as a match from a file (level loader, rules, setup, match): the
+document is not saved and not changed. A map (no level script, or one without victory or defeat) plays in free play
+(game type 0) without its level script: the lobby has the active slots in order, each its own team; the player's slot
+is human, AI opponents of the level (`kind` 1) are computers, every other slot is human without anyone playing it. A
+scenario (level script with victory or defeat) plays like a campaign level (game type -1) with its level script and the
+AI; the player's slot is human, the others keep the type of the `.lvl`. Seed 0, game speed 10 at the start. The match
+runs embedded in the editor window with the game UI (bar, minimap, info windows); `screenshot` shows it. While a test
+play runs, `editor_open`, `editor_command`, `editor_undo` and `editor_redo` are refused (`a test play is running: end
+it first (editor_test_end)`).
+
+The report: `level`, `kind` (`map`/`scenario`), `slot`, `paused`, `speed`, `fog_off`, `steps`, `checksum` (16 hex
+digits, the checksum of the last step), `script` (`{"level", "dialog"}`: level script and dialog running), `players`
+(occupied slots: `slot`, `name`, `control` `Human`/`Ai`/`Passive`, `result` 0 playing, 1 lost, 2 won, `gold`, `wood`,
+`food`) and `sim` (the section `sim` of the state snapshot). `editor_query` `editor` has `test_play` (`{"slot", "steps",
+"paused"}` or `null`).
+
+**Document** (result of `editor_open`, `editor_command`, `editor_undo`, `editor_redo`, `editor_save` and of
+`editor_query` `document`): `name` (base name), `origin` (`{"original": <path>}` or `{"own": <name>}`), `lvl_path` (path
+in the VFS), `modified`, `undo` and `redo` (the next command in its JSON form or `null`), `objects` and `players`
+(counts), `files` (`{"name", "size"}` per file of the file set), `user_levels_dir`.
+
+**Query kinds** (`editor_query`, field `kind`; an unknown kind or field is an error that names the known ones):
+
+| `kind` | Parameters | Answer |
+|---|---|---|
+| `editor` | - | `title`, `level` (base name or `null`), `dialog` (`open`, `save_as`, `unsaved` or `null`), `status` (status line), `selection` (object ids), `free_camera`, `camera_target` (`[x, y, z]`, the point the game camera looks at, world coordinates; `null` without a map), `test_play` (`{"slot", "steps", "paused"}` of a running test play or `null`) |
+| `document` | - | the document (above) |
+| `objects` | `ids`, `guid`, `area` (`[x0, z0, x1, z1]`, world coordinates, inclusive), `limit` - all optional | `{"total", "objects"}`: the objects found in file order (`total` before `limit`), per object `id`, `guid`, `type_name`, `position` `[x, y, z]`, `rotation_y` (radians), `owner` (slot 0-7, 8 neutral, `null`), `script_name` |
+| `players` | - | the players of the level in file order: `slot`, `name` (as stored, a text ID is not resolved), `nation`, `kind` (0 human, 1 AI, 2 passive AI), `resources` (`{"wood", "food", "gold"}`, `null` = no own entry), `start_position` (`[x, y, z]` or `null`) |
+| `level_defaults` | - | `resources` (default starting resources of the level, as with `players`) and `season` (`summer_day`, `summer_night`, `winter_day`, `winter_night` or `null`) |
+| `palette` | `nation` (abbreviation, `none` = types without nation), `category` (prefix), `name` (part, any case), `entry` (`object`, `start_position`, `ambient`), `limit` - all optional | `{"total", "entries"}`: the types that can be placed in palette order (nation, category, name), per type `guid`, `name`, `kind`, `nation`, `category`, `neutral`, `model`, `on_water`, `default_rotation_y`, `random_rotation` |
+| `catalog` | `guid` (object type) | the property catalog of the type: `guid`, `config_file`, `properties` with `guid`, `label`, `kind` (`{"type": "slider", "min", "max"}` or `{"type": "dropdown", "options"}`) and `default` |
+| `properties` | `id` (object) | the properties of the object: per property `guid`, `label`, `kind` (`null` for an entry the catalog does not know), `default`, `value` (`null` = the default applies) |
+| `check` | - | the check of the working state (below), run anew: `errors`, `warnings` (counts) and `findings`, errors first, per finding `severity` (`error`/`warning`), `kind`, `text_id`, `args` (the values in the text), `object` (id or `null`), `slot` (or `null`) and `message` (the text in the language of the editor) |
+
+**Check.** Errors are what the game would reject: the file set goes through the memory layer into the level loader,
+the rules and the start of the match a test play starts (`level_rejected`, `match_rejected`, with the cause), a slot
+taken by several players (`duplicate_slot`) and a slot without start position (`no_start_position`; a level with a
+level script and no start position at all needs none: it starts its players through placed objects and the script,
+as the campaign missions do). Warnings: an object outside the map (`outside_map`, the game does not create it), a type
+the game does not create (`unknown_type`, no entry in `property.ini`), the name of a deleted object that a script of
+the level uses (`deleted_script_name`, deleted since the level was opened) and an object owned by a slot without
+player (`owner_without_player`). Errors block the test play (`editor_test_start` answers with the error `the check of
+the level reports N error(s): ...`), not saving. The surface shows the same check in the panel "Check" (F7), a click
+on a finding selects its object or opens its slot.
+
+**Document commands** (`editor_command`, field `op`; an unknown `op` is an error that names the known ones). They are
+the commands of the editor document, in the JSON form the document defines; the control channel passes them through
+unchanged, so a new command of the document is available without a change of the protocol. Ids are the object ids of
+the open document (`objects`): numbered in file order when the level is opened, stable through edits, undo and redo.
+
+| `op` | Fields | Effect |
+|---|---|---|
+| `move_objects` | `objects`: `[{"id", "x", "z"}]` | moves the objects to the ground positions; the height follows the terrain (types standing on the water: not below the water level) |
+| `rotate_objects` | `objects`: `[{"id", "rotation_y"}]` | sets the rotation about the vertical axis (radians); rotation about X and Z and the scale stay |
+| `delete_objects` | `objects`: `[id, ...]` | deletes the objects |
+| `place_object` | `guid` (a type of `palette`, not 4200), `x`, `z`, `rotation_y`, `owner` (slot 0-7, 8 neutral) | places a new object; `changed` names it with its new id |
+| `set_start_position` | `slot` (0-7), `x`, `z` | moves the start position of the slot or places one; a slot never gets a second one |
+| `set_object_property` | `objects`, `property` (`guid` of the catalog), `value` (text: a number in the range or the text of an option) | sets the property |
+| `reset_object_property` | `objects`, `property` | back to the default of the type |
+| `set_owner` | `objects`, `owner` (0-7, 8 neutral) | sets the owner (not for start positions) |
+| `add_player` | `slot` (free, 0-7), `name`, `nation` (`WID`, `PRI`, `SPA`, `SID`, `ENG`, `PAT`), `kind` (0 human, 1 AI, 2 passive AI) | adds a player |
+| `remove_player` | `slot` | removes the player and all objects it owns (not the last player) |
+| `set_player` | `slot`, optional `name`, `nation`, `kind` | changes the player |
+| `set_start_resource` | `slot`, `resource` (`wood`, `food`, `gold`), `amount` | starting resource of the player |
+| `set_level_resource` | `resource`, `amount` | default starting resource of the level |
+| `set_season` | `season` (`summer_day`, `summer_night`, `winter_day`, `winter_night`) | season and time of day |
+
+A command that names several objects is one step of the history. A command that fails (unknown id, an id named twice,
+a value that is not a finite number) changes nothing.
+
+Example:
+
+    {"id": 1, "cmd": "editor_open", "level": "data/levels/multiplayer/[2players]-tintebariver.lvl"}
+    {"id": 2, "cmd": "editor_query", "query": {"kind": "objects", "guid": 4200}}
+    {"id": 2, "ok": {"total": 2, "objects": [{"id": 668, "guid": 4200, "type_name": "4200_startpoint", "position": [2035.42, 1.0, 2675.3], "rotation_y": 0.0, "owner": 0, "script_name": null}, ...]}}
+    {"id": 3, "cmd": "editor_command", "command": {"op": "move_objects", "objects": [{"id": 668, "x": 2200.0, "z": 2675.0}]}}
+    {"id": 4, "cmd": "editor_save", "name": "My_River"}
+    {"id": 5, "cmd": "editor_close"}
+
 ## MCP server `opennml-viewer-mcp`
 
 stdio server; manages at most one viewer. It finds the repo root through `NML_REPO` or the path of its exe
@@ -2532,6 +2649,20 @@ stdio server; manages at most one viewer. It finds the repo root through `NML_RE
 | `viewer_ki` | `action`: `state` (+ `slot`, `values`)/`query` (+ `slot`, `code`, `words`, `sight`)/`start` (+ `slot`, `module`, `args`, `sync`)/`pause` (+ `paused`)/`step` (+ `slot`, `passes`) | commands `ki_state`/`ki_query`/`ki_command` (protocol 26, "AI match"): `state` = AI state, `query` = request field and direct changes, `start`/`pause`/`step` = `{"step"}` (takes effect at the next tick); missing required fields and limits: error, nothing sent; fields of other actions are silently ignored (the raw control channel reports them as errors) |
 | `viewer_script` | `action`: `state` (+ `block_container`, `block_index`, `names`)/`log` (+ `steps`)/`events` (+ `steps`)/`skip_dialog`/`start` (+ `mission`, `difficulty`, `profile`, `paused`) | commands `script_state`/`script_events`/`script_command` (protocols 28, 32, 33; "Presentation (protocol 33)"); `log` returns only the block log; `start` ends a running viewer and restarts it with `--mission`, muted, in a window |
 | `viewer_log` | `lines` (default 50) | last lines of stderr of the started viewer (2,000 kept) |
+| `editor_start` | `level` or `own`, `args` (list, e.g. `--settings <file>`, `--language en`), `profile` | starts `target/<profile>/opennml-editor` `--control 127.0.0.1:0 --mute [--level <path> \| --own <name>] --window-mode windowed <args>` (no `--paused`: the editor has no clock) and connects; does not build (message with `cargo build --release -p opennml-editor`). End it with `viewer_stop`, its log with `viewer_log`; `viewer_state` answers with `editor_query` `editor` |
+| `editor_attach` | `port` | connects to a running editor (`--control`) |
+| `editor_open` | `level` or `own`, `discard` | `editor_open`; result: the document |
+| `editor_query` | `query` (object with `kind`) | `editor_query`; the kinds `objects` and `palette` get `limit: 200` unless the agent gives a limit; other kinds pass through unchanged |
+| `editor_command` | `command` (object with `op`) | `editor_command`, passed through unchanged |
+| `editor_undo` / `editor_redo` | - | `editor_undo` / `editor_redo` |
+| `editor_save` | `name` (optional) | `editor_save` |
+| `editor_screenshot` | `max_size` (default 1280, `0` = full size) | `screenshot` of the editor window as image content, plus size and checksum |
+| `editor_close` | `answer` (optional: `save`/`discard`/`cancel`) | without `answer` `editor_close`, with `answer` `editor_dialog` |
+| `editor_test_start` | `slot` (optional), `paused` (default `false`) | `editor_test_start` |
+| `editor_test_step` | `steps` | `editor_test_step` |
+| `editor_test_report` | - | `editor_test_report` |
+| `editor_test_set` | `paused`, `speed`, `fog_off`, `slot` (optional) | `editor_test_set` |
+| `editor_test_end` | - | `editor_test_end` |
 
 If the viewer ends, all tools except `viewer_start` and `viewer_log` report "Viewer is not running (...)" with the last
 log lines ("Last log lines:").

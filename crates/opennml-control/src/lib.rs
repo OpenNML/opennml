@@ -5,6 +5,7 @@
 mod addr;
 pub mod base64;
 mod codec;
+mod editor;
 mod keys;
 mod protocol;
 mod sim;
@@ -15,6 +16,7 @@ pub use addr::parse_control_addr;
 pub use codec::{
     LineRead, MAX_REQUEST_LINE, MAX_RESPONSE_LINE, parse_request, read_line, write_line,
 };
+pub use editor::{EditorAnswer, MAX_TEST_SPEED, MAX_TEST_STEPS};
 pub use keys::{KEY_NAMES, UnknownKey, check_key};
 pub use protocol::MAX_KI_QUERY_WORDS;
 pub use protocol::{

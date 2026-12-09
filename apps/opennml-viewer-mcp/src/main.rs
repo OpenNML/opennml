@@ -1,11 +1,13 @@
 //! MCP server for the `opennml-viewer` (stdio): starts the viewer with a control channel or attaches
 //! to a running one and exposes input, clock, state, screenshot and window as tools
-//! (`docs/viewer-control.md`).
+//! (`docs/viewer-control.md`). Likewise the game (`opennml-game`) and the level editor (`opennml-editor`, tools
+//! `editor_*`).
 
 mod connection;
 mod launch;
 mod session;
 mod tools;
+mod tools_editor;
 mod tools_ki;
 mod tools_script;
 mod tools_ui;

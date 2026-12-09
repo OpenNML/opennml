@@ -64,7 +64,8 @@ zugelassen werden soll. Das Programm nutzt TCP-Port 2302 und UDP-Port 2303.
 Wo OpenNML seine Dateien ablegt
 -------------------------------
 
-Einstellungen, Profile, Spielstände und die Protokolldatei liegen in
+Einstellungen, Profile, Spielstände, eigene Level und die Protokolldatei
+liegen in
 
   %LOCALAPPDATA%\OpenNML\
 
@@ -89,12 +90,56 @@ Ab Version 1.0.0 bleiben Ihre Spielstände ladbar:
 - Eine ältere Version kann keinen Spielstand einer neueren Version laden.
 
 
+Level-Editor (Vorschau)
+-----------------------
+
+opennml-editor.exe ist der Level-Editor von OpenNML. Er ist eine Vorschau: Er
+ist noch nicht fertig und kann sich in späteren Versionen ändern.
+
+Wozu er dient: Sie öffnen ein Level des Originalspiels, eine
+Mehrspielerkarte oder eine Kampagnenmission, als Vorlage und speichern Ihre
+Änderungen als eigenes Level. Sie setzen, verschieben, drehen und löschen
+Objekte, setzen die Startpositionen und bearbeiten die Spieler und ihre
+Startressourcen. Der Editor findet die Originalinstallation wie {exe}, fragt
+aber nicht nach dem Ordner; findet er sie nicht, starten Sie zuerst einmal
+{exe}.
+
+Eigene Level: Der Editor speichert jedes eigene Level in einem eigenen
+Ordner,
+
+  %LOCALAPPDATA%\OpenNML\levels\<Name>\
+
+Der Name darf die Buchstaben A-Z, Ziffern, - und _ enthalten. Ein
+Originallevel wird nie überschrieben: Beim ersten Speichern geben Sie ihm
+einen neuen Namen. Eigene Level ohne Skript, das über Sieg oder Niederlage
+entscheidet, erscheinen in {exe} in der Kartenliste für Skirmish und
+Mehrspieler, gekennzeichnet als eigenes Level. Für ein Netzwerkspiel braucht
+jeder Mitspieler das Level unter demselben Namen in diesem Ordner.
+
+Probespielen: Das Menü Probespielen (oder F5) spielt das Level so, wie es im
+Editor ist, ohne vorher zu speichern. Das Spiel läuft im Fenster des Editors
+mit der Originaloberfläche des Spiels. Sie wählen den Spielerplatz, den Sie
+spielen; die übrigen Plätze spielen nach ihrem Typ (KI oder passiv). Eine
+Karte läuft wie eine Partie aus der Kartenliste, eine Mission führt ihr
+Levelskript aus. Während der Probe können Sie pausieren, das Tempo ändern,
+den Nebel ausschalten und auf einen anderen Platz wechseln. Beenden Sie die
+Probe, kehren Sie in den Editor zurück, und das Level bleibt, wie es war.
+Das Probespielen startet nicht, solange die Prüfung des Levels Fehler meldet.
+
+Prüfung: F7 (auch im Menü Probespielen) prüft das Level und listet Fehler
+und Warnungen; ein Klick auf einen Befund zeigt das Objekt oder den
+Spielerplatz. Fehler sind, was das Spiel ablehnen würde, etwa ein
+Spielerplatz ohne Startposition; sie sperren das Probespielen, nicht aber
+das Speichern. Warnungen zeigen, was das Spiel weglässt, etwa ein Objekt
+außerhalb der Karte.
+
+
 Entfernen
 ---------
 
 Löschen Sie den Ordner, in den Sie die ZIP-Datei entpackt haben, und den
-Ordner %LOCALAPPDATA%\OpenNML\, wenn Sie Einstellungen und Spielstände nicht
-mehr brauchen. Die Originalinstallation bleibt unberührt.
+Ordner %LOCALAPPDATA%\OpenNML\, wenn Sie Einstellungen, Spielstände und
+eigene Level nicht mehr brauchen. Die Originalinstallation bleibt unberührt.
 
 
 Rechtliches

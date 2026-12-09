@@ -19,7 +19,8 @@ checksum = "sha256"
 msvc-crt-static = true
 # Do not pick up README, LICENSE or CHANGELOG files on its own: the archive gets the files below
 auto-includes = false
-# Readme, changelog and license files from `opennml-release files`, and the PDB of the shipped binary
+# Readme, changelog and license files from `opennml-release files`, the PDB of the shipped binary, and the editor
+# (exe and PDB) from `opennml-release build`
 include = [
     "target/release-files/README.txt",
     "target/release-files/LIESMICH.txt",
@@ -27,8 +28,10 @@ include = [
     "target/release-files/CHANGELOG.txt",
     "target/release-files/licenses",
     "target/x86_64-pc-windows-msvc/dist/OpenNML.pdb",
+    "target/x86_64-pc-windows-msvc/dist/opennml-editor.exe",
+    "target/x86_64-pc-windows-msvc/dist/opennml_editor.pdb",
 ]
-# Steps before the build: install cargo-about and generate the files above
+# Steps before the build: install cargo-about, generate the files above and build the editor
 github-build-setup = "../build-setup.yml"
 # Checks the archive before the release is created
 global-artifacts-jobs = ["./check-release"]

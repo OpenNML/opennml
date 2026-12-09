@@ -114,8 +114,20 @@ impl Run {
         saves: Option<std::path::PathBuf>,
         adjust: impl FnOnce(&mut EngineConfig),
     ) -> Option<Run> {
+        Run::corpus_prepared(base, saves, adjust, |_| {})
+    }
+
+    /// Like [`Run::corpus_in`], the installation changed by `prepare` before the start of the menu (e.g. a mounted
+    /// user levels folder, which the map catalog reads at the start).
+    pub(super) fn corpus_prepared(
+        base: MenuOptions,
+        saves: Option<std::path::PathBuf>,
+        adjust: impl FnOnce(&mut EngineConfig),
+        prepare: impl FnOnce(&mut Vfs),
+    ) -> Option<Run> {
         let dir = opennml_rda::testutil::corpus_game_dir()?;
-        let vfs = Vfs::open_game_dir(&dir).unwrap();
+        let mut vfs = Vfs::open_game_dir(&dir).unwrap();
+        prepare(&mut vfs);
         let tmp = tempfile::tempdir().unwrap();
         let files = FsSaveFiles {
             dir: saves.unwrap_or_else(|| tmp.path().join("savegame")),
@@ -481,12 +493,12 @@ fn paused_game_takes_no_commands() {
         press(MouseButton::Left, false),
         InputEvent::Wheel { up: true },
         InputEvent::Key {
-            code: winit::keyboard::KeyCode::ArrowUp,
+            code: crate::keys::KeyCode::ArrowUp,
             pressed: true,
             repeat: false,
         },
         InputEvent::Key {
-            code: winit::keyboard::KeyCode::ArrowUp,
+            code: crate::keys::KeyCode::ArrowUp,
             pressed: false,
             repeat: false,
         },
@@ -2161,7 +2173,7 @@ fn f1_and_f4_blocked_under_the_lock_but_escape_opens_the_menu() {
     use crate::game::input::CameraKeys;
     use crate::game::input_gate::InputGate;
     use crate::game_session::{Pointer, frame_input};
-    use winit::keyboard::KeyCode;
+    use crate::keys::KeyCode;
     let gate = InputGate {
         ui_locked: true,
         ..InputGate::default()
@@ -2308,13 +2320,13 @@ fn profile_var_updates_the_current_profile() {
 
 impl Run {
     /// Key via the path of the window to the menu host (`MenuHost::on_key`): press, also as auto-repeat.
-    fn press(&mut self, code: winit::keyboard::KeyCode) {
+    fn press(&mut self, code: crate::keys::KeyCode) {
         self.host
             .on_key(code, vk_of_german(code), true, None, S1024, self.now);
     }
 
     /// Key released (the table follows at the beginning of the next round).
-    fn release(&mut self, code: winit::keyboard::KeyCode) {
+    fn release(&mut self, code: crate::keys::KeyCode) {
         self.host
             .on_key(code, vk_of_german(code), false, None, S1024, self.now);
     }
@@ -2389,7 +2401,7 @@ fn lock_blocks_keys_ini_but_not_bindings_or_escape() {
 // QUIRK O-116, O-301: kept
 #[test]
 fn mouse_button_in_the_chord_blocks_every_shortcut() {
-    use winit::keyboard::KeyCode as K;
+    use crate::keys::KeyCode as K;
     let Some(mut r) = Run::corpus() else {
         return;
     };
@@ -2436,7 +2448,7 @@ fn mouse_button_in_the_chord_blocks_every_shortcut() {
 // QUIRK O-300: kept
 #[test]
 fn every_repeat_is_an_event() {
-    use winit::keyboard::KeyCode as K;
+    use crate::keys::KeyCode as K;
     let Some(mut r) = Run::corpus() else {
         return;
     };
@@ -2470,8 +2482,8 @@ fn every_repeat_is_an_event() {
 // QUIRK O-300: kept
 #[test]
 fn held_key_stops_repeating_after_focus_loss() {
+    use crate::keys::KeyCode as K;
     use HotkeyCommand as C;
-    use winit::keyboard::KeyCode as K;
     let Some(mut r) = Run::corpus() else {
         return;
     };
@@ -2549,7 +2561,7 @@ fn snapshot_in_the_chord_requests_a_hardcopy() {
         !r.flow.take_hardcopy(),
         "O-326: the second key clears the request"
     );
-    r.release(winit::keyboard::KeyCode::PrintScreen);
+    r.release(crate::keys::KeyCode::PrintScreen);
     r.frame();
     assert!(r.flow.take_hardcopy(), "print key only released");
     r.view.sim_mut().unwrap().state.script.mission.ui_locked = true;
@@ -3013,7 +3025,7 @@ fn quick_save_and_load_keep_the_replay() {
 
 impl Run {
     /// Tap and release a key, one frame each (the flow evaluates it in the frame).
-    fn tap(&mut self, code: winit::keyboard::KeyCode) {
+    fn tap(&mut self, code: crate::keys::KeyCode) {
         self.press(code);
         self.frame();
         self.release(code);
@@ -3038,8 +3050,8 @@ impl Run {
 // QUIRK O-153: deviation
 #[test]
 fn speed_keys_in_cinemascope_keep_the_memory() {
+    use crate::keys::KeyCode as K;
     use opennml_sim::script::Presentation::Cinemascope;
-    use winit::keyboard::KeyCode as K;
     let Some(mut r) = Run::corpus() else {
         return;
     };
@@ -3074,7 +3086,7 @@ fn speed_keys_in_cinemascope_keep_the_memory() {
 // QUIRK O-319: kept
 #[test]
 fn speed_key_works_in_pause_and_with_the_game_menu_open() {
-    use winit::keyboard::KeyCode as K;
+    use crate::keys::KeyCode as K;
     let Some(mut r) = Run::corpus() else {
         return;
     };

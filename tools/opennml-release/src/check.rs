@@ -90,7 +90,7 @@ fn check_encoding<'a>(name: &str, text: &'a [u8], findings: &mut Vec<String>) ->
     Some(text)
 }
 
-/// Checks a readme: encoding, and that it names the version and the exe.
+/// Checks a readme: encoding, and that it names the version, the exe and every companion.
 fn check_text(name: &str, text: &[u8], release: &Release, findings: &mut Vec<String>) {
     let Some(text) = check_encoding(name, text, findings) else {
         return;
@@ -101,8 +101,11 @@ fn check_text(name: &str, text: &[u8], release: &Release, findings: &mut Vec<Str
             release.version
         ));
     }
-    if !text.contains(&release.exe) {
-        findings.push(format!("{name}: does not mention {}", release.exe));
+    let companions = release.companions.iter().map(|c| &c.exe);
+    for exe in std::iter::once(&release.exe).chain(companions) {
+        if !text.contains(exe.as_str()) {
+            findings.push(format!("{name}: does not mention {exe}"));
+        }
     }
 }
 
@@ -132,6 +135,45 @@ pub fn version_line_problem(exe: &[u8], version: &str, allow_dev_version: bool) 
     None
 }
 
+/// Checks an exe of the folder: a 64-bit GUI program that imports only allowed system DLLs, and with `version`
+/// (version, `allow_dev_version`) its version line ([`version_line_problem`]).
+fn check_exe(dir: &Path, exe: &str, version: Option<(&str, bool)>, findings: &mut Vec<String>) {
+    let bytes = match fs::read(dir.join(exe)) {
+        Ok(bytes) => bytes,
+        Err(err) => {
+            findings.push(format!("{exe}: cannot read: {err}"));
+            return;
+        }
+    };
+    if let Some((version, allow_dev_version)) = version
+        && let Some(problem) = version_line_problem(&bytes, version, allow_dev_version)
+    {
+        findings.push(format!("{exe}: {problem}"));
+    }
+    match read_pe(&bytes) {
+        Err(err) => findings.push(format!("{exe}: {err:#}")),
+        Ok(info) => {
+            if info.machine != 0x8664 {
+                findings.push(format!(
+                    "{exe}: machine is {:#06x}, expected 0x8664 (x86-64)",
+                    info.machine
+                ));
+            }
+            if info.subsystem != 2 {
+                findings.push(format!(
+                    "{exe}: subsystem is {}, expected 2 (Windows GUI)",
+                    info.subsystem
+                ));
+            }
+            findings.extend(
+                import_problems(&info.imports)
+                    .into_iter()
+                    .map(|f| format!("{exe}: {f}")),
+            );
+        }
+    }
+}
+
 /// Checks the folder against the release; returns one line per finding (empty when fine).
 /// `allow_dev_version` accepts a build suffix on the version line of the exe (trial builds).
 pub fn check_folder(dir: &Path, release: &Release, allow_dev_version: bool) -> Vec<String> {
@@ -153,38 +195,13 @@ pub fn check_folder(dir: &Path, release: &Release, allow_dev_version: bool) -> V
     }
 
     if present.contains(&release.exe) {
-        let exe = &release.exe;
-        match fs::read(dir.join(exe)) {
-            Err(err) => findings.push(format!("{exe}: cannot read: {err}")),
-            Ok(bytes) => {
-                if let Some(problem) =
-                    version_line_problem(&bytes, &release.version, allow_dev_version)
-                {
-                    findings.push(format!("{exe}: {problem}"));
-                }
-                match read_pe(&bytes) {
-                    Err(err) => findings.push(format!("{exe}: {err:#}")),
-                    Ok(info) => {
-                        if info.machine != 0x8664 {
-                            findings.push(format!(
-                                "{exe}: machine is {:#06x}, expected 0x8664 (x86-64)",
-                                info.machine
-                            ));
-                        }
-                        if info.subsystem != 2 {
-                            findings.push(format!(
-                                "{exe}: subsystem is {}, expected 2 (Windows GUI)",
-                                info.subsystem
-                            ));
-                        }
-                        findings.extend(
-                            import_problems(&info.imports)
-                                .into_iter()
-                                .map(|f| format!("{exe}: {f}")),
-                        );
-                    }
-                }
-            }
+        let version = Some((release.version.as_str(), allow_dev_version));
+        check_exe(dir, &release.exe, version, &mut findings);
+    }
+    // The companions have no version line of their own.
+    for companion in &release.companions {
+        if present.contains(&companion.exe) {
+            check_exe(dir, &companion.exe, None, &mut findings);
         }
     }
 
@@ -241,6 +258,7 @@ mod tests {
             pdb: "OpenNML.pdb".into(),
             manifest_path: Default::default(),
             workspace_root: Default::default(),
+            companions: Vec::new(),
         };
         let dir = tempfile::tempdir().unwrap();
         fs::create_dir(dir.path().join("licenses")).unwrap();
@@ -274,6 +292,7 @@ mod tests {
             pdb: "OpenNML.pdb".into(),
             manifest_path: Default::default(),
             workspace_root: Default::default(),
+            companions: Vec::new(),
         };
         let mut findings = Vec::new();
         check_text("README.txt", text, &release, &mut findings);
@@ -328,6 +347,7 @@ mod tests {
             pdb: "OpenNML.pdb".into(),
             manifest_path: Default::default(),
             workspace_root: Default::default(),
+            companions: Vec::new(),
         }
     }
 
@@ -400,5 +420,41 @@ mod tests {
         assert_eq!(strict.len(), 1, "{strict:?}");
         assert!(strict[0].contains("build suffix"), "{strict:?}");
         assert!(version_findings(true).is_empty());
+    }
+
+    #[test]
+    fn check_folder_checks_the_companions() {
+        let mut release = test_release();
+        release.companions.push(crate::release::Companion {
+            package: "opennml-editor".into(),
+            exe: "opennml-editor.exe".into(),
+            pdb: "opennml_editor.pdb".into(),
+            manifest_path: Default::default(),
+        });
+        let dir = folder(&release, "## v7.7.7 - 2026-01-01\r\n", b"");
+        let editor = dir.path().join("opennml-editor.exe");
+        fs::copy(std::env::current_exe().unwrap(), &editor).unwrap();
+        let findings = check_folder(dir.path(), &release, true);
+        let has = |part: &str| findings.iter().any(|f| f.contains(part));
+        // The test binary is a console program; a companion is checked like the exe of the release, except for the
+        // version line.
+        assert!(has("opennml-editor.exe: subsystem is 3"), "{findings:?}");
+        assert!(!has("opennml-editor.exe: does not contain"), "{findings:?}");
+        assert!(
+            has("README.txt: does not mention opennml-editor.exe"),
+            "{findings:?}"
+        );
+        assert!(
+            has("LIESMICH.txt: does not mention opennml-editor.exe"),
+            "{findings:?}"
+        );
+
+        fs::remove_file(&editor).unwrap();
+        let readme = "OpenNML 7.7.7\r\nOpenNML.exe\r\nopennml-editor.exe\r\n";
+        fs::write(dir.path().join("README.txt"), readme).unwrap();
+        let findings = check_folder(dir.path(), &release, true);
+        let has = |part: &str| findings.iter().any(|f| f.contains(part));
+        assert!(has("opennml-editor.exe: file is missing"), "{findings:?}");
+        assert!(!has("README.txt"), "{findings:?}");
     }
 }

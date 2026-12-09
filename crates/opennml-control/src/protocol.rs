@@ -76,7 +76,9 @@ use crate::keys::check_key;
 /// 51 = game data check: `net_status.lobby.session_revision` (lobby revision of
 /// the last session change), `net_status.lobby.rules_checksum` (the host's rules checksum as hex text or `null`) and
 /// `net_status.lobby.rows[].data` (`pending`, `equal`, `missing` or `differs` with `files` and `more`).
-pub const PROTOCOL_VERSION: u32 = 51;
+/// 52 = level editor: the `editor_*` commands of `opennml-editor` (open, query, document command, undo, redo, save,
+/// close, dialog answer) and its test play `editor_test_*` (start, steps, report, settings, end).
+pub const PROTOCOL_VERSION: u32 = 52;
 
 /// Error message of the control channel when the viewer no longer accepts commands (event loop
 /// ended); after that it closes the connection.
@@ -799,6 +801,75 @@ pub enum Command {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         passes: Option<u32>,
     },
+    /// Level editor only (`crate::editor`): open an original level (`level`, game path of the `.lvl`) or an own level
+    /// (`own`, base name). With unsaved changes the editor refuses unless `discard` is set.
+    EditorOpen {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        level: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        own: Option<String>,
+        #[serde(default)]
+        discard: bool,
+    },
+    /// Level editor only: a query of the editor or its document, an object with the field `kind`
+    /// (`{"kind": "objects", "ids": [3]}`); read by the editor, the kinds are in `docs/viewer-control.md`.
+    EditorQuery {
+        query: serde_json::Value,
+    },
+    /// Level editor only: a command of the document in its JSON form (field `op`,
+    /// `{"op": "move_objects", "objects": [{"id": 3, "x": 192.0, "z": 64.0}]}`), one step of the history as if made
+    /// in the surface.
+    EditorCommand {
+        command: serde_json::Value,
+    },
+    /// Level editor only: undo the last command of the document.
+    EditorUndo,
+    /// Level editor only: execute the last undone command again.
+    EditorRedo,
+    /// Level editor only: save the document into the user levels folder: without `name` an own level under its
+    /// name, with `name` as own level of that name (an original level always needs one).
+    EditorSave {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        name: Option<String>,
+    },
+    /// Level editor only: request closing the editor as the close button of the window does; with unsaved changes
+    /// the warning shows instead.
+    EditorClose,
+    /// Level editor only: answer the warning about unsaved changes (`cancel` also closes the other dialogs).
+    EditorDialog {
+        answer: crate::EditorAnswer,
+    },
+    /// Level editor only: start a test play of the working state, without saving; `slot` is the player's slot
+    /// (default: the first human player of the level); with `paused` the match waits at step 0 (for
+    /// `editor_test_step`: the window runs a running match on in real time). Response: the report of
+    /// `editor_test_report`.
+    EditorTestStart {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        slot: Option<u8>,
+        #[serde(default)]
+        paused: bool,
+    },
+    /// Level editor only: run the test play `steps` simulation steps without input (also while it is paused), then
+    /// the report.
+    EditorTestStep {
+        steps: u32,
+    },
+    /// Level editor only: report of the running test play (steps, checksum, state of the match).
+    EditorTestReport,
+    /// Level editor only: settings of the running test play as in its panel: pause, game speed (0-19), fog off and
+    /// the slot the player plays; the fields left out stay.
+    EditorTestSet {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        paused: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        speed: Option<u8>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        fog_off: Option<bool>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        slot: Option<u8>,
+    },
+    /// Level editor only: end the test play; the editor shows the working state again, unchanged.
+    EditorTestEnd,
 }
 
 impl Command {
@@ -1122,6 +1193,13 @@ impl Command {
                 Ok(())
             }
             Self::KiState { .. } | Self::KiCommand { .. } => validate_ki(self),
+            Self::EditorOpen { .. }
+            | Self::EditorQuery { .. }
+            | Self::EditorCommand { .. }
+            | Self::EditorSave { .. }
+            | Self::EditorTestStart { .. }
+            | Self::EditorTestStep { .. }
+            | Self::EditorTestSet { .. } => crate::editor::validate(self),
             Self::ScriptState {
                 log: Some(log), ..
             } if *log > MAX_SCRIPT_LOG_STEPS => Err(format!(
@@ -2271,7 +2349,7 @@ mod tests {
                 .contains("0, 1, 3 or 7")
         );
         assert_eq!(view(None, Some(0)).validate(), Ok(()), "0 = overlay off");
-        assert_eq!(PROTOCOL_VERSION, 51);
+        assert_eq!(PROTOCOL_VERSION, 52);
     }
 
     #[test]
@@ -2931,8 +3009,8 @@ mod tests {
         // `opennml-game`, `net_*`; 43 = `mouse_button` with `middle` (quirk
         // O-331); 44 = lobby, search and run time in the network match; 45 = menu level;
         // 46 = network savegames; 47 = replays; 48 = 3D pointer;
-        // 49 = sound driver; 50 = host migration; 51 = game data check.
-        assert_eq!(PROTOCOL_VERSION, 51);
+        // 49 = sound driver; 50 = host migration; 51 = game data check; 52 = level editor (`editor_*`).
+        assert_eq!(PROTOCOL_VERSION, 52);
     }
 
     fn ki_command(action: KiAction) -> Command {

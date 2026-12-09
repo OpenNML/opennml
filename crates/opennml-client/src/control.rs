@@ -1,10 +1,14 @@
 //! Control channel (`--control`): a thread accepts TCP connections one after another, reads one
 //! request per line and passes it to the main thread as a [`ControlEvent`]; it writes the response
 //! back as soon as the command has been executed there (`docs/viewer-control.md`).
+//!
+//! The channel knows no event loop: the host chooses the path to its main thread ([`ControlSink`]). The window programs
+//! pass the `winit` `EventLoopProxy` (`crate::window`); an embedding host without an event loop of its own takes the
+//! commands from a [`channel`] and is woken for each one.
 
 use std::io::{self, BufReader, BufWriter};
 use std::net::{SocketAddr, TcpListener, TcpStream};
-use std::sync::mpsc;
+use std::sync::{Arc, Condvar, Mutex, mpsc};
 use std::thread;
 use std::time::Duration;
 
@@ -12,7 +16,6 @@ use opennml_control::{
     Command, LineRead, MAX_REQUEST_LINE, Request, Response, VIEWER_GONE, parse_request, read_line,
     write_line,
 };
-use winit::event_loop::EventLoopProxy;
 
 /// A command for the main thread and the return path for its response.
 #[derive(Debug)]
@@ -25,16 +28,10 @@ pub struct ControlEvent {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Closed;
 
-/// Path to the main thread: in the viewer the `EventLoopProxy` (wakes the event loop even
-/// while it is waiting), in tests a channel.
+/// Path to the main thread: in the window programs the `EventLoopProxy` (wakes the event loop even while it is
+/// waiting, `crate::window`), in an embedding host a [`channel`], in tests a plain `mpsc::Sender`.
 pub trait ControlSink: Send + 'static {
     fn send(&self, event: ControlEvent) -> Result<(), Closed>;
-}
-
-impl ControlSink for EventLoopProxy<ControlEvent> {
-    fn send(&self, event: ControlEvent) -> Result<(), Closed> {
-        self.send_event(event).map_err(|_| Closed)
-    }
 }
 
 impl ControlSink for mpsc::Sender<ControlEvent> {
@@ -43,11 +40,55 @@ impl ControlSink for mpsc::Sender<ControlEvent> {
     }
 }
 
+/// Path to a host that polls a receiver in its own frame loop: [`ControlSink`] of a [`channel`].
+pub struct WakingSender {
+    tx: mpsc::Sender<ControlEvent>,
+    wake: Box<dyn Fn() + Send>,
+}
+
+impl ControlSink for WakingSender {
+    fn send(&self, event: ControlEvent) -> Result<(), Closed> {
+        self.tx.send(event).map_err(|_| Closed)?;
+        (self.wake)();
+        Ok(())
+    }
+}
+
+/// Control channel into a host without an event loop of its own: the host takes the commands from the receiver in its
+/// frame loop (`try_recv`) and answers each on its `reply`. `wake` runs in the control thread after each command has
+/// been passed on (for example a repaint request of the host's window toolkit), so a waiting host draws its next frame.
+/// When the receiver is gone, the client gets the error of a vanished main thread.
+pub fn channel(wake: impl Fn() + Send + 'static) -> (WakingSender, mpsc::Receiver<ControlEvent>) {
+    let (tx, rx) = mpsc::channel();
+    let sink = WakingSender {
+        tx,
+        wake: Box::new(wake),
+    };
+    (sink, rx)
+}
+
 /// Running control channel.
 pub struct ControlServer {
     addr: SocketAddr,
     /// Reports that the response to `quit` has been written.
     quit_written: mpsc::Receiver<()>,
+    /// Number of responses to the host's commands written so far.
+    written: Arc<Written>,
+}
+
+/// Counter of the responses to commands passed to the host that the control thread has written (or failed to write),
+/// for [`ControlServer::wait_written`]; the responses the thread gives itself (unreadable lines) do not count.
+#[derive(Default)]
+struct Written {
+    count: Mutex<u64>,
+    changed: Condvar,
+}
+
+impl Written {
+    fn add(&self) {
+        *self.count.lock().unwrap_or_else(|e| e.into_inner()) += 1;
+        self.changed.notify_all();
+    }
 }
 
 /// Binds `addr` and starts the control thread. An error while binding aborts the start.
@@ -55,10 +96,16 @@ pub fn start(addr: SocketAddr, sink: impl ControlSink) -> io::Result<ControlServ
     let listener = TcpListener::bind(addr)?;
     let addr = listener.local_addr()?;
     let (quit_tx, quit_written) = mpsc::channel();
+    let written = Arc::new(Written::default());
+    let counter = Arc::clone(&written);
     thread::Builder::new()
         .name("control-channel".into())
-        .spawn(move || serve(listener, sink, quit_tx))?;
-    Ok(ControlServer { addr, quit_written })
+        .spawn(move || serve(listener, sink, quit_tx, &counter))?;
+    Ok(ControlServer {
+        addr,
+        quit_written,
+        written,
+    })
 }
 
 impl ControlServer {
@@ -72,14 +119,32 @@ impl ControlServer {
     pub fn wait_quit_written(&self, timeout: Duration) -> bool {
         self.quit_written.recv_timeout(timeout).is_ok()
     }
+
+    /// Waits at most `timeout` until the control thread has written the responses to at least `count` commands the
+    /// host answered since the start. A host that answered `count` commands and ends on one of them (not `quit`)
+    /// lets the last response go out.
+    pub fn wait_written(&self, count: u64, timeout: Duration) -> bool {
+        let guard = self.written.count.lock().unwrap_or_else(|e| e.into_inner());
+        let (guard, _) = self
+            .written
+            .changed
+            .wait_timeout_while(guard, timeout, |written| *written < count)
+            .unwrap_or_else(|e| e.into_inner());
+        *guard >= count
+    }
 }
 
 /// Accepts connections one after another (others wait in the backlog) until the main thread is gone.
-fn serve(listener: TcpListener, sink: impl ControlSink, quit_tx: mpsc::Sender<()>) {
+fn serve(
+    listener: TcpListener,
+    sink: impl ControlSink,
+    quit_tx: mpsc::Sender<()>,
+    written: &Written,
+) {
     for stream in listener.incoming() {
         match stream {
             Ok(stream) => {
-                if !serve_connection(stream, &sink, &quit_tx) {
+                if !serve_connection(stream, &sink, &quit_tx, written) {
                     return;
                 }
             }
@@ -98,6 +163,7 @@ fn serve_connection(
     stream: TcpStream,
     sink: &impl ControlSink,
     quit_tx: &mpsc::Sender<()>,
+    written: &Written,
 ) -> bool {
     let Ok(read_half) = stream.try_clone() else {
         return true;
@@ -124,11 +190,12 @@ fn serve_connection(
                         let _ = write_line(&mut writer, &Response::error(id, VIEWER_GONE));
                         return false;
                     };
-                    let written = write_line(&mut writer, &response).is_ok();
+                    let ok = write_line(&mut writer, &response).is_ok();
+                    written.add();
                     if quit {
                         let _ = quit_tx.send(());
                     }
-                    if !written {
+                    if !ok {
                         return true;
                     }
                     continue;
@@ -288,6 +355,49 @@ mod tests {
         drop(first);
         assert_eq!(answer(&rx), Command::State);
         assert_eq!(second.receive(), Some(Response::ok(2, "state")));
+    }
+
+    /// An embedding host without an event loop of its own (`opennml-game` and the viewer use the `EventLoopProxy`)
+    /// takes the commands from a channel and is woken for each one, for example to draw a frame.
+    #[test]
+    fn a_waking_channel_delivers_commands_and_wakes_the_host() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let woken = Arc::new(AtomicUsize::new(0));
+        let counter = Arc::clone(&woken);
+        let (sink, rx) = channel(move || {
+            counter.fetch_add(1, Ordering::SeqCst);
+        });
+        let server = start("127.0.0.1:0".parse().unwrap(), sink).unwrap();
+        let mut client = Client::connect(server.addr());
+        client.send(br#"{"id":1,"cmd":"state"}"#);
+        assert_eq!(answer(&rx), Command::State);
+        assert_eq!(client.receive(), Some(Response::ok(1, "state")));
+        assert_eq!(woken.load(Ordering::SeqCst), 1, "woken once per command");
+        // The host is gone: no wake, the error of a vanished main thread.
+        drop(rx);
+        client.send(br#"{"id":2,"cmd":"state"}"#);
+        assert_eq!(error_text(&client.receive().unwrap()), "Viewer terminated");
+        assert_eq!(woken.load(Ordering::SeqCst), 1);
+    }
+
+    /// A host that ends on a command other than `quit` (the editor's `editor_close`) waits until as many responses
+    /// are written as it has answered.
+    #[test]
+    fn the_host_can_wait_until_its_responses_are_written() {
+        let (server, rx) = start_test();
+        assert!(server.wait_written(0, Duration::ZERO));
+        assert!(!server.wait_written(1, Duration::from_millis(10)));
+        let mut client = Client::connect(server.addr());
+        // The thread's own answer to an unreadable line does not count.
+        client.send(b"not json");
+        assert_eq!(client.receive().unwrap().id, 0);
+        assert!(!server.wait_written(1, Duration::from_millis(10)));
+        client.send(br#"{"id":1,"cmd":"editor_close"}"#);
+        assert_eq!(answer(&rx), Command::EditorClose);
+        assert!(server.wait_written(1, Duration::from_secs(5)));
+        assert_eq!(client.receive(), Some(Response::ok(1, "editor_close")));
+        assert!(!server.wait_written(2, Duration::from_millis(10)));
     }
 
     #[test]

@@ -1,0 +1,36 @@
+[package]
+name = "opennml-editor"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[dependencies]
+opennml-client.workspace = true
+opennml-control.workspace = true
+opennml-document.workspace = true
+opennml-formats.workspace = true
+opennml-rda.workspace = true
+opennml-sim.workspace = true
+opennml-render.workspace = true
+opennml-ui.workspace = true
+opennml-view.workspace = true
+opennml-world.workspace = true
+anyhow.workspace = true
+clap.workspace = true
+egui.workspace = true
+env_logger.workspace = true
+glam.workspace = true
+image.workspace = true
+log.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+wgpu.workspace = true
+winit.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[build-dependencies]
+# Program icon of the exe on Windows (`build.rs`).
+embed-resource.workspace = true

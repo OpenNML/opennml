@@ -1,6 +1,7 @@
 # World file `.wld`
 
-Rust: `opennml_formats::wld::parse_world`; placement `opennml_world::level::load_level`.
+Rust: `opennml_formats::wld::parse_world` (run-time view); lossless file model with writer
+`opennml_formats::wld::WldFile` (see [Lossless model](#lossless-model)); placement `opennml_world::level::load_level`.
 
 Text file (bracket grammar from [text.md](text.md), cp1252, CRLF) with the terrain parameters, named areas and
 cameras, light/shadow/fog and **all placed objects** of a level. The height and texture maps lie next to it in binary
@@ -135,6 +136,32 @@ weather; snow/rain are switched on only by scripts.
 | `WORLDFILE V...` | Header line, not evaluated |
 | `[TERRAIN] BUILD_AREA_NORMAL` | Not a key of the terrain block (49 files) |
 | `OBJ_STAND_ON` | Read, no use found; always 0 |
+
+## Lossless model
+
+`WldFile::parse` reads the `.wld` as lines with their text (cp1252) and line ending; it never fails. Writing an
+unchanged file gives the same bytes, so everything the run-time view skips (`WORLDFILE`, `BUILD_AREA_NORMAL`,
+`OBJ_STAND_ON`, `CONFIG_LABEL`, unknown keys and blocks) stays. `WldFile::runtime` is `parse_world` of the written
+bytes. The corpus test `tests/corpus_wld.rs` checks the round trip and the run-time view of every object for all 57
+`.wld` of both editions.
+
+Every `[OBJECT]` block written one statement per line (all objects in the shipped files) is an editable unit,
+addressed by its index in file order (the order of `World::objects`). Edits keep the notation of the untouched part:
+
+- Moving, rotating (`OBJ_YROT`) and setting the owner (`OBJ_COLOR`) replace only the arguments of their line;
+  indentation and the white space after the key stay. Floats are written with `%f` (six decimals), like every
+  float in the shipped files. A missing key is inserted at its place in the key order of the original
+  editor (`OBJ_NAME`, `OBJ_GUID`, `OBJ_POSITION`, `OBJ_SCALE`, `OBJ_XROT`, `OBJ_YROT`, `OBJ_ZROT`, `OBJ_COLOR`,
+  `OBJ_STAND_ON`, `[CONFIG]`).
+- A new object is appended after the last object with the keys `OBJ_GUID` to `OBJ_COLOR`, plus `OBJ_STAND_ON 0` if
+  most objects of the file have it, in the indentation, separators and line endings of the first object (without
+  objects: the layout of the shipped files).
+- Removing an object removes the lines of its block; restoring puts them back byte for byte.
+- Setting a `[CONFIG]` value rewrites `CONFIG_VALUE` and sets `CONFIG_ENABLE TRUE` in the entries of the property;
+  a missing entry is appended (`CONFIG_LABEL` if a label is given), a missing `[CONFIG]` block is created. Resetting
+  sets `CONFIG_ENABLE FALSE`, like the entries the original editor writes for unset properties. Since the switch
+  `CONFIG_ENABLE` carries over to the following entries, a following entry that read the old switch gets it written
+  out, so every other property reads as before.
 
 ## Validation
 

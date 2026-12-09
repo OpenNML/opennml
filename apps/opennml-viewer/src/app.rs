@@ -16,12 +16,11 @@ use opennml_client::frames::FrameCounter;
 use opennml_client::keys::{
     HeldKeys, InputEvent, InputSource, MouseButton, key_code, key_events, step_sign,
 };
-use opennml_client::menu_host::MenuHost;
 use opennml_client::snapshot::{png_data, window_mode, window_mode_name};
 use opennml_client::ui_control::{NO_UI, execute_ui};
 use opennml_client::ui_layer::screen_of;
 use opennml_client::vk::char_of;
-use opennml_client::window::{WindowFrame, WindowMode, WindowShell};
+use opennml_client::window::{WindowFrame, WindowMode, WindowShell, raw_display_modes};
 use opennml_control::{
     CaptureCommand, ClockState, Command, CursorState, EnvironmentState, HelloInfo, MouseButtonName,
     MusicCommand, PROTOCOL_VERSION, PlaySoundResult, RandomMapState, RecentSoundState, Request,
@@ -32,26 +31,20 @@ use opennml_render::FrameOutcome;
 use winit::application::ApplicationHandler;
 use winit::event::{ElementState, KeyEvent, WindowEvent};
 use winit::event_loop::ActiveEventLoop;
-use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::WindowId;
 
-use crate::browser::{BrowserView, sound_line, step_index};
 use crate::config::{Config, MAX_SHADOW_QUALITY, Mission, apply_config, match_setup};
-use crate::debug_ui::{DebugView, EguiLayer};
+use crate::debug_ui::DebugView;
 use crate::dialogs::{self, DialogLayer, DialogMenu, KeyRoute};
-use crate::effect_browser::EffectBrowser;
 use crate::hud_view::{self, HudLayer, OriginalKeys, vk_of_source};
 use crate::snapshot::{
-    aspect_name, audio_state, camera_state, capture_data, clock_mode_name, describe_object,
-    effect_state, free_camera_state, object_state, record_recent_sound, shadow_state, weather_kind,
+    aspect_name, audio_state, capture_data, clock_mode_name, record_recent_sound, weather_kind,
     weather_name,
 };
 use opennml_client::game::economy::{EconomyUi, action_line, placement_line};
 use opennml_client::game::formation_order::FormationOrder;
 use opennml_client::game::grid::world_to_grid;
 use opennml_client::game::hotkeys::HotkeyCommand;
-use opennml_client::game::input::FreeCamera;
-use opennml_client::game::map::{MapLoad, MapView};
 use opennml_client::game::overlay::{
     OverlayInfo, OverlayLine, audio_line, browser_lines, effect_line, effect_lines,
     environment_line, overlay_lines, shadow_line,
@@ -59,7 +52,16 @@ use opennml_client::game::overlay::{
 use opennml_client::game::path_view::{PathView, path_overlay};
 use opennml_client::game::unit_bar::{BarAction, UnitBar, formation_drag};
 use opennml_client::game::voices::Voices;
-use opennml_client::game_session::{GameSession, HostModes, SessionEvent, SessionGpu, wheel_up};
+use opennml_client::game_session::{GameSession, HostModes, SessionEvent, SessionGpu};
+use opennml_client::keys::KeyCode;
+use opennml_client::winit_input::{key_code as winit_key_code, wheel_up};
+use opennml_view::browser::{BrowserView, sound_line, step_index};
+use opennml_view::camera::{camera_state, free_camera_state, toggle_free_camera};
+use opennml_view::effect_browser::EffectBrowser;
+use opennml_view::egui_layer::EguiLayer;
+use opennml_view::map::{MapLoad, MapView};
+use opennml_view::pick::{describe_object, object_state};
+use opennml_view::state::{effect_state, shadow_state};
 
 /// What the window shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1767,10 +1769,7 @@ impl App {
             KeyCode::F1 => self.help = !self.help,
             KeyCode::F2 => {
                 if let Some(map) = self.session.as_mut().map(|s| &mut s.map) {
-                    map.free = match map.free {
-                        Some(_) => None,
-                        None => Some(FreeCamera::from_game(&map.camera)),
-                    };
+                    toggle_free_camera(&mut map.free, &map.camera);
                 }
             }
             KeyCode::F3 => self.config.fog = !self.config.fog,
@@ -2536,6 +2535,21 @@ impl App {
             | Command::NetDebug { .. } => {
                 return Err("Network commands exist only in opennml-game (--host/--join)".into());
             }
+            Command::EditorOpen { .. }
+            | Command::EditorQuery { .. }
+            | Command::EditorCommand { .. }
+            | Command::EditorUndo
+            | Command::EditorRedo
+            | Command::EditorSave { .. }
+            | Command::EditorClose
+            | Command::EditorDialog { .. }
+            | Command::EditorTestStart { .. }
+            | Command::EditorTestStep { .. }
+            | Command::EditorTestReport
+            | Command::EditorTestSet { .. }
+            | Command::EditorTestEnd => {
+                return Err("Editor commands exist only in opennml-editor".into());
+            }
             Command::MouseMove { x, y } => input(InputEvent::CursorMoved { x, y }),
             Command::MouseLeave => input(InputEvent::CursorLeft),
             Command::MouseButton { button, down } => input(InputEvent::Button {
@@ -3281,7 +3295,7 @@ impl ApplicationHandler<ControlEvent> for App {
                 opennml_client::ui_layer::atlas_generator(vfs).as_deref(),
                 self.dialog_settings.clone(),
                 audio,
-                MenuHost::raw_display_modes(&shell.window),
+                raw_display_modes(&shell.window),
             ) {
                 Ok(menu) => {
                     self.dialogs = Some(DialogLayer::new(menu, &gpu.device, gpu.surface_format()));
@@ -3366,13 +3380,16 @@ impl ApplicationHandler<ControlEvent> for App {
                 event:
                     KeyEvent {
                         state,
-                        physical_key: PhysicalKey::Code(code),
+                        physical_key,
                         repeat,
                         text,
                         ..
                     },
                 ..
             } => {
+                let Some(code) = winit_key_code(physical_key) else {
+                    return;
+                };
                 let pressed = state == ElementState::Pressed;
                 // The character of the key for input fields of the dialog layer (cp1252, re/menu-system 12.7).
                 let ch = if pressed {

@@ -720,13 +720,14 @@ pub(super) fn handle_map(msg: &mut ElementMsg, env: &mut ScreenEnv) -> i32 {
     let dialog = msg.dialog.clone();
     let game_type = env.config.game_type;
     match (msg.element.as_str(), msg.code) {
-        // `FUN_004BDD40`: names of the maps with the `TYPE` of the game mode, without `indexarray`.
+        // `FUN_004BDD40`: names of the maps with the `TYPE` of the game mode, without `indexarray`; own maps marked
+        // (`MapCatalogEntry::list_name`).
         ("levels", code::QUERY_ITEMS) => {
             let maps: &MapCatalog = &env.data.maps;
             let names = maps
                 .filtered(game_type)
                 .into_iter()
-                .map(|i| maps.maps[i].name.clone())
+                .map(|i| maps.maps[i].list_name(env.texts))
                 .collect();
             put(msg, "array", Param::Array(names));
             1
