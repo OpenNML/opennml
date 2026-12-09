@@ -9,27 +9,26 @@ use opennml_view::gizmo::GizmoEdit;
 use crate::editor::{Action, Editor};
 
 impl Editor {
-    /// Where the gizmo of the selection stands: the mean position of the selected objects; `None` without a
-    /// selection.
+    /// Where the gizmo of the selection stands: the mean position of the selected objects shown on the map
+    /// ([`Editor::map_selection`]); `None` without such a selection.
     pub fn gizmo_center(&self) -> Option<Vec3> {
         let doc = self.doc.as_ref()?;
         let positions: Vec<Vec3> = self
-            .selection
-            .iter()
-            .filter_map(|&id| doc.object(id))
+            .map_selection()
+            .filter_map(|id| doc.object(id))
             .map(|o| Vec3::from(o.position))
             .collect();
         (!positions.is_empty()).then(|| positions.iter().sum::<Vec3>() / positions.len() as f32)
     }
 
     /// The command `edit` makes on the selection: "move objects" for a move, "rotate objects" for a turn (objects
-    /// away from the center of the turn move along in the same command); `None` without a selection.
+    /// away from the center of the turn move along in the same command); hidden objects stay where they are. `None`
+    /// without a selection on the map.
     pub fn gizmo_command(&self, edit: &GizmoEdit) -> Option<Command> {
         let doc = self.doc.as_ref()?;
         let objects: Vec<_> = self
-            .selection
-            .iter()
-            .filter_map(|&id| doc.object(id))
+            .map_selection()
+            .filter_map(|id| doc.object(id))
             .collect();
         if objects.is_empty() {
             return None;

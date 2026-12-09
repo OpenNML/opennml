@@ -9,6 +9,7 @@ mod details;
 mod editor;
 mod frame;
 mod gizmo;
+mod hiding;
 mod level_view;
 mod outliner;
 mod performance;
@@ -142,12 +143,12 @@ fn screenshot(
     let (device, queue, _) = headless_device(backend)?;
     let format = CAPTURE_FORMAT;
     let mut pane = match &editor.doc {
-        Some(doc) => Some(MapPane::build(
+        Some(_) => Some(MapPane::build(
             &device,
             &queue,
             format,
             &editor.vfs,
-            doc,
+            editor.map_scene()?,
             &view_options(size.0),
         )?),
         None => None,

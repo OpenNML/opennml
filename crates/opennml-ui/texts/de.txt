@@ -239,8 +239,14 @@
 99667=%d von %d Objekten, %d ausgewählt
 99668=Andere Typen
 99669=Kein Objekt passt zur Suche.
-99670=Klick wählt aus, Strg+Klick und Shift+Klick erweitern die Auswahl, ein Doppelklick bringt die Kamera zum Objekt.
+99670=Klick wählt aus, Strg+Klick und Shift+Klick erweitern die Auswahl, ein Doppelklick bringt die Kamera zum Objekt, ein Rechtsklick öffnet ein Menü, das Auge blendet das Objekt in der Kartenansicht aus.
 99671=Suche leeren
+99700=Ausblenden
+99701=Einblenden
+99702=Kamera hierhin
+99703=In der Kartenansicht aus- oder einblenden
+99704=Die Gruppe in der Kartenansicht aus- oder einblenden
+99705=%d ausgeblendet
 99730=Platzieren
 99731=Typ, Kategorie oder GUID suchen
 99732=Platzieren: %s

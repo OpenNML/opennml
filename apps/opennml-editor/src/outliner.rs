@@ -3,6 +3,7 @@
 //! for type and script name. [`outline`] builds the rows from the prepared view of the level without egui; [`show`]
 //! draws only the rows in sight. A click in the outliner selects like a click on the map (Ctrl and Shift extend the
 //! selection), a double click moves the camera to the object; a selection made on the map scrolls the outliner to it.
+//! The eye of a row or group hides its objects in the map view, a right click opens a menu ([`crate::hiding`]).
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -11,6 +12,7 @@ use opennml_document::palette::Palette;
 use opennml_document::{NEUTRAL, ObjectId};
 
 use crate::editor::{Action, Editor};
+use crate::hiding::ids as hiding;
 use crate::level_view::LevelView;
 use crate::texts::{self, Texts};
 
@@ -31,6 +33,9 @@ pub mod ids {
     pub const ROW_HINT: i32 = 99_670;
     pub const CLEAR_SEARCH: i32 = 99_671;
 }
+
+/// ID of the search field of the outliner.
+pub const SEARCH_FIELD: &str = "outliner_search";
 
 /// State of the outliner panel: grouping, search, where Shift+click starts and the selection it showed last.
 #[derive(Debug, Clone, Default)]
@@ -139,6 +144,22 @@ pub struct Outline<'a> {
     pub found: usize,
     /// Selected objects of the level (also those the search does not find).
     pub selected: usize,
+}
+
+impl Outline<'_> {
+    /// The objects of the rows of the group `key`, in order (none without such a group).
+    pub fn rows_of_group(&self, key: GroupKey) -> Vec<ObjectId> {
+        let rows = self
+            .lines
+            .iter()
+            .skip_while(|line| !matches!(line, Line::Group(group) if group.key == key))
+            .skip(1);
+        rows.map_while(|line| match line {
+            Line::Object(row) => Some(row.id),
+            Line::Group(_) => None,
+        })
+        .collect()
+    }
 }
 
 /// One line of the outliner.
@@ -284,6 +305,7 @@ pub fn show(editor: &mut Editor, ui: &mut egui::Ui) -> Vec<Action> {
         let width = ui.available_width() - if clear { 28.0 } else { 0.0 };
         ui.add(
             egui::TextEdit::singleline(&mut panel.search)
+                .id(egui::Id::new(SEARCH_FIELD))
                 .hint_text(t.get(ids::SEARCH_HINT))
                 .desired_width(width),
         );
@@ -325,7 +347,12 @@ pub fn show(editor: &mut Editor, ui: &mut egui::Ui) -> Vec<Action> {
             ],
         )
     };
-    ui.small(count).on_hover_text(t.get(ids::ROW_HINT));
+    ui.horizontal(|ui| {
+        ui.small(count).on_hover_text(t.get(ids::ROW_HINT));
+        if !editor.hidden.is_empty() {
+            ui.small(t.fill(hiding::HIDDEN_COUNT, &[&editor.hidden.len().to_string()]));
+        }
+    });
     ui.separator();
     if outline.lines.is_empty() {
         ui.weak(t.get(ids::NO_MATCH));
@@ -359,12 +386,22 @@ pub fn show(editor: &mut Editor, ui: &mut egui::Ui) -> Vec<Action> {
     let grouped = editor.outliner.grouping != Grouping::None;
     let mut clicked = None;
     let mut double_clicked = None;
+    // The eye of a row or group: the objects whose eye was clicked; a right click and the entry of its menu.
+    let mut group_eye: Option<Vec<ObjectId>> = None;
+    let mut row_eye = None;
+    let mut secondary = None;
+    let mut menu = None;
+    let offered = editor.row_actions();
     area.show_rows(ui, row_height, outline.lines.len(), |ui, range| {
         for line in &outline.lines[range] {
             match line {
                 Line::Group(group) => {
                     ui.horizontal(|ui| {
                         ui.set_min_height(row_height);
+                        let state = crate::hiding::Eye::of_group(group.count, group.hidden);
+                        if crate::hiding::eye(ui, state, t.get(hiding::GROUP_EYE_HINT)).clicked() {
+                            group_eye = Some(outline.rows_of_group(group.key));
+                        }
                         let (label, color) = group_label(t, group.key, &players);
                         let mut text = egui::RichText::new(label).strong();
                         if let Some(color) = color {
@@ -379,6 +416,10 @@ pub fn show(editor: &mut Editor, ui: &mut egui::Ui) -> Vec<Action> {
                         if grouped {
                             ui.add_space(12.0);
                         }
+                        let state = crate::hiding::Eye::of_row(row.hidden);
+                        if crate::hiding::eye(ui, state, t.get(hiding::EYE_HINT)).clicked() {
+                            row_eye = Some(row.id);
+                        }
                         let response = ui.add(row_button(t, row, ui.available_width(), row_height));
                         // egui counts a double click soon after another click as a triple click.
                         if response.double_clicked() || response.triple_clicked() {
@@ -386,6 +427,14 @@ pub fn show(editor: &mut Editor, ui: &mut egui::Ui) -> Vec<Action> {
                         } else if response.clicked() {
                             clicked = Some((row.id, ui.input(|i| i.modifiers)));
                         }
+                        if response.secondary_clicked() {
+                            secondary = Some(row.id);
+                        }
+                        response.context_menu(|ui| {
+                            if let Some(action) = crate::hiding::row_menu(ui, t, &offered) {
+                                menu = Some(action);
+                            }
+                        });
                     });
                 }
             }
@@ -395,7 +444,23 @@ pub fn show(editor: &mut Editor, ui: &mut egui::Ui) -> Vec<Action> {
     if let Some((id, modifiers)) = clicked {
         editor.outliner_click(id, modifiers);
     }
-    double_clicked.map_or_else(Vec::new, |id| editor.outliner_double_click(id))
+    if let Some(id) = secondary {
+        editor.outliner_secondary_click(id);
+    }
+    let mut actions = Vec::new();
+    if let Some(ids) = group_eye {
+        actions.extend(editor.toggle_all_hidden(&ids));
+    }
+    if let Some(id) = row_eye {
+        actions.extend(editor.toggle_hidden(id));
+    }
+    if let Some(action) = menu {
+        actions.extend(editor.outliner_menu(action));
+    }
+    if let Some(id) = double_clicked {
+        actions.extend(editor.outliner_double_click(id));
+    }
+    actions
 }
 
 /// The row of an object: type and script name on the left, the owner in the colour of its slot on the right.
@@ -411,6 +476,12 @@ fn row_button<'a>(t: Texts, row: &Row, width: f32, height: f32) -> egui::Button<
     let owner = match owner_color(row.owner) {
         Some(color) => egui::RichText::new(owner).color(color),
         None => egui::RichText::new(owner).weak(),
+    };
+    // A hidden object is listed dimmed.
+    let left = if row.hidden {
+        egui::RichText::new(left).weak()
+    } else {
+        egui::RichText::new(left)
     };
     egui::Button::selectable(row.selected, left)
         .right_text(owner)

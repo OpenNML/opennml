@@ -47,13 +47,13 @@ pub fn build_pane(
     editor
         .doc
         .as_ref()
-        .map(|doc| {
+        .map(|_| {
             MapPane::build(
                 device,
                 queue,
                 format,
                 &editor.vfs,
-                doc,
+                editor.map_scene()?,
                 &view_options(ui_width),
             )
         })
@@ -97,12 +97,16 @@ impl Stage<'_> {
             match action {
                 Action::Reload => self.reload(editor),
                 Action::ObjectsChanged => {
-                    if let (Some(pane), Some(doc)) = (self.pane.as_mut(), &editor.doc)
-                        && let Err(error) =
-                            pane.refresh_objects(self.device, self.queue, &editor.vfs, doc)
-                    {
-                        log::error!("{error:#}");
-                        editor.status = Some(format!("{error:#}"));
+                    if let Some(pane) = self.pane.as_mut() {
+                        match editor.map_scene() {
+                            Ok(scene) => {
+                                pane.refresh_objects(self.device, self.queue, &editor.vfs, scene);
+                            }
+                            Err(error) => {
+                                log::error!("{error:#}");
+                                editor.status = Some(format!("{error:#}"));
+                            }
+                        }
                     }
                 }
                 Action::ToggleFreeCamera => {
