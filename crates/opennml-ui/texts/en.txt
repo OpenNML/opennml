@@ -189,3 +189,5 @@
 99556=A script of the level uses the name "%s" of a deleted object.
 99557=Object %s (%s) belongs to slot %s, which has no player.
 99558=The level plays as a map but has no start position: its players start only with their placed objects.
+99600=Duplicate
+99601=duplicate objects
