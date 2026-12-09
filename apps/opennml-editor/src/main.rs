@@ -5,6 +5,7 @@
 mod app;
 mod check_panel;
 mod control;
+mod details;
 mod editor;
 mod frame;
 mod level_view;
