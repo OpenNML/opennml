@@ -536,6 +536,17 @@ impl MapPane {
         self.map.free.is_some()
     }
 
+    /// Direction the active camera looks along on the ground (unit vector `[x, z]`); `None` looking straight down.
+    pub fn ground_forward(&self) -> Option<[f32; 2]> {
+        let direction = match &self.map.free {
+            Some(free) => free.direction(),
+            None => self.map.camera.target - self.map.camera.eye,
+        };
+        Vec2::new(direction.x, direction.z)
+            .try_normalize()
+            .map(|d| d.to_array())
+    }
+
     pub fn toggle_free_camera(&mut self) {
         toggle_free_camera(&mut self.map.free, &self.map.camera);
     }

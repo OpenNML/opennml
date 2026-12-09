@@ -174,7 +174,6 @@ mod tests {
     use super::*;
     use std::collections::BTreeSet;
 
-    use crate::editor::DUPLICATE_OFFSET;
     use serde_json::json;
 
     use crate::testkit::{RIVER, editor};
@@ -494,7 +493,7 @@ mod tests {
         assert_eq!(doc.objects().len(), objects.len() + 2);
         let copies = doc.last_created_objects().to_vec();
         assert_eq!(editor.selection, copies.iter().copied().collect());
-        let [dx, dz] = DUPLICATE_OFFSET;
+        let [dx, dz] = editor.duplicate_offset();
         for (original, &copy) in originals.iter().zip(&copies) {
             let copy = doc.object(copy).unwrap();
             assert_eq!((copy.guid, copy.owner), (original.guid, original.owner));

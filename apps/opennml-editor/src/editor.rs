@@ -18,9 +18,9 @@ use crate::texts::{self, Texts};
 /// Degrees one step of R / Shift+R turns the selected objects.
 pub const ROTATE_STEP: f32 = 15.0;
 
-/// Ground offset `[dx, dz]` of the copies when the surface duplicates the selection: a little to the side, so the copy
-/// does not hide in the original.
-pub const DUPLICATE_OFFSET: [f32; 2] = [48.0, 48.0];
+/// How far a copy made from the surface stands to the right of its original and toward the camera (world units):
+/// diagonally below it on the screen, so the copy does not hide in the original.
+pub const DUPLICATE_STEP: f32 = 48.0;
 
 /// The bar on the right: the outliner and below it the details of the selection while editing, the panel of a
 /// running test play instead. One ID, so both keep the width the user gave the bar.
@@ -88,6 +88,9 @@ pub struct Editor {
     pub free_camera: bool,
     /// Point the game camera looks at (mirrors the map view, for the control channel); `None` without a map.
     pub camera_target: Option<[f32; 3]>,
+    /// Direction the camera of the map looks along on the ground (unit vector `[x, z]`, mirrors the map view, for the
+    /// offset of copies); `None` without a map.
+    pub camera_forward: Option<[f32; 2]>,
     /// Selected objects of the document.
     pub selection: BTreeSet<ObjectId>,
     /// Objects hidden in the map view (view state only: not saved, a test play shows them); the outliner marks them.
@@ -134,6 +137,7 @@ impl Editor {
             status: None,
             free_camera: false,
             camera_target: None,
+            camera_forward: None,
             selection: BTreeSet::new(),
             hidden: BTreeSet::new(),
             outliner: Default::default(),
@@ -356,14 +360,14 @@ impl Editor {
         self.execute(Command::delete_objects(ids))
     }
 
-    /// Duplicates the selected objects by [`DUPLICATE_OFFSET`] (one step) and selects the copies. Start positions stay
-    /// out (a slot has only one); a selection of start positions only duplicates nothing.
+    /// Duplicates the selected objects by [`Editor::duplicate_offset`] (one step) and selects the copies. Start
+    /// positions stay out (a slot has only one); a selection of start positions only duplicates nothing.
     pub fn duplicate_selection(&mut self) -> Vec<Action> {
         let ids = self.duplicable_selection();
         if ids.is_empty() {
             return Vec::new();
         }
-        let [dx, dz] = DUPLICATE_OFFSET;
+        let [dx, dz] = self.duplicate_offset();
         let actions = self.execute(Command::duplicate_objects(ids, dx, dz));
         if let Some(doc) = &self.doc
             && !actions.is_empty()
@@ -371,6 +375,18 @@ impl Editor {
             self.selection = doc.last_created_objects().iter().copied().collect();
         }
         actions
+    }
+
+    /// Ground offset `[dx, dz]` of copies made from the surface: [`DUPLICATE_STEP`] to the right of the view and as
+    /// much toward the camera of the map ([`Editor::camera_forward`]); without a map view as seen from the camera a
+    /// level starts with.
+    pub fn duplicate_offset(&self) -> [f32; 2] {
+        let start = -opennml_world::camera::DEFAULT_CAMERA_OFFSET;
+        let [x, z] = self
+            .camera_forward
+            .unwrap_or_else(|| glam::Vec2::new(start.x, start.z).normalize().to_array());
+        // The right of a camera looking along (x, z) is (z, -x) (left-handed, y up), the camera lies toward (-x, -z).
+        [DUPLICATE_STEP * (z - x), DUPLICATE_STEP * (-x - z)]
     }
 
     /// The selected objects a duplicate copies: all but the start positions.
@@ -1075,5 +1091,53 @@ mod title_tests {
             window_title(Some(("My_Map", true))),
             "OpenNML Editor (preview) - My_Map *"
         );
+    }
+}
+
+#[cfg(test)]
+mod duplicate_tests {
+    use std::collections::BTreeSet;
+
+    use crate::testkit::river;
+
+    /// Ground offset `[dx, dz]` of the copy of an object duplicated from the surface while the camera of the map looks
+    /// along `forward` on the ground (`None`: no map view); `None` without the corpus.
+    fn offset_of_copy(forward: Option<[f32; 2]>) -> Option<[f32; 2]> {
+        let dir = tempfile::tempdir().unwrap();
+        let mut editor = river(dir.path())?;
+        editor.camera_forward = forward;
+        let original = editor.level.as_ref().unwrap().objects()[10].clone();
+        editor.selection = BTreeSet::from([original.id]);
+        editor.duplicate_selection();
+        let copy = editor.selection.first().copied().unwrap();
+        assert_ne!(copy, original.id);
+        let copy = editor.level.as_ref().unwrap().object(copy).unwrap();
+        Some([
+            copy.position[0] - original.position[0],
+            copy.position[2] - original.position[2],
+        ])
+    }
+
+    fn assert_near(offset: [f32; 2], expected: [f32; 2]) {
+        let near = (offset[0] - expected[0]).abs() < 0.05 && (offset[1] - expected[1]).abs() < 0.05;
+        assert!(near, "{offset:?}, expected {expected:?}");
+    }
+
+    /// A copy stands a little to the right of its original and toward the camera, so it shows diagonally below the
+    /// original on the screen whichever way the camera looks; without a map view as seen from the camera a level
+    /// starts with.
+    #[test]
+    fn a_copy_stands_diagonally_toward_the_camera() {
+        // Looking along +z the right is +x and the camera is toward -z.
+        let Some(offset) = offset_of_copy(Some([0.0, 1.0])) else {
+            return;
+        };
+        assert_near(offset, [48.0, -48.0]);
+        // Looking along +x the right is -z and the camera is toward -x.
+        assert_near(offset_of_copy(Some([1.0, 0.0])).unwrap(), [-48.0, -48.0]);
+        // Looking along -z: right is -x, the camera toward +z.
+        assert_near(offset_of_copy(Some([0.0, -1.0])).unwrap(), [-48.0, 48.0]);
+        // The camera of a level start looks along (10026, 10381) on the ground.
+        assert_near(offset_of_copy(None).unwrap(), [1.18, -67.87]);
     }
 }
