@@ -259,14 +259,15 @@ impl MapPane {
                 editor.click(hit, add);
             }
             let start = self.map.ground_point(&params, at, size);
-            if let (Some(id), false, Some(start)) = (hit, add, start) {
-                let doc = editor.doc.as_ref().expect("document");
+            if let (Some(id), false, Some(start), Some(level)) =
+                (hit, add, start, editor.level.as_ref())
+            {
                 self.drag = Some(Drag {
                     press,
                     start,
                     objects: editor
                         .map_selection()
-                        .filter_map(|id| doc.object(id))
+                        .filter_map(|id| level.object(id))
                         .map(|o| (o.id, o.guid, o.position))
                         .collect(),
                     pressed: already.then_some(id),
@@ -384,7 +385,7 @@ impl MapPane {
     /// Change of the world matrix of every previewed object (index in `map.scene.objects` -> transform applied after
     /// its world matrix): moved and turned to its target, the height on the terrain.
     fn preview_transforms(&self, editor: &Editor) -> BTreeMap<usize, Affine3A> {
-        let Some(doc) = editor.doc.as_ref() else {
+        let (Some(doc), Some(level)) = (editor.doc.as_ref(), editor.level.as_ref()) else {
             return BTreeMap::new();
         };
         let Some(edit) = self.preview_edit() else {
@@ -393,7 +394,7 @@ impl MapPane {
         editor
             .selection
             .iter()
-            .filter_map(|&id| doc.object(id))
+            .filter_map(|&id| level.object(id))
             .filter_map(|o| {
                 let [x, y, z] = o.position;
                 let (to, _) = edit.apply(Vec2::new(x, z), 0.0);
