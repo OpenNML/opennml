@@ -167,7 +167,7 @@ impl Document {
     }
 
     /// The objects standing on the terrain: index in the `.wld`, type and [`Document::ground_height`].
-    fn objects_on_ground(&self) -> Vec<(usize, u32, f32)> {
+    pub(super) fn objects_on_ground(&self) -> Vec<(usize, u32, f32)> {
         (0..self.ids.len())
             .filter_map(|index| {
                 let object = self.wld.object(index).ok()?;

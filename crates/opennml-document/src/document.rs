@@ -27,6 +27,7 @@ mod placing;
 mod players;
 mod properties;
 mod terrain;
+mod water;
 
 use history::History;
 

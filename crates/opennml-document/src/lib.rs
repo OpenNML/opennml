@@ -21,7 +21,9 @@ pub mod user_levels;
 
 pub use catalog::ObjectProperty;
 pub use check::{Finding, FindingKind, Severity};
-pub use command::{Command, CommandError, MoveObject, ObjectId, ObjectInfo, RotateObject};
+pub use command::{
+    Command, CommandError, MoveObject, ObjectId, ObjectInfo, RotateObject, WaterValues,
+};
 pub use command::{LevelDefaults, NATIONS, Resource, Resources, START_POSITION_GUID, Season};
 pub use document::{Document, NamedFile, Origin, PlayerInfo, SaveError};
 pub use owner::NEUTRAL;

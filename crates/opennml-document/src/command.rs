@@ -104,6 +104,14 @@ pub enum Command {
     SetLevelResource { resource: Resource, amount: u32 },
     /// Sets the season and time of day of the level.
     SetSeason { season: Season },
+    /// Sets the given water values of the level (`[TERRAIN] WATER_*`), one or several in one step. Objects that
+    /// stood on the water ([`crate::Document::ground_height`] of a type standing on the water, before the command
+    /// within 0.5 units) go along with the water level, not below the terrain; all other objects stay. Values the
+    /// level has already change nothing ([`CommandError::NothingToChange`]).
+    SetWater(WaterValues),
+    /// Sets the steepness limit of the level (`[TERRAIN] PATH_NORMAL`, 0 to 1): a tile whose mean normal points up
+    /// by at most this much is steep.
+    SetSteepnessLimit { limit: f32 },
     /// Sets the height of all grid points in `rect` (`[x0, z0, x1, z1]`, inclusive, grid points `0..=DIM_X` x
     /// `0..=DIM_Z`) to `height`. Objects on the terrain follow it ([`crate::Document::ground_height`] before the
     /// command within 0.5 units): to the new terrain height, types standing on the water not below the water level;
@@ -111,6 +119,34 @@ pub enum Command {
     /// grid points around them; every other record keeps its bytes. A rect whose grid points have this height
     /// already changes nothing ([`CommandError::NothingToChange`]).
     SetHeightRect { rect: [u32; 4], height: f32 },
+}
+
+/// Water values of a level for [`Command::SetWater`]; `None` keeps a value. Serialized without the `None` fields:
+/// `{"level":-10.0,"max_depth":600}`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+pub struct WaterValues {
+    /// Water level (`WATER_LEVEL`): the one height up to which the level stands under water.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub level: Option<f32>,
+    /// Depth at which the water alpha reaches its maximum (`WATER_MAXDEPTH`, 1-100000).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_depth: Option<i32>,
+    /// Smallest and largest water alpha (`WATER_MINALPHA`, `WATER_MAXALPHA`, 0-255).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_alpha: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_alpha: Option<i32>,
+    /// Draw the water with its textures (`WATER_USETEXTURE`); both textures must be in the project file then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub use_texture: Option<bool>,
+    /// Water textures (`WATER_BASE_TEXTUREGUID`, `WATER_REFRACTION_TEXTUREGUID`): `TEX_GUID` of the project file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_texture: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refraction_texture: Option<u32>,
+    /// Tiles per repetition of the water textures (`WATER_TEXTURETILING`, 1-1000).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub texture_tiling: Option<i32>,
 }
 
 /// Nations of `PLAYER_PLAYER` in the order of the game (`dropdown.ini`, list 0).
@@ -284,6 +320,8 @@ impl Command {
             | Self::SetStartResource { .. }
             | Self::SetLevelResource { .. }
             | Self::SetSeason { .. }
+            | Self::SetWater(_)
+            | Self::SetSteepnessLimit { .. }
             | Self::SetHeightRect { .. } => Vec::new(),
             Self::SetObjectProperty { objects, .. }
             | Self::ResetObjectProperty { objects, .. }
@@ -377,6 +415,16 @@ pub enum CommandError {
     /// A text the `.lvl` cannot hold (`"`, line break, a character outside cp1252).
     #[error("the level file cannot hold the text \"{0}\"")]
     InvalidText(String),
+    /// A value of `[TERRAIN]` outside what the command takes: field of the command, value, allowed range.
+    #[error("{field} does not take the value {value} (allowed: {allowed})")]
+    InvalidTerrainValue {
+        field: String,
+        value: String,
+        allowed: String,
+    },
+    /// A texture (`TEX_GUID`) that is not in the project file of the level.
+    #[error("texture {0} is not in the project file")]
+    UnknownTexture(u32),
     #[error("the command changes nothing")]
     NothingToChange,
     /// A rectangle `[x0, z0, x1, z1]` that is empty or reaches outside the map (`0..=max_x` x `0..=max_z`).
