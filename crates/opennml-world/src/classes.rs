@@ -22,6 +22,8 @@ pub mod module {
     pub const NATUR: u32 = 5;
     pub const RESOURCE: u32 = 6;
     pub const MULTI_HEAD: u32 = 0x0B;
+    /// Swimming (`CPropertySwimming`): units that swim in deep water.
+    pub const SWIM: u32 = 0x0F;
     pub const TRAIN: u32 = 0x21;
     pub const MULTI_PART: u32 = 0x33;
 }
@@ -83,6 +85,14 @@ impl ShadowKind {
 /// GUIDs with ship flag `ObjectRenderer+0x74` (constructor `0x00549A1B`), only if
 /// `OBJ_SCAFFOLD_FILENAME` is set.
 pub const SHIP_GUIDS: [u32; 6] = [1108, 1109, 1117, 2009, 2010, 3505];
+
+/// Walk flag (`VALUEID 10003`) of the layer bit water (`0x20` of the layer mask `>> 8 & 0x3F`): the type moves in
+/// the water (swimmers, sharks, canoes, ships); see re/pathfinding 1.2.
+pub const WALK_WATER: u32 = 0x2000;
+
+/// Stand flag (`VALUEID 30003`) `ONWATER`: `SnapHeightToTerrain` keeps the type at least at the water level
+/// (`GameObject_MatchesClass(0x102)`).
+pub const STAND_ONWATER: u32 = 0x100;
 
 /// Render bit `0x2`: the object goes through the receiver pass (shadow on the ground).
 pub const RENDER_SHADOW: u32 = 0x2;
@@ -161,6 +171,20 @@ impl TypeClass {
             }
             _ => false,
         }
+    }
+
+    /// The game keeps objects of the type at least at the water level when it creates them (stand flag
+    /// [`STAND_ONWATER`], `MatchesClass(0x102)` in `SnapHeightToTerrain`, re/object-lifecycle): canoes, ships, some
+    /// heroes.
+    pub fn stands_on_water(&self) -> bool {
+        self.matches(STAND_ONWATER | module::STAND)
+    }
+
+    /// The type moves in the water: its walk layer includes water ([`WALK_WATER`]: swimmers, sharks, canoes, ships)
+    /// or it has the swimming module. In the shipped data the 38 types with module 15 are exactly those with walk
+    /// flags water and size 1 x 1 (re/swim-dive 9).
+    pub fn swims(&self) -> bool {
+        self.matches(WALK_WATER | module::WALK) || self.has_module(module::SWIM)
     }
 
     /// Special class `ObjectRenderer+0xD4` = `Q(0x406)`: gold deposit and fertile soil.
@@ -550,5 +574,53 @@ mod tests {
         assert!(!in_no_shadow_area(&areas, (5, 5)));
         assert!(!in_no_shadow_area(&areas, (1, 4)));
         assert!(!in_no_shadow_area(&areas, (50, 50)));
+    }
+
+    /// Who stays at the water: the stand flag `ONWATER` (canoes, ships) and the walk layer water (swimmers with
+    /// module 15, sharks, ships); land units, buildings and nature do not.
+    #[test]
+    fn types_standing_on_the_water_and_types_that_swim() {
+        let water = parse_property_ini(
+            "GUID 1402
+NAME WID_Archer
+PROPID 0
+VALUEID 10003 6 1 276736
+PROPID 2
+PROPID 15
+             GUID 3416
+NAME ANI_Shark
+PROPID 0
+VALUEID 10003 6 1 2122752
+PROPID 2
+             GUID 1408
+NAME WID_Canoe
+PROPID 0
+VALUEID 10003 6 1 205312
+PROPID 2
+VALUEID 30003 6 1 256
+             GUID 2724
+NAME MPM_Hero
+PROPID 0
+VALUEID 10003 6 1 264448
+PROPID 2
+VALUEID 30003 6 1 256
+",
+        );
+        let both = |guid: u32| {
+            let class = water.get(&guid).map_or_else(|| class(guid), TypeClass::new);
+            (class.stands_on_water(), class.swims())
+        };
+        assert_eq!(
+            both(1402),
+            (false, true),
+            "swimmer: land and water, module 15"
+        );
+        assert_eq!(both(3416), (false, true), "shark: water only");
+        assert_eq!(both(1408), (true, true), "canoe: water, ONWATER");
+        assert_eq!(both(2724), (true, false), "hero: land only, ONWATER");
+        assert_eq!(both(2006), (false, false), "land unit");
+        for guid in [1901, 3602, 3707, 3500] {
+            assert_eq!(both(guid), (false, false), "{guid}");
+        }
     }
 }

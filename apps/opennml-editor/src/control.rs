@@ -616,7 +616,7 @@ mod tests {
         );
     }
 
-    /// An agent reads the check: a map without findings, then the start position of a slot deleted (an error) and
+    /// An agent reads the check: a map without errors, then the start position of a slot deleted (an error) and
     /// an object placed for a slot without player (a warning); choosing a finding in the surface shows its object.
     #[test]
     fn an_agent_reads_the_check_of_the_working_state() {
@@ -630,11 +630,16 @@ mod tests {
         );
         let query = json!({"id": 2, "cmd": "editor_query", "query": {"kind": "check"}});
         let clean = ok(&mut editor, query.clone()).value;
-        assert_eq!(
-            clean,
-            json!({"errors": 0, "warnings": 0, "findings": []}),
-            "{clean}"
-        );
+        // No errors; the only warnings: five palms on the shore under the water level.
+        assert_eq!(clean["errors"], 0, "{clean}");
+        assert_eq!(clean["warnings"], 5, "{clean}");
+        let kinds: Vec<&Value> = clean["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|f| &f["kind"])
+            .collect();
+        assert_eq!(kinds, [&json!("object_under_water"); 5], "{clean}");
 
         // The second player loses its start position; an object goes to a slot without player.
         let players = ok(

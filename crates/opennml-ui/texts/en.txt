@@ -343,3 +343,8 @@
 99991=A new level is saved as an own level under a name.
 99992=An empty level: one ground texture, one height, no players and objects. Light, fog and shadow as in a typical original level.
 99998=The level has no players: add one under Players.
+100000=The start position of slot %s lies under the water level.
+100001=The start position of slot %s lies on a steep tile.
+100002=Object %s (%s) stands under the water level, but its type neither stands on the water nor swims.
+100003=Building %s (%s) stands on a steep tile.
+100004=Object %s (%s) lies more than 1000 units above or below the terrain; the game puts it at the water level when it loads the level.
