@@ -320,3 +320,8 @@
 99934=flaches Wasser
 99935=tiefes Wasser
 99936=nicht bebaubar
+100000=Die Startposition von Platz %s liegt unter dem Wasserspiegel.
+100001=Die Startposition von Platz %s liegt auf einer steilen Kachel.
+100002=Objekt %s (%s) steht unter dem Wasserspiegel, sein Typ steht aber weder auf dem Wasser noch schwimmt er.
+100003=Gebäude %s (%s) steht auf einer steilen Kachel.
+100004=Objekt %s (%s) liegt mehr als 1000 Einheiten über oder unter dem Gelände; das Spiel setzt es beim Laden des Levels auf die Wasserhöhe.

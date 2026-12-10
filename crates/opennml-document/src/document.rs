@@ -13,7 +13,7 @@ use opennml_formats::text::decode_cp1252;
 use opennml_formats::tlm::{TextureMap, parse_tlm};
 use opennml_formats::wld::WldFile;
 use opennml_rda::{Vfs, normalize_path, user_level_path};
-use opennml_world::classes::ObjectTypes;
+use opennml_world::classes::{ObjectTypes, TypeClass};
 use opennml_world::level::{LevelScene, load_level};
 use opennml_world::terrain::{Terrain, TerrainChange};
 
@@ -277,6 +277,21 @@ impl Document {
     /// `property.ini`? `GameWorld_CreateObject` creates nothing otherwise.
     pub(crate) fn creates(&self, guid: u32) -> bool {
         !self.types.parts(guid).is_empty()
+    }
+
+    /// Class of the object the game creates for type `guid`: of the type itself, or of the first part a rider
+    /// translates to (the rider); `None` if the game does not create the type.
+    pub(crate) fn type_class(&self, guid: u32) -> Option<TypeClass> {
+        let first = *self.types.parts(guid).first()?;
+        self.types.class(first)
+    }
+
+    /// Type `guid` stands on the water in the project file (`OBJ_ONWATER`, as [`Document::ground_height`] uses it).
+    pub(crate) fn on_water_in_project(&self, guid: u32) -> bool {
+        self.project
+            .objects
+            .get(&guid)
+            .is_some_and(|kind| kind.on_water)
     }
 
     /// Width and depth of the map in world units.

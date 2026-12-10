@@ -320,3 +320,8 @@
 99934=shallow water
 99935=deep water
 99936=not buildable
+100000=The start position of slot %s lies under the water level.
+100001=The start position of slot %s lies on a steep tile.
+100002=Object %s (%s) stands under the water level, but its type neither stands on the water nor swims.
+100003=Building %s (%s) stands on a steep tile.
+100004=Object %s (%s) lies more than 1000 units above or below the terrain; the game puts it at the water level when it loads the level.

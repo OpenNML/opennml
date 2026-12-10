@@ -317,7 +317,7 @@ fn every_kind_of_finding_has_its_text_in_english_and_german() {
     );
     assert_eq!(missing.to_string(), "Slot 1 has no start position.");
     // One placeholder per argument of the kind.
-    let args = [1, 1, 2, 1, 0, 2, 3, 1, 3];
+    let args = [1, 1, 2, 1, 0, 2, 3, 1, 3, 1, 1, 2, 2, 2];
     for (kind, args) in FindingKind::ALL.into_iter().zip(args) {
         for version in [GameVersion::English, GameVersion::German] {
             let text = own_texts::text(kind.text_id(), version)

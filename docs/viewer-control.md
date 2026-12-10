@@ -2594,8 +2594,15 @@ taken by several players (`duplicate_slot`) and a slot without start position (`
 level script and no start position at all needs none: it starts its players through placed objects and the script,
 as the campaign missions do). Warnings: an object outside the map (`outside_map`, the game does not create it), a type
 the game does not create (`unknown_type`, no entry in `property.ini`), the name of a deleted object that a script of
-the level uses (`deleted_script_name`, deleted since the level was opened) and an object owned by a slot without
-player (`owner_without_player`). Errors block the test play (`editor_test_start` answers with the error `the check of
+the level uses (`deleted_script_name`, deleted since the level was opened), an object owned by a slot without
+player (`owner_without_player`), and terrain that gets players or objects into trouble, which the game loads all the
+same: a start position whose terrain lies under the water level (`start_position_under_water`) or on a steep tile
+(`start_position_steep`, both with `slot` and `object`), an object under the water level whose type neither stands
+on the water (`OBJ_ONWATER` of the project or the stand flag `ONWATER`) nor swims (walk layer water or the swimming
+module) and is no nature object (`object_under_water`), a building on a steep tile (`building_on_steep_tile`) and an
+object more than 1000 units above or below the terrain (`far_from_terrain`; the game puts it at the water level when
+it loads the level). "Under the water level" is the terrain under the object, where the game sets it; "steep" is the
+classification of `walkability`. Errors block the test play (`editor_test_start` answers with the error `the check of
 the level reports N error(s): ...`), not saving. The surface shows the same check in the panel "Check" (F7), a click
 on a finding selects its object or opens its slot.
 
