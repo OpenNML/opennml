@@ -7,7 +7,10 @@
 //!   errors. Errors block the test play, not saving.
 //! - **Warnings** are what the game takes but silently leaves out or what breaks later: an object outside the map
 //!   (`GameWorld_CreateObject` does not create it), a type the game does not create (no entry in `property.ini`), a
-//!   deleted object whose script name a script of the level uses, an owner on a slot without player.
+//!   deleted object whose script name a script of the level uses, an owner on a slot without player. And terrain that
+//!   gets players or objects into trouble, which the original loads all the same: a start position under the water
+//!   level or on a steep tile, an object under the water level whose type neither stands on the water nor swims, a
+//!   building on a steep tile, an object more than 1000 units above or below the terrain.
 
 use std::collections::BTreeSet;
 use std::fmt;
@@ -17,6 +20,7 @@ use opennml_rda::{GameVersion, Vfs};
 use opennml_sim::rules::Rules;
 use opennml_sim::setup::{AMBIENT, new_match};
 use opennml_ui::own_texts;
+use opennml_world::classes::{BaseModule, TypeClass};
 use opennml_world::level::load_level;
 use serde::Serialize;
 
@@ -66,6 +70,18 @@ pub enum FindingKind {
     DeletedScriptName,
     /// An object belongs to a slot that has no player. Args: object id, type name, slot.
     OwnerWithoutPlayer,
+    /// The terrain under a start position lies below the water level. Args: slot.
+    StartPositionUnderWater,
+    /// A start position lies on a steep tile (the classification of the walkability). Args: slot.
+    StartPositionSteep,
+    /// The terrain under an object lies below the water level (the game sets the object on it), and its type neither
+    /// stands on the water nor swims. Args: object id, type name.
+    ObjectUnderWater,
+    /// A building lies on a steep tile. Args: object id, type name.
+    BuildingOnSteepTile,
+    /// An object lies more than 1000 units above or below the terrain: the game puts it at the water level when it
+    /// loads the level. Args: object id, type name.
+    FarFromTerrain,
 }
 
 impl FindingKind {
@@ -81,7 +97,12 @@ impl FindingKind {
             | Self::OutsideMap
             | Self::UnknownType
             | Self::DeletedScriptName
-            | Self::OwnerWithoutPlayer => Severity::Warning,
+            | Self::OwnerWithoutPlayer
+            | Self::StartPositionUnderWater
+            | Self::StartPositionSteep
+            | Self::ObjectUnderWater
+            | Self::BuildingOnSteepTile
+            | Self::FarFromTerrain => Severity::Warning,
         }
     }
 
@@ -98,11 +119,16 @@ impl FindingKind {
             Self::UnknownType => 99_555,
             Self::DeletedScriptName => 99_556,
             Self::OwnerWithoutPlayer => 99_557,
+            Self::StartPositionUnderWater => 100_000,
+            Self::StartPositionSteep => 100_001,
+            Self::ObjectUnderWater => 100_002,
+            Self::BuildingOnSteepTile => 100_003,
+            Self::FarFromTerrain => 100_004,
         }
     }
 
     /// Every kind, in the order the check lists them.
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 15] = [
         Self::LevelRejected,
         Self::MatchRejected,
         Self::NoPlayers,
@@ -113,6 +139,11 @@ impl FindingKind {
         Self::UnknownType,
         Self::DeletedScriptName,
         Self::OwnerWithoutPlayer,
+        Self::StartPositionUnderWater,
+        Self::StartPositionSteep,
+        Self::ObjectUnderWater,
+        Self::BuildingOnSteepTile,
+        Self::FarFromTerrain,
     ];
 }
 
@@ -178,6 +209,7 @@ impl Document {
         findings.extend(self.rejection(vfs));
         findings.extend(self.slot_findings());
         findings.extend(self.object_findings());
+        findings.extend(self.terrain_findings());
         findings.extend(self.deleted_script_names());
         findings.sort_by_key(|f| f.severity != Severity::Error);
         findings
@@ -315,6 +347,85 @@ impl Document {
         outside.into_iter().chain(unknown).chain(orphaned).collect()
     }
 
+    /// Terrain that gets players or objects into trouble, per object in file order: start positions under the water
+    /// level or on a steep tile; objects the game creates (no start positions, no ambient effects, only inside the
+    /// map) more than [`FAR_FROM_TERRAIN`] away from the terrain, else under the water level without belonging there
+    /// ([`Document::belongs_under_water`]); buildings on a steep tile. "Steep" is the classification of the tiles the
+    /// walkability shows ([`Document::steep_at`]). The terrain height is the one the game sets an object on when it
+    /// creates it (`SnapHeightToTerrain`, re/object-lifecycle), whatever height the `.wld` gives.
+    fn terrain_findings(&self) -> Vec<Finding> {
+        let terrain = self.terrain();
+        let water_level = terrain.params.water_level;
+        let mut start_under_water = Vec::new();
+        let mut start_steep = Vec::new();
+        let mut under_water = Vec::new();
+        let mut steep_buildings = Vec::new();
+        let mut far = Vec::new();
+        for object in self.objects() {
+            let id = object.id;
+            let [x, y, z] = object.position;
+            if self.tile_at(x, z).is_none() {
+                continue;
+            }
+            let ground = terrain.height_at(x, z);
+            if object.guid == START_POSITION_GUID {
+                let Some(slot) = object.owner else {
+                    continue;
+                };
+                let finding = |kind| {
+                    Finding::new(kind, vec![slot.to_string()])
+                        .object(id)
+                        .slot(slot)
+                };
+                if ground < water_level {
+                    start_under_water.push(finding(FindingKind::StartPositionUnderWater));
+                }
+                if self.steep_at(x, z) {
+                    start_steep.push(finding(FindingKind::StartPositionSteep));
+                }
+                continue;
+            }
+            if AMBIENT.contains(&object.guid) {
+                continue;
+            }
+            let Some(class) = self.type_class(object.guid) else {
+                continue;
+            };
+            let type_name = self
+                .type_name(object.guid)
+                .map_or_else(|| object.guid.to_string(), str::to_string);
+            let finding =
+                |kind| Finding::new(kind, vec![id.0.to_string(), type_name.clone()]).object(id);
+            if (y - ground).abs() > FAR_FROM_TERRAIN {
+                far.push(finding(FindingKind::FarFromTerrain));
+            } else if ground < water_level && !self.belongs_under_water(object.guid, &class) {
+                under_water.push(finding(FindingKind::ObjectUnderWater));
+            }
+            if class.base == Some(BaseModule::Building) && self.steep_at(x, z) {
+                steep_buildings.push(finding(FindingKind::BuildingOnSteepTile));
+            }
+        }
+        start_under_water
+            .into_iter()
+            .chain(start_steep)
+            .chain(under_water)
+            .chain(steep_buildings)
+            .chain(far)
+            .collect()
+    }
+
+    /// May an object of type `guid` (class `class`) stand under the water level? Types standing on the water (the
+    /// game keeps them at least at the water level: `OBJ_ONWATER` of the project, as the editor places them, or the
+    /// stand flag `ONWATER` of the game), types that swim (walk layer water or the swimming module: swimmers,
+    /// sharks, canoes, ships), and nature (rocks, bushes, rushes: decoration, which the game deliberately lets stand
+    /// under the water - it blocks the path grid only above the water level, re/pathfinding 1.4).
+    fn belongs_under_water(&self, guid: u32, class: &TypeClass) -> bool {
+        self.on_water_in_project(guid)
+            || class.stands_on_water()
+            || class.swims()
+            || class.base == Some(BaseModule::Natur)
+    }
+
     /// Names of objects deleted since the document was opened that the level script or a dialog script uses as an
     /// object or group name, in name order.
     fn deleted_script_names(&self) -> Vec<Finding> {
@@ -369,6 +480,10 @@ impl fmt::Display for BlockedBy<'_> {
         )
     }
 }
+
+/// Distance of an object from the terrain beyond which the game does not find the terrain under it and puts it at
+/// the water level: `Terrain_GetHeightAt` casts its ray from `y + 1000` down to `y - 1000` (re/motion 6.4).
+const FAR_FROM_TERRAIN: f32 = 1000.0;
 
 /// Display of the errors that block a test play ([`TestPlayError::Blocked`]).
 pub(crate) struct BlockedBy<'a>(pub &'a [Finding]);

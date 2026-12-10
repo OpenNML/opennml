@@ -343,6 +343,11 @@
 99991=Ein neues Level wird unter einem Namen als eigenes Level gespeichert.
 99992=Ein leeres Level: eine Bodentextur, eine Höhe, keine Spieler und Objekte. Licht, Nebel und Schatten wie in einem typischen Originallevel.
 99998=Das Level hat keine Spieler: Füge unter Spieler einen hinzu.
+100000=Die Startposition von Platz %s liegt unter dem Wasserspiegel.
+100001=Die Startposition von Platz %s liegt auf einer steilen Kachel.
+100002=Objekt %s (%s) steht unter dem Wasserspiegel, sein Typ steht aber weder auf dem Wasser noch schwimmt er.
+100003=Gebäude %s (%s) steht auf einer steilen Kachel.
+100004=Objekt %s (%s) liegt mehr als 1000 Einheiten über oder unter dem Gelände; das Spiel setzt es beim Laden des Levels auf die Wasserhöhe.
 100020=Aus Zufallskarte
 100021=Die Karte, die der Zufallskartengenerator des Spiels aus dem Startwert macht: Höhen, Bodentexturen und Objekte, je Spielerplatz ein Spieler mit Startposition. Licht und Schatten der Tageszeit wie auf einer Zufallskarte; dieselben Werte ergeben dasselbe Level.
 100022=Startwert
