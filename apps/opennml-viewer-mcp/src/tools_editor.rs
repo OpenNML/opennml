@@ -92,7 +92,9 @@ pub struct EditorCommandParams {
     /// {"op": "set_object_property", "objects": [3], "property": 14, "value": "500"}, reset_object_property,
     /// set_owner, add_player, remove_player, set_player, set_start_resource, set_level_resource, set_season,
     /// {"op": "set_height_rect", "rect": [x0, z0, x1, z1], "height": 120.0} (grid points, inclusive; objects on the
-    /// terrain follow it) (docs/viewer-control.md). An unknown op is an error that names all commands the editor
+    /// terrain follow it), {"op": "brush_stroke", "tool": {"kind": "raise"}, "brush": {"radius": 3.0, "strength":
+    /// 0.5, "falloff": 0.5}, "points": [[x, z], ...]} (tool kinds raise, lower, smooth, flatten with "height";
+    /// radius in tiles; stamped every quarter radius along the points) (docs/viewer-control.md). An unknown op is an error that names all commands the editor
     /// knows.
     pub command: Value,
 }
