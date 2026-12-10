@@ -35,7 +35,7 @@ const PALETTE_HEIGHT: f32 = 230.0;
 
 /// `TEX_MAP_COLOR` (128, 128, 128) of the textures that are no ground textures: the project gives it to the grids
 /// (`raster*.tga`), the grey area (`50grey.tga`) and the two water surfaces of the Caribbean water, which no map
-/// script paints and which lie on 361 of some 1.1 million tiles of the shipped levels. Every other texture has a
+/// script paints and which lie on 361 of the 897,280 tiles of the shipped levels. Every other texture has a
 /// color of its own.
 pub const NO_MAP_COLOR: u32 = 0x0080_8080;
 
@@ -305,7 +305,7 @@ mod tests {
 
     /// Of the 48 textures of the project of the shipped levels the palette leaves out the 4 grids, the grey area and
     /// the two water surfaces of the Caribbean water: no map script names them, and the levels have them on 361 of
-    /// some 1.1 million tiles.
+    /// 897,280 tiles.
     #[test]
     fn the_palette_leaves_out_the_grids_grey_and_caribbean_water_surfaces() {
         let dir = tempfile::tempdir().unwrap();
