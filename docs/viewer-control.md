@@ -53,7 +53,7 @@ the main thread. Request lines are at most 1 MiB long.
 
 | Command | Parameters | Result |
 |---|---|---|
-| `hello` | - | `{"protocol": 52, "pid", "backend", "adapter"}` (backend/adapter `null` as long as the GPU is not ready) |
+| `hello` | - | `{"protocol": 53, "pid", "backend", "adapter"}` (backend/adapter `null` as long as the GPU is not ready) |
 | `key` | `code` (winit spelling, e.g. `ArrowUp`, `KeyB`, `F11`), `action`: `down`/`up`/`tap`, optional `repeat` (only with `down`: that many further press events as automatic repeat; otherwise the error `repeat only with down`) | `null` |
 | `mouse_move` | `x`, `y` (window pixels) | `null` |
 | `mouse_leave` | - | `null` |

@@ -78,7 +78,9 @@ use crate::keys::check_key;
 /// `net_status.lobby.rows[].data` (`pending`, `equal`, `missing` or `differs` with `files` and `more`).
 /// 52 = level editor: the `editor_*` commands of `opennml-editor` (open, query, document command, undo, redo, save,
 /// close, dialog answer) and its test play `editor_test_*` (start, steps, report, settings, end).
-pub const PROTOCOL_VERSION: u32 = 52;
+/// 53 = editor surface: document command `duplicate_objects`, `rotate_objects` with an optional `position` per
+/// object (turn about a center in one step), and the editor `state` with `active_owner` and `placing`.
+pub const PROTOCOL_VERSION: u32 = 53;
 
 /// Error message of the control channel when the viewer no longer accepts commands (event loop
 /// ended); after that it closes the connection.
@@ -2349,7 +2351,7 @@ mod tests {
                 .contains("0, 1, 3 or 7")
         );
         assert_eq!(view(None, Some(0)).validate(), Ok(()), "0 = overlay off");
-        assert_eq!(PROTOCOL_VERSION, 52);
+        assert_eq!(PROTOCOL_VERSION, 53);
     }
 
     #[test]
@@ -3009,8 +3011,9 @@ mod tests {
         // `opennml-game`, `net_*`; 43 = `mouse_button` with `middle` (quirk
         // O-331); 44 = lobby, search and run time in the network match; 45 = menu level;
         // 46 = network savegames; 47 = replays; 48 = 3D pointer;
-        // 49 = sound driver; 50 = host migration; 51 = game data check; 52 = level editor (`editor_*`).
-        assert_eq!(PROTOCOL_VERSION, 52);
+        // 49 = sound driver; 50 = host migration; 51 = game data check; 52 = level editor (`editor_*`);
+        // 53 = editor surface (`duplicate_objects`, `rotate_objects` with `position`, editor state).
+        assert_eq!(PROTOCOL_VERSION, 53);
     }
 
     fn ki_command(action: KiAction) -> Command {
