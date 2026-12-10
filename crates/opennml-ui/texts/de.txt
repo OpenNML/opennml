@@ -240,6 +240,7 @@
 99669=Kein Objekt passt zur Suche.
 99670=Klick wählt aus, Strg+Klick und Shift+Klick erweitern die Auswahl, ein Doppelklick bringt die Kamera zum Objekt, ein Rechtsklick öffnet ein Menü, das Auge blendet das Objekt in der Kartenansicht aus.
 99671=Suche leeren
+99672=Das Level hat noch keine Objekte.
 99700=Ausblenden
 99701=Einblenden
 99702=Kamera hierhin
@@ -307,7 +308,6 @@
 99901=Malt die gewählte Bodentextur auf jede Kachel, deren Mitte im Pinselkreis liegt.
 99902=Pipette
 99903=Klick auf eine Kachel der Karte übernimmt ihre Bodentextur; danach ist wieder der Pinsel aktiv.
-99904=Gruppe %s
 99905=Gewählt: %s
 99906=Zuerst eine Bodentextur in der Palette wählen.
 99907=Diese Kachel hat keine Bodentextur der Projektdatei.
@@ -321,7 +321,7 @@
 99935=tiefes Wasser
 99936=nicht bebaubar
 99960=Tönung
-99961=Gibt jedem Gitterpunkt im Pinselkreis die gewählte Tönung; "Keine Tönung" entfernt sie.
+99961=Gibt jedem Gitterpunkt im Pinselkreis die gewählte Tönung; "Keine Tönung" entfernt sie. Wie im Spiel nimmt auch Wasser über einem getönten Gitterpunkt die Tönung an.
 99962=Klick auf die Karte übernimmt die Tönung des nächsten Gitterpunkts; danach ist wieder der Pinsel aktiv.
 99963=Keine Tönung
 99964=Malt die Gitterpunkte wieder ohne Tönung (weiß): entfernt ihre Tönung.

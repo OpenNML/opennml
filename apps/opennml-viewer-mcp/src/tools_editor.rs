@@ -105,7 +105,8 @@ pub struct EditorQueryParams {
     /// z1]} (tiles inclusive, at most 16384: rows of one letter per tile, legend . walkable, ^ steep, ~ shallow
     /// water, = deep water, x not buildable, counts per class), {"kind": "water"} (the set_water fields and
     /// steepness_limit),
-    /// {"kind": "ground_textures"} (the ground textures of the project: guid, name, group, bits, by group and name),
+    /// {"kind": "ground_textures"} (the ground textures of the project: guid, name, group, bits, palette; the palette
+    /// ones first, by name),
     /// {"kind": "tint_colors"} (the colors of the project for tints: guid, name, rgb, by guid),
     /// {"kind": "random_map_choices"} (no level needed: terrains, landscapes, daytimes = names in index order for
     /// editor_new_level random_map, sizes = [{size, max_players}]).

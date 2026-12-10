@@ -38,6 +38,15 @@ const RING_SEGMENTS: usize = 24;
 /// Segments of the brush circle.
 const BRUSH_SEGMENTS: usize = 48;
 
+/// The document's object of each object of `scene` (a scene of `doc`).
+fn object_ids(doc: &Document, scene: &LevelScene) -> Vec<Option<ObjectId>> {
+    scene
+        .objects
+        .iter()
+        .map(|o| doc.object_id(o.index))
+        .collect()
+}
+
 /// View settings of the editor: the level as at its start, without weather (it would hide the objects).
 pub fn view_options(text_width: u32) -> ViewOptions {
     ViewOptions {
@@ -80,6 +89,9 @@ pub struct MapPane {
     preview_walkability: Option<WalkabilityMap>,
     /// Colors of the overlay walkability per tile for the renderer; empty = no overlay.
     overlay_colors: Vec<[u8; 4]>,
+    /// The document's object of each object of `map.scene.objects`: a refresh keeps the effects of the objects it
+    /// shows again.
+    object_ids: Vec<Option<ObjectId>>,
 }
 
 /// Dragging the selection with the left mouse button.
@@ -107,16 +119,18 @@ impl Drag {
 }
 
 impl MapPane {
-    /// Builds the map of `scene` (the scene of the document without its hidden objects, [`Editor::map_scene`]) for
-    /// targets of `format`.
+    /// Builds the map of `scene` (the scene of `doc` without its hidden objects, [`Editor::map_scene`]) for targets
+    /// of `format`.
     pub fn build(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         format: wgpu::TextureFormat,
         vfs: &Vfs,
+        doc: &Document,
         scene: LevelScene,
         view: &ViewOptions,
     ) -> Result<Self> {
+        let object_ids = object_ids(doc, &scene);
         let map = MapView::build(device, queue, format, vfs, MapLoad::from_scene(scene), view)?;
         Ok(Self {
             map,
@@ -140,16 +154,19 @@ impl MapPane {
             terrain_previewed: false,
             preview_walkability: None,
             overlay_colors: Vec::new(),
+            object_ids,
         })
     }
 
     /// Shows the objects of `scene` anew after a change (command, undo, redo, objects hidden or shown; the scene of
-    /// the document without its hidden objects, [`Editor::map_scene`]); camera and view stay.
+    /// `doc` without its hidden objects, [`Editor::map_scene`]); camera and view stay, and so do the running effects
+    /// of the objects shown before and after the change.
     pub fn refresh_objects(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         vfs: &Vfs,
+        doc: &Document,
         scene: LevelScene,
     ) {
         // The entries are built anew: the preview of a drag is gone.
@@ -158,7 +175,20 @@ impl MapPane {
         self.gizmo_drag = None;
         self.gizmo_hover = None;
         self.hovered = None;
-        self.map.replace_level_objects(device, queue, vfs, scene);
+        let ids = object_ids(doc, &scene);
+        let before: BTreeMap<ObjectId, usize> = self
+            .object_ids
+            .iter()
+            .enumerate()
+            .filter_map(|(index, id)| Some(((*id)?, index)))
+            .collect();
+        let sources: Vec<Option<usize>> = ids
+            .iter()
+            .map(|id| id.and_then(|id| before.get(&id).copied()))
+            .collect();
+        self.object_ids = ids;
+        self.map
+            .replace_level_objects(device, queue, vfs, scene, &sources);
     }
 
     /// Takes the change `change` of the terrain over from `source` (the document's terrain after the change,
@@ -1111,6 +1141,62 @@ mod tests {
             points.iter().all(|&p| area.contains(p)),
             "nothing outside the map area"
         );
+    }
+
+    /// A command keeps the effects of the objects it leaves alone running (the torch flames of the river level burn
+    /// on with their particles); only what it removes or adds changes.
+    #[test]
+    fn a_command_keeps_the_effects_of_the_other_objects_running() {
+        let dir = tempfile::tempdir().unwrap();
+        let Some(mut editor) = crate::testkit::river(dir.path()) else {
+            return;
+        };
+        let Ok((device, queue, _)) =
+            opennml_render::headless_device(opennml_render::BackendChoice::Auto)
+        else {
+            eprintln!("No graphics device - test skipped");
+            return;
+        };
+        let size = (1600, 1000);
+        let scene = editor.map_scene().unwrap();
+        let mut pane = MapPane::build(
+            &device,
+            &queue,
+            opennml_render::CAPTURE_FORMAT,
+            &editor.vfs,
+            editor.doc.as_ref().unwrap(),
+            scene,
+            &view_options(size.0),
+        )
+        .unwrap();
+        for _ in 0..40 {
+            pane.advance(&editor.vfs, FrameInput::default(), size, 25.0);
+        }
+        let before = pane.map.effects.counts();
+        assert!(before.particles > 0, "{before:?}");
+
+        // Delete the first object of the level (a type without effects) and place a palm: the objects after it move
+        // up in the list, a new one joins.
+        let doc = editor.doc.as_ref().unwrap();
+        let first = doc.object_id(0).unwrap();
+        let palm = doc.objects()[0].guid;
+        editor.execute(Command::DeleteObjects {
+            objects: vec![first],
+        });
+        editor.execute(Command::PlaceObject {
+            guid: palm,
+            x: 300.0,
+            z: 300.0,
+            rotation_y: 0.0,
+            owner: 8,
+        });
+        let scene = editor.map_scene().unwrap();
+        let doc = editor.doc.as_ref().unwrap();
+        pane.refresh_objects(&device, &queue, &editor.vfs, doc, scene);
+
+        let after = pane.map.effects.counts();
+        assert_eq!(after.particles, before.particles, "{after:?}");
+        assert_eq!(after.owned, before.owned, "{after:?}");
     }
 
     /// D strafes the free camera to the right, but Ctrl+D duplicates and leaves the camera alone; so do the other

@@ -153,11 +153,12 @@ fn screenshot(
     let (device, queue, _) = headless_device(backend)?;
     let format = CAPTURE_FORMAT;
     let mut pane = match &editor.doc {
-        Some(_) => Some(MapPane::build(
+        Some(doc) => Some(MapPane::build(
             &device,
             &queue,
             format,
             &editor.vfs,
+            doc,
             editor.map_scene()?,
             &view_options(size.0),
         )?),

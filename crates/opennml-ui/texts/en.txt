@@ -240,6 +240,7 @@
 99669=No object matches the search.
 99670=Click selects, Ctrl+click and Shift+click extend the selection, a double-click moves the camera to the object, a right-click opens a menu, the eye hides the object in the map view.
 99671=Clear the search
+99672=The level has no objects yet.
 99700=Hide
 99701=Show
 99702=Camera here
@@ -307,7 +308,6 @@
 99901=Paints the chosen ground texture on every tile whose center lies in the brush circle.
 99902=Eyedropper
 99903=Click a tile on the map to take its ground texture; then the brush is back.
-99904=Group %s
 99905=Chosen: %s
 99906=Choose a ground texture in the palette first.
 99907=This tile has no ground texture of the project file.
@@ -321,7 +321,7 @@
 99935=deep water
 99936=not buildable
 99960=Tint
-99961=Gives every grid point in the brush circle the chosen tint; "No tint" removes it.
+99961=Gives every grid point in the brush circle the chosen tint; "No tint" removes it. As in the game, water over a tinted grid point takes the tint too.
 99962=Click on the map to take the tint of the nearest grid point; then the brush is back.
 99963=No tint
 99964=Paints the grid points without a tint again (white): removes their tint.

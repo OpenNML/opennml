@@ -843,6 +843,40 @@ fn effect_moves(
     (owned, carriers)
 }
 
+/// New locations of the own effects after an edit of the level's objects without a simulation (editor), per old
+/// object ([`EffectWorld::remap_objects`]): an object continued by a new one (`sources[new] = Some(old)`, the same
+/// object of the level) keeps its effects if it kept type and model. `None` if the ambient objects (surf, fish,
+/// eagles: effects of the world, not of an object) changed: then all effects start anew.
+fn level_effect_moves(
+    old: &[opennml_world::level::PlacedObject],
+    new: &[opennml_world::level::PlacedObject],
+    sources: &[Option<usize>],
+) -> Option<Vec<Option<usize>>> {
+    use opennml_world::level::ObjectClass;
+    let ambient = |list: &[opennml_world::level::PlacedObject]| -> Vec<(u32, Vec3, Vec3)> {
+        list.iter()
+            .filter(|o| o.class == ObjectClass::Ambient)
+            .map(|o| (o.guid, o.position, o.rotation))
+            .collect()
+    };
+    if ambient(old) != ambient(new) {
+        return None;
+    }
+    let mut owned = vec![None; old.len()];
+    for (to, &source) in sources.iter().enumerate() {
+        let (Some(from), Some(b)) = (source, new.get(to)) else {
+            continue;
+        };
+        if let Some(a) = old.get(from)
+            && a.class != ObjectClass::Ambient
+            && (a.guid, &a.model) == (b.guid, &b.model)
+        {
+            owned[from] = Some(to);
+        }
+    }
+    Some(owned)
+}
+
 /// ID and owner of the game objects of an object list (comparison before the rebuild).
 fn sim_keys(objects: &[opennml_world::level::PlacedObject]) -> Vec<(Option<u32>, Option<i32>)> {
     objects.iter().map(|o| (o.sim_id, o.player)).collect()
@@ -1310,21 +1344,25 @@ impl MapView {
     }
 
     /// Map without a simulation (editor): takes over the objects of `scene`, the same level after an edit of its
-    /// objects. The `.wld`, placed objects and start points of the scene replace the current ones; models, shadows
-    /// and the effects of the objects are built anew. Terrain, light, weather and camera stay.
+    /// objects. The `.wld`, placed objects and start points of the scene replace the current ones; models and shadows
+    /// are built anew. `sources` names for each object of `scene` the current object it continues (the same object
+    /// of the level, `None` for a new one): their effects run on ([`level_effect_moves`]), as in a match; vanished
+    /// objects release theirs, new ones get them as on placement. If an ambient object changed, all effects start
+    /// anew. Terrain, light, weather and camera stay.
     pub fn replace_level_objects(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         vfs: &Vfs,
         scene: LevelScene,
+        sources: &[Option<usize>],
     ) {
         debug_assert!(
             self.sim.is_none(),
             "objects of a match come from its simulation"
         );
         self.scene.world = scene.world;
-        self.scene.objects = scene.objects;
+        let old = std::mem::replace(&mut self.scene.objects, scene.objects);
         self.scene.start_points = scene.start_points;
         self.renderer
             .set_objects(vfs, &self.scene, &mut self.models);
@@ -1339,7 +1377,38 @@ impl MapView {
         self.entry_of = entry_index(&self.renderer);
         self.object_of = sim_index(&self.scene.objects);
         self.sim_starts = vec![None; self.renderer.entries().len()];
-        self.set_particles_quality(vfs, self.particles_quality);
+        match level_effect_moves(&old, &self.scene.objects, sources) {
+            Some(owned) => self.keep_level_effects(vfs, &owned),
+            None => self.set_particles_quality(vfs, self.particles_quality),
+        }
+    }
+
+    /// The effects after an edit of the level's objects (editor): those of the continued objects move to their new
+    /// place in the list (`owned[old]`, [`EffectWorld::remap_objects`]) and keep running, the other objects get
+    /// theirs as on placement ([`populate_object`]). Ambient effects stay.
+    fn keep_level_effects(&mut self, vfs: &Vfs, owned: &[Option<usize>]) {
+        self.effects.remap_objects(owned, owned);
+        self.effect_boxes = std::mem::take(&mut self.effect_boxes)
+            .into_iter()
+            .filter_map(|(o, b)| Some((owned.get(o).copied().flatten()?, b)))
+            .collect();
+        let mut continued = vec![false; self.scene.objects.len()];
+        for &to in owned.iter().flatten() {
+            continued[to] = true;
+        }
+        for (index, _) in continued.iter().enumerate().filter(|(_, c)| !**c) {
+            populate_object(
+                &mut self.effects,
+                &self.scene,
+                index,
+                &self.effect_list,
+                vfs,
+                &mut self.models,
+                self.particles_quality,
+                true,
+            );
+        }
+        self.add_effect_boxes(vfs);
     }
 
     /// Map without a simulation (editor): takes the change `change` of the level's terrain over from `source`, the
@@ -3672,6 +3741,40 @@ mod tests {
         assert_eq!(owned, [Some(0), None, Some(2), Some(1)]);
         // World effects look for their carrier via the ID: no longer after the change of owner.
         assert_eq!(carriers, [Some(0), None, None, Some(1)]);
+    }
+
+    /// After an edit in the editor (objects without IDs of a simulation) the effects stay with the objects the edit
+    /// continues, also when they move up in the list or move on the map; an object with another model gets new
+    /// ones. A changed ambient object starts all effects anew.
+    #[test]
+    fn effects_stay_with_the_objects_an_edit_continues() {
+        use opennml_world::level::ObjectClass;
+        let object = |guid: u32| {
+            let mut o = placed(None, Some(0));
+            o.guid = guid;
+            o
+        };
+        let mut surf = object(9);
+        surf.class = ObjectClass::Ambient;
+        let old = [object(1), surf.clone(), object(2), object(3), object(4)];
+        let mut moved = object(3);
+        moved.position = Vec3::new(500.0, 0.0, 500.0);
+        let mut remodelled = object(4);
+        remodelled.model = "y.rdo".into();
+        // 1 deleted, 3 moved, 4 with another model, 5 new.
+        let new = [surf.clone(), object(2), moved, remodelled, object(5)];
+        let sources = [Some(1), Some(2), Some(3), Some(4), None];
+        assert_eq!(
+            level_effect_moves(&old, &new, &sources),
+            Some(vec![None, None, Some(1), Some(2), None])
+        );
+        let mut surf_moved = surf;
+        surf_moved.position = Vec3::ONE;
+        let new = [surf_moved, object(2), object(3), object(4)];
+        assert_eq!(
+            level_effect_moves(&old, &new, &[Some(1), Some(2), Some(3), Some(4)]),
+            None
+        );
     }
 
     // QUIRK D-263: kept

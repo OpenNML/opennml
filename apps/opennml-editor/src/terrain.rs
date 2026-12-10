@@ -1124,7 +1124,9 @@ mod tests {
     fn every_terrain_mode_text_exists_in_both_languages() {
         use crate::ground_texture::ids as texture;
         crate::texts::assert_texts_exist(
-            (ids::OBJECTS..=ids::BRUSH_KEYS).chain(texture::TEXTURE..=texture::WHOLE_TILES),
+            (ids::OBJECTS..=ids::BRUSH_KEYS)
+                .chain(texture::TEXTURE..=texture::PIPETTE_HINT)
+                .chain(texture::CHOSEN..=texture::WHOLE_TILES),
         );
     }
 }
