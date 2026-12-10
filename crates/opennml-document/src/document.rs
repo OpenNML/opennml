@@ -25,6 +25,7 @@ use crate::palette::Palette;
 mod history;
 mod placing;
 mod players;
+mod preview;
 mod properties;
 mod terrain;
 
