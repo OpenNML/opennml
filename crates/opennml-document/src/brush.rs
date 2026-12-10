@@ -21,8 +21,10 @@ pub const MAX_RADIUS: f32 = 32.0;
 /// Spacing of the stamps along a stroke as a fraction of the radius.
 pub const SPACING: f32 = 0.25;
 
-/// Height change of one stamp of [`BrushTool::Raise`] and [`BrushTool::Lower`] at full strength and weight, in units.
-pub const RAISE_PER_STAMP: f32 = 16.0;
+/// Height change of one stamp of [`BrushTool::Raise`] and [`BrushTool::Lower`] at full strength and weight, in units
+/// (half a tile). A straight stroke at full strength passes some 6 full stamps over each grid point on its line, about
+/// 380 units: a clearly visible hill in one stroke, against heights of -728 to 1,520 in the original levels.
+pub const RAISE_PER_STAMP: f32 = 64.0;
 
 /// Most stamps of one stroke (a stroke of radius 1 can thus be 2,500 tiles long).
 pub const MAX_STAMPS: usize = 10_000;

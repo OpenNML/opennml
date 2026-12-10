@@ -111,10 +111,10 @@ fn around_2_2(x: usize, z: usize) -> bool {
 
 #[test]
 fn raising_lifts_the_grid_points_the_brush_hits_and_lowering_sinks_them() {
-    for (tool, step) in [(BrushTool::Raise, 16.0), (BrushTool::Lower, -16.0)] {
+    for (tool, step) in [(BrushTool::Raise, 64.0), (BrushTool::Lower, -64.0)] {
         let dir = tempfile::tempdir().unwrap();
         let (vfs, mut doc) = open_terrain(dir.path());
-        // One point is one stamp: full strength without falloff moves the hit grid points by 16 units.
+        // One point is one stamp: full strength without falloff moves the hit grid points by 64 units (half a tile).
         doc.execute(stroke(tool, brush(1.5, 1.0, 0.0), &[[256.0, 256.0]]))
             .unwrap();
 
@@ -305,10 +305,11 @@ fn objects_on_the_terrain_follow_a_stroke_and_the_others_stay() {
     let dir = tempfile::tempdir().unwrap();
     let (vfs, mut doc) = open_terrain(dir.path());
     let before = doc.scene(&vfs).unwrap();
-    // Hits the corners of tile (0, 0) and grid point (1, 1), a corner of the tile under the floating crate.
+    // Hits the corners of tile (0, 0) and grid point (1, 1), a corner of the tile under the floating crate; a quarter
+    // of the full strength raises them by 16 units.
     doc.execute(stroke(
         BrushTool::Raise,
-        brush(1.5, 1.0, 0.0),
+        brush(1.5, 0.25, 0.0),
         &[[64.0, 64.0]],
     ))
     .unwrap();
