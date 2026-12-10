@@ -236,6 +236,8 @@ pub fn editor_state(editor: &Editor) -> Value {
         "mode": editor.mode,
         "tool": editor.terrain_tools.tool,
         "brush": editor.terrain_tools.brush,
+        "texture": editor.terrain_tools.texture,
+        "pipette": editor.terrain_tools.pipette,
         "stroke": editor.stroke.as_ref().map(|s| json!({
             "tool": s.tool(),
             "points": s.points().len(),

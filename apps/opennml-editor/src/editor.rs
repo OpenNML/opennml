@@ -126,6 +126,8 @@ pub struct Editor {
     pub terrain_tools: crate::terrain::TerrainTools,
     /// The brush stroke being dragged on the map; `None` otherwise.
     pub stroke: Option<crate::terrain::Stroke>,
+    /// The palette of the ground textures in the left panel (its preview images).
+    pub texture_palette: crate::ground_texture::TexturePalette,
     /// The placing mode: the type the next click on the map places; `None` while selecting.
     pub placing: Option<crate::placing::Placing>,
     /// The place menu of the toolbar.
@@ -171,6 +173,7 @@ impl Editor {
             mode: EditorMode::default(),
             terrain_tools: Default::default(),
             stroke: None,
+            texture_palette: Default::default(),
             placing: None,
             place_menu: Default::default(),
             active_owner: opennml_document::owner::NEUTRAL,
@@ -924,7 +927,14 @@ impl Editor {
                     // The editor mode terrain shows its tools here instead of the players.
                     match self.mode {
                         EditorMode::Terrain => {
-                            crate::terrain::section(ui, t, &mut self.terrain_tools);
+                            crate::terrain::section(
+                                ui,
+                                t,
+                                &mut self.terrain_tools,
+                                &mut self.texture_palette,
+                                &self.vfs,
+                                doc.project_textures(),
+                            );
                         }
                         _ => {
                             player_command =
