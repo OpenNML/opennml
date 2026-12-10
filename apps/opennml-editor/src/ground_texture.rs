@@ -82,9 +82,12 @@ impl TexturePalette {
             .map_or_else(|| "-".to_string(), |texture| texture.name.clone());
         ui.label(t.fill(ids::CHOSEN, &[&name]));
         let mut changed = false;
-        for group in groups(textures) {
-            ui.small(t.fill(ids::GROUP, &[&group.group.to_string()]));
-            ui.horizontal_wrapped(|ui| {
+        // One flow sorted by group; each group starts with its number (most groups hold one texture).
+        ui.horizontal_wrapped(|ui| {
+            for group in groups(textures) {
+                let label = t.fill(ids::GROUP, &[&group.group.to_string()]);
+                ui.label(egui::RichText::new(group.group.to_string()).small().weak())
+                    .on_hover_text(&label);
                 for (guid, name) in &group.textures {
                     let selected = *chosen == Some(*guid);
                     let preview = textures
@@ -99,14 +102,14 @@ impl TexturePalette {
                     };
                     let response = ui
                         .add(button.selected(selected))
-                        .on_hover_text(format!("{name} ({guid})"));
+                        .on_hover_text(format!("{name} ({guid}), {label}"));
                     if response.clicked() && !selected {
                         *chosen = Some(*guid);
                         changed = true;
                     }
                 }
-            });
-        }
+            }
+        });
         changed
     }
 
@@ -121,7 +124,10 @@ impl TexturePalette {
             .entry(file.to_string())
             .or_insert_with(|| match opennml_world::assets::load_texture(vfs, file) {
                 Ok(image) => {
-                    let small = image::imageops::thumbnail(&image, PREVIEW_PIXELS, PREVIEW_PIXELS);
+                    let mut small =
+                        image::imageops::thumbnail(&image, PREVIEW_PIXELS, PREVIEW_PIXELS);
+                    // The terrain draws ground textures opaque.
+                    small.pixels_mut().for_each(|p| p.0[3] = 255);
                     let size = [small.width() as usize, small.height() as usize];
                     let pixels = egui::ColorImage::from_rgba_unmultiplied(size, small.as_raw());
                     Some(ctx.load_texture(file, pixels, egui::TextureOptions::LINEAR))
