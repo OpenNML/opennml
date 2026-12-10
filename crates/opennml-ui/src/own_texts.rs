@@ -225,6 +225,7 @@ mod tests {
             "editor: water and steepness limit"
         );
         assert_eq!(in_range(99_900..99_930), 10, "editor: ground textures");
+        assert_eq!(in_range(99_930..99_960), 7, "editor: overlay walkability");
         assert_eq!(in_range(99_960..99_980), 9, "editor: tints");
         assert_eq!(en.len(), de.len());
         for (&(id, de), &(en_id, en)) in de.iter().zip(en) {

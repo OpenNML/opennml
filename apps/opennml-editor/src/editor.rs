@@ -126,6 +126,8 @@ pub struct Editor {
     pub terrain_tools: crate::terrain::TerrainTools,
     /// The brush stroke being dragged on the map; `None` otherwise.
     pub stroke: Option<crate::terrain::Stroke>,
+    /// The overlay "walkability" of the editor mode terrain.
+    pub walkability: crate::walkability::WalkabilityOverlay,
     /// The palette of the ground textures in the left panel (its preview images).
     pub texture_palette: crate::ground_texture::TexturePalette,
     /// The placing mode: the type the next click on the map places; `None` while selecting.
@@ -173,6 +175,7 @@ impl Editor {
             mode: EditorMode::default(),
             terrain_tools: Default::default(),
             stroke: None,
+            walkability: Default::default(),
             texture_palette: Default::default(),
             placing: None,
             place_menu: Default::default(),
@@ -192,6 +195,7 @@ impl Editor {
             Ok(doc) => {
                 self.doc = Some(doc);
                 self.prepare_level();
+                self.refresh_walkability();
                 self.selection.clear();
                 self.hidden.clear();
                 self.players = PlayersPanel::default();
@@ -375,6 +379,9 @@ impl Editor {
             .map(Document::take_terrain_change)
             .unwrap_or_default();
         self.prepare_level();
+        if crate::walkability::classifies_anew(&terrain) {
+            self.refresh_walkability();
+        }
         self.keep_active_owner();
         if let Some(level) = &self.level {
             self.selection.retain(|&id| level.object(id).is_some());
@@ -898,6 +905,7 @@ impl Editor {
         let t = self.texts;
         let mut player_command = None;
         let mut water_input = None;
+        let mut walkability_clicked = false;
         let water_edit = self.water_edit;
         let textures: Vec<(u32, String)> = doc
             .project_textures()
@@ -938,6 +946,9 @@ impl Editor {
                                     colors: doc.project_colors(),
                                 },
                             );
+                            ui.add_space(4.0);
+                            walkability_clicked =
+                                crate::walkability::section(ui, t, &mut self.walkability.shown);
                         }
                         _ => {
                             player_command =
@@ -962,6 +973,9 @@ impl Editor {
                     }
                 });
             });
+        if walkability_clicked {
+            self.refresh_walkability();
+        }
         // Setting a start position on the map ends placing.
         if self.players.placing_start.is_some() && self.players.placing_start != placing_start {
             self.cancel_placing();

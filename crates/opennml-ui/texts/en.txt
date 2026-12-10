@@ -313,6 +313,13 @@
 99907=This tile has no ground texture of the project file.
 99908=set ground texture
 99909=A tile takes the ground texture whole: strength and falloff do not matter.
+99930=Walkability
+99931=Colors the tiles by what units can do there: walk, but not on steep slopes; wade through shallow water, only swim in deep water; not build where the ground texture forbids it.
+99932=walkable
+99933=steep
+99934=shallow water
+99935=deep water
+99936=not buildable
 99960=Tint
 99961=Gives every grid point in the brush circle the chosen tint; "No tint" removes it.
 99962=Click on the map to take the tint of the nearest grid point; then the brush is back.

@@ -2,6 +2,7 @@
 //! A new kind is one variant of [`Query`] and one arm in [`answer`]; the protocol and the MCP server pass every
 //! kind through unchanged (`docs/viewer-control.md`, section "Editor (`editor_*`)").
 
+use opennml_document::terrain_query::Walkability;
 use opennml_document::{Document, ObjectId, ObjectInfo, Origin, Severity};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -58,6 +59,17 @@ pub enum Query {
     /// The check of the working state: counts of errors and warnings, the findings (errors first) with severity,
     /// kind, text ID, arguments, object, slot and the text in the language of the editor. Runs the check anew.
     Check,
+    /// The terrain at the world position `x`, `z`: height, the tile with its ground texture and walkability, the
+    /// nearest grid point with its tint.
+    TerrainAt { x: f32, z: f32 },
+    /// Heights, ground textures and tints of the tiles `rect` `[x0, z0, x1, z1]` (inclusive, at most 4096 tiles):
+    /// textures per tile, heights and tints of the grid points around them.
+    TerrainRaster { rect: [u32; 4] },
+    /// Walkability of the tiles `rect` `[x0, z0, x1, z1]` (inclusive, at most 16384 tiles): one letter per tile in
+    /// rows, the legend and the count per class.
+    Walkability { rect: [u32; 4] },
+    /// Water values (the fields of `set_water`) and steepness limit of the level.
+    Water,
     /// The ground textures of the project file (for `set_texture_rect` and the texture brush) in the order of the
     /// palette: by group (`TEX_GROUP_ID`), in a group by name; with `TEX_BITS`.
     GroundTextures,
@@ -172,6 +184,30 @@ pub fn answer(editor: &Editor, query: Value) -> Result<Value, String> {
             to_value(properties)?
         }
         Query::Check => check(editor, doc()?)?,
+        Query::TerrainAt { x, z } => {
+            let doc = doc()?;
+            let at = doc.terrain_at(x, z).map_err(|e| e.to_string())?;
+            let mut value = to_value(&at)?;
+            value["texture_name"] = json!(
+                doc.project_textures()
+                    .get(&at.texture)
+                    .map(|t| t.name.as_str())
+            );
+            value
+        }
+        Query::TerrainRaster { rect } => {
+            to_value(doc()?.terrain_raster(rect).map_err(|e| e.to_string())?)?
+        }
+        Query::Walkability { rect } => {
+            let rows = doc()?.walkability(rect).map_err(|e| e.to_string())?;
+            walkability(rect, &rows)
+        }
+        Query::Water => {
+            let doc = doc()?;
+            let mut value = to_value(doc.water_values())?;
+            value["steepness_limit"] = json!(doc.steepness_limit());
+            value
+        }
         Query::GroundTextures => {
             let textures = doc()?.project_textures();
             let rows: Vec<Value> = crate::ground_texture::groups(textures)
@@ -214,6 +250,26 @@ fn check(editor: &Editor, doc: &Document) -> Result<Value, String> {
         "warnings": findings.len() - errors,
         "findings": rows,
     }))
+}
+
+/// Result of `editor_query` `walkability`: the rows as letters, the legend and the count per class.
+fn walkability(rect: [u32; 4], rows: &[Vec<Walkability>]) -> Value {
+    let legend: serde_json::Map<String, Value> = Walkability::ALL
+        .iter()
+        .map(|w| (w.letter().to_string(), json!(w.name())))
+        .collect();
+    let counts: serde_json::Map<String, Value> = Walkability::ALL
+        .iter()
+        .map(|w| {
+            let n = rows.iter().flatten().filter(|&t| t == w).count();
+            (w.name().to_string(), json!(n))
+        })
+        .collect();
+    let rows: Vec<String> = rows
+        .iter()
+        .map(|row| row.iter().map(|w| w.letter()).collect())
+        .collect();
+    json!({"rect": rect, "legend": legend, "counts": counts, "rows": rows})
 }
 
 /// Error of every query and command that needs an open level.
@@ -267,6 +323,7 @@ pub fn editor_state(editor: &Editor) -> Value {
             "tool": s.tool(),
             "points": s.points().len(),
         })),
+        "walkability_overlay": editor.walkability.shown,
         "level_size": editor.doc.as_ref().map(|doc| {
             let terrain = doc.terrain();
             json!({

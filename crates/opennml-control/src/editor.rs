@@ -1,8 +1,8 @@
 //! Commands of the level editor `opennml-editor` (`editor_*`, `docs/viewer-control.md`, section "Editor
-//! (`editor_*`)"): open a level, query, run a document command, undo, redo, save, close, switch the editor mode, and
-//! the test play of the working state (`editor_test_*`: start, steps, report, settings, end). Document commands and
-//! queries travel as JSON objects and are read only by the editor, so new document commands and query kinds need no
-//! change of the protocol.
+//! (`editor_*`)"): open a level, query, run a document command, undo, redo, save, close, switch the editor mode and
+//! its overlay, and the test play of the working state (`editor_test_*`: start, steps, report, settings, end).
+//! Document commands and queries travel as JSON objects and are read only by the editor, so new document commands and
+//! query kinds need no change of the protocol.
 
 use serde::{Deserialize, Serialize};
 
@@ -247,6 +247,23 @@ mod tests {
             round_trip(
                 json!({"id": 7, "cmd": "editor_mode", "mode": name}),
                 Command::EditorMode { mode },
+            );
+        }
+        for walkability in [true, false] {
+            round_trip(
+                json!({"id": 7, "cmd": "editor_overlay", "walkability": walkability}),
+                Command::EditorOverlay { walkability },
+            );
+        }
+        for query in [
+            json!({"kind": "terrain_at", "x": 1000.5, "z": 640.0}),
+            json!({"kind": "terrain_raster", "rect": [0, 0, 63, 63]}),
+            json!({"kind": "walkability", "rect": [10, 20, 30, 40]}),
+            json!({"kind": "water"}),
+        ] {
+            round_trip(
+                json!({"id": 7, "cmd": "editor_query", "query": query.clone()}),
+                Command::EditorQuery { query },
             );
         }
         round_trip(json!({"id": 7, "cmd": "editor_undo"}), Command::EditorUndo);
