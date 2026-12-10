@@ -15,7 +15,7 @@ use opennml_formats::wld::WldFile;
 use opennml_rda::{Vfs, normalize_path, user_level_path};
 use opennml_world::classes::ObjectTypes;
 use opennml_world::level::{LevelScene, load_level};
-use opennml_world::terrain::Terrain;
+use opennml_world::terrain::{Terrain, TerrainChange};
 
 use crate::catalog::PropertyCatalog;
 use crate::command::{ObjectId, Resources};
@@ -26,6 +26,7 @@ mod history;
 mod placing;
 mod players;
 mod properties;
+mod terrain;
 
 use history::History;
 
@@ -107,8 +108,10 @@ pub struct Document {
     dialogs: Vec<(String, Vec<u8>)>,
     /// The project file of the level (object types); read, not part of the file set.
     project: Project,
-    /// The terrain of `.wld`, `.hlm` and `.tlm`, for the height of moved objects.
+    /// The terrain of `.wld`, `.hlm` and `.tlm`, in step with them ([`Document::terrain`]).
     terrain: Terrain,
+    /// Changes of `terrain` not yet taken by [`Document::take_terrain_change`].
+    terrain_change: TerrainChange,
     /// The types the level can place (project file and type data of the game).
     palette: Palette,
     /// Properties of the object types (game data; read, not part of the file set).
@@ -190,6 +193,7 @@ impl Document {
             dialogs,
             project,
             terrain,
+            terrain_change: TerrainChange::default(),
             palette,
             catalog: Arc::new(PropertyCatalog::load(vfs, &project_path)),
             types,

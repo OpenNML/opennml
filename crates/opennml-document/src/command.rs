@@ -104,6 +104,13 @@ pub enum Command {
     SetLevelResource { resource: Resource, amount: u32 },
     /// Sets the season and time of day of the level.
     SetSeason { season: Season },
+    /// Sets the height of all grid points in `rect` (`[x0, z0, x1, z1]`, inclusive, grid points `0..=DIM_X` x
+    /// `0..=DIM_Z`) to `height`. Objects on the terrain follow it ([`crate::Document::ground_height`] before the
+    /// command within 0.5 units): to the new terrain height, types standing on the water not below the water level;
+    /// all other objects stay. The `.hlm` gets the normals of the game's formula for the changed grid points and the
+    /// grid points around them; every other record keeps its bytes. A rect whose grid points have this height
+    /// already changes nothing ([`CommandError::NothingToChange`]).
+    SetHeightRect { rect: [u32; 4], height: f32 },
 }
 
 /// Nations of `PLAYER_PLAYER` in the order of the game (`dropdown.ini`, list 0).
@@ -276,7 +283,8 @@ impl Command {
             | Self::SetPlayer { .. }
             | Self::SetStartResource { .. }
             | Self::SetLevelResource { .. }
-            | Self::SetSeason { .. } => Vec::new(),
+            | Self::SetSeason { .. }
+            | Self::SetHeightRect { .. } => Vec::new(),
             Self::SetObjectProperty { objects, .. }
             | Self::ResetObjectProperty { objects, .. }
             | Self::SetOwner { objects, .. } => objects.clone(),
@@ -371,6 +379,13 @@ pub enum CommandError {
     InvalidText(String),
     #[error("the command changes nothing")]
     NothingToChange,
+    /// A rectangle `[x0, z0, x1, z1]` that is empty or reaches outside the map (`0..=max_x` x `0..=max_z`).
+    #[error("rect {rect:?} is not within 0-{max_x} x 0-{max_z} with x0 <= x1 and z0 <= z1")]
+    InvalidRect {
+        rect: [u32; 4],
+        max_x: u32,
+        max_z: u32,
+    },
     /// The file does not have the layout the command needs (e.g. no `[RESOURCES]` block).
     #[error("{0}")]
     File(String),
