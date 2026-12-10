@@ -1,8 +1,9 @@
 //! Brushes of the terrain: what one stamp of a brush does to the heights, and where a stroke puts its stamps.
 //!
 //! A stroke is stamped along its points at a fixed spacing (a quarter of the radius), however densely the points lie
-//! and whatever the frame rate: the same line gives the same stamps. One stamp depends only on the tool, the brush
-//! and the distance of a grid point from the stamp's center. [`HeightStroke`] does both; the document carries out
+//! and whatever the frame rate: the same line gives the same stamps (centers measured along the whole stroke from its
+//! start and kept on a fixed grid, see [`StampPath`]). One stamp depends only on the tool, the brush and the distance
+//! of a grid point from the stamp's center. [`HeightStroke`] does both; the document carries out
 //! [`crate::Command::BrushStroke`] with it, and a view previews a stroke while it is dragged with the same type, point
 //! by point, so the result after releasing equals the preview.
 //!
@@ -38,9 +39,8 @@ pub enum BrushTool {
     /// Moves a grid point towards the mean height of itself and its (up to) eight neighbours, by strength x weight
     /// per stamp.
     Smooth,
-    /// Sets the grid points the brush hits fully (weight 1) to `height`; the grid points in the falloff move towards
-    /// it by their weight per stamp. The strength does not matter. The editor takes the height under the first point
-    /// of the stroke.
+    /// Moves a grid point towards `height` by strength x weight per stamp; at full strength and weight it lands on
+    /// `height` exactly. The editor takes the height under the first point of the stroke.
     Flatten { height: f32 },
     /// Gives every tile whose center a stamp hits the ground texture `guid` (`TEX_GUID` of the project file), with no
     /// opacity: strength and falloff do not matter ([`PaintStroke`] with [`PaintCells::Tiles`]). The heights stay.
@@ -165,8 +165,14 @@ pub fn stamp(
                     let mean = neighbour_mean(heights, x, z);
                     h + (mean - h) * (brush.strength * weight)
                 }
-                BrushTool::Flatten { height } if weight >= 1.0 => height,
-                BrushTool::Flatten { height } => h + (height - h) * weight,
+                BrushTool::Flatten { height } => {
+                    let pull = brush.strength * weight;
+                    if pull >= 1.0 {
+                        height
+                    } else {
+                        h + (height - h) * pull
+                    }
+                }
                 BrushTool::Texture { .. } | BrushTool::Tint { .. } => continue,
             };
             out.push((x, z, new));
@@ -188,52 +194,115 @@ fn neighbour_mean(heights: &impl Heights, x: usize, z: usize) -> f32 {
     sum / count as f32
 }
 
+/// Stamp centers lie on a grid of this many steps per tile, so points added on a straight line (which change the
+/// last bits of the measured distances) give the same centers.
+pub const STAMP_STEPS_PER_TILE: f64 = 64.0;
+
 /// Centers of the stamps along a stroke: the first point, then every [`Brush::spacing`] along the line through the
-/// points (a rest shorter than the spacing at the end gets no stamp).
+/// points (a rest shorter than the spacing at the end gets no stamp). Stamp `n` lies `n` spacings along the stroke
+/// from its start, measured in `f64` and put on the grid of [`STAMP_STEPS_PER_TILE`]: more points on the same line
+/// give the same stamps. Counts its stamps up to [`MAX_STAMPS`].
 #[derive(Debug, Clone)]
 pub struct StampPath {
-    spacing: f32,
+    spacing: f64,
     /// Size of a tile (`TERRAIN_SIZE_X`, `TERRAIN_SIZE_Z`).
     tile: [f32; 2],
     /// Last point in grid coordinates.
-    last: Option<[f32; 2]>,
-    /// Distance along the line from the last point to the next stamp.
-    to_next: f32,
+    last: Option<[f64; 2]>,
+    /// Length of the stroke up to the last point, in tiles.
+    travelled: f64,
+    /// Stamps so far.
+    stamps: usize,
 }
 
 impl StampPath {
     pub fn new(brush: &Brush, tile: [f32; 2]) -> Self {
         Self {
-            spacing: brush.spacing(),
+            spacing: f64::from(brush.spacing()),
             tile,
             last: None,
-            to_next: 0.0,
+            travelled: 0.0,
+            stamps: 0,
         }
     }
 
-    /// Adds the world position `[x, z]` (finite); gives the centers (grid coordinates) of the stamps it adds.
-    pub fn push(&mut self, point: [f32; 2]) -> Vec<[f32; 2]> {
-        let point = [point[0] / self.tile[0], point[1] / self.tile[1]];
+    /// Adds the world position `[x, z]`; gives the centers (grid coordinates) of the stamps it adds.
+    /// [`CommandError::NotFinite`] for a position that is not finite, [`CommandError::TooManyStamps`] beyond
+    /// [`MAX_STAMPS`]; the path is unchanged then.
+    pub fn push(&mut self, point: [f32; 2]) -> Result<Vec<[f32; 2]>, CommandError> {
+        if !point.iter().all(|v| v.is_finite()) {
+            return Err(CommandError::NotFinite);
+        }
+        let point = [
+            f64::from(point[0]) / f64::from(self.tile[0]),
+            f64::from(point[1]) / f64::from(self.tile[1]),
+        ];
         let Some(last) = self.last else {
             self.last = Some(point);
-            self.to_next = self.spacing;
-            return vec![point];
+            self.stamps = 1;
+            return Ok(vec![on_stamp_grid(point)]);
         };
         let (dx, dz) = (point[0] - last[0], point[1] - last[1]);
         let length = (dx * dx + dz * dz).sqrt();
         if length == 0.0 {
-            return Vec::new();
+            return Ok(Vec::new());
         }
-        let (ux, uz) = (dx / length, dz / length);
-        let mut along = self.to_next;
+        let end = self.travelled + length;
         let mut centers = Vec::new();
-        while along <= length {
-            centers.push([last[0] + ux * along, last[1] + uz * along]);
-            along += self.spacing;
+        let mut next = self.stamps;
+        loop {
+            let along = next as f64 * self.spacing;
+            if along > end {
+                break;
+            }
+            if next >= MAX_STAMPS {
+                return Err(CommandError::TooManyStamps {
+                    max: MAX_STAMPS as u32,
+                });
+            }
+            let t = (along - self.travelled) / length;
+            centers.push(on_stamp_grid([last[0] + dx * t, last[1] + dz * t]));
+            next += 1;
         }
-        self.to_next = along - length;
+        self.stamps = next;
+        self.travelled = end;
         self.last = Some(point);
-        centers
+        Ok(centers)
+    }
+}
+
+/// `center` on the grid of [`STAMP_STEPS_PER_TILE`].
+fn on_stamp_grid(center: [f64; 2]) -> [f32; 2] {
+    center.map(|c| ((c * STAMP_STEPS_PER_TILE).round() / STAMP_STEPS_PER_TILE) as f32)
+}
+
+/// The grid cells (grid points or tiles) a stroke hit, in file order.
+#[derive(Debug, Clone)]
+struct Hits {
+    width: usize,
+    hit: Vec<bool>,
+}
+
+impl Hits {
+    fn new(width: usize, depth: usize) -> Self {
+        Self {
+            width,
+            hit: vec![false; width * depth],
+        }
+    }
+
+    /// Marks cell `(x, z)`; gives its index if it was not hit before.
+    fn mark(&mut self, x: usize, z: usize) -> Option<usize> {
+        let index = z * self.width + x;
+        (!std::mem::replace(&mut self.hit[index], true)).then_some(index)
+    }
+
+    fn indexes(&self) -> impl Iterator<Item = usize> + '_ {
+        (0..self.hit.len()).filter(|&index| self.hit[index])
+    }
+
+    fn cell(&self, index: usize) -> (usize, usize) {
+        (index % self.width, index / self.width)
     }
 }
 
@@ -249,8 +318,7 @@ pub struct HeightStroke {
     verts_z: usize,
     heights: Vec<f32>,
     /// Grid points a stamp hit.
-    hit: Vec<bool>,
-    stamps: usize,
+    hits: Hits,
 }
 
 impl Heights for HeightStroke {
@@ -281,33 +349,19 @@ impl HeightStroke {
             verts_x: terrain.verts_x,
             verts_z: terrain.verts_z,
             heights,
-            hit: vec![false; terrain.vertices.len()],
-            stamps: 0,
+            hits: Hits::new(terrain.verts_x, terrain.verts_z),
         })
     }
 
     /// Adds the world position `[x, z]` and stamps along the line to it: gives the new heights of the grid points
-    /// these stamps hit, in file order. [`CommandError::NotFinite`] for a position that is not finite,
-    /// [`CommandError::TooManyStamps`] beyond [`MAX_STAMPS`]; the stroke is unchanged then.
+    /// these stamps hit, in file order. Errors as [`StampPath::push`]; the stroke is unchanged then.
     pub fn push(&mut self, point: [f32; 2]) -> Result<Vec<(usize, usize, f32)>, CommandError> {
-        if !point.iter().all(|v| v.is_finite()) {
-            return Err(CommandError::NotFinite);
-        }
-        let mut path = self.path.clone();
-        let centers = path.push(point);
-        if self.stamps + centers.len() > MAX_STAMPS {
-            return Err(CommandError::TooManyStamps {
-                max: MAX_STAMPS as u32,
-            });
-        }
-        self.path = path;
-        self.stamps += centers.len();
         let mut touched = Vec::new();
-        for center in centers {
+        for center in self.path.push(point)? {
             for (x, z, height) in stamp(&self.tool, &self.brush, center, self) {
                 let index = z * self.verts_x + x;
                 self.heights[index] = height;
-                self.hit[index] = true;
+                self.hits.mark(x, z);
                 touched.push(index);
             }
         }
@@ -318,18 +372,12 @@ impl HeightStroke {
 
     /// Every grid point a stamp of the stroke hit with its height now, in file order.
     pub fn heights(&self) -> Vec<(usize, usize, f32)> {
-        (0..self.hit.len())
-            .filter(|&index| self.hit[index])
-            .map(|index| self.point(index))
-            .collect()
+        self.hits.indexes().map(|index| self.point(index)).collect()
     }
 
     fn point(&self, index: usize) -> (usize, usize, f32) {
-        (
-            index % self.verts_x,
-            index / self.verts_x,
-            self.heights[index],
-        )
+        let (x, z) = self.hits.cell(index);
+        (x, z, self.heights[index])
     }
 }
 
@@ -400,8 +448,7 @@ pub struct PaintStroke {
     path: StampPath,
     count: (usize, usize),
     /// Cells a stamp hit.
-    hit: Vec<bool>,
-    stamps: usize,
+    hits: Hits,
 }
 
 impl PaintStroke {
@@ -414,50 +461,28 @@ impl PaintStroke {
             radius: brush.radius,
             path: StampPath::new(&brush, [terrain.params.size_x, terrain.params.size_z]),
             count,
-            hit: vec![false; count.0 * count.1],
-            stamps: 0,
+            hits: Hits::new(count.0, count.1),
         })
     }
 
     /// Adds the world position `[x, z]` and stamps along the line to it: gives the cells these stamps hit for the
-    /// first time in the stroke, in file order. [`CommandError::NotFinite`] for a position that is not finite,
-    /// [`CommandError::TooManyStamps`] beyond [`MAX_STAMPS`]; the stroke is unchanged then.
+    /// first time in the stroke, in file order. Errors as [`StampPath::push`]; the stroke is unchanged then.
     pub fn push(&mut self, point: [f32; 2]) -> Result<Vec<(usize, usize)>, CommandError> {
-        if !point.iter().all(|v| v.is_finite()) {
-            return Err(CommandError::NotFinite);
-        }
-        let mut path = self.path.clone();
-        let centers = path.push(point);
-        if self.stamps + centers.len() > MAX_STAMPS {
-            return Err(CommandError::TooManyStamps {
-                max: MAX_STAMPS as u32,
-            });
-        }
-        self.path = path;
-        self.stamps += centers.len();
         let mut new = Vec::new();
-        for center in centers {
+        for center in self.path.push(point)? {
             for (x, z) in paint_stamp(self.cells, self.radius, center, self.count) {
-                let index = z * self.count.0 + x;
-                if !self.hit[index] {
-                    self.hit[index] = true;
-                    new.push(index);
-                }
+                new.extend(self.hits.mark(x, z));
             }
         }
         new.sort_unstable();
-        Ok(new.into_iter().map(|index| self.cell(index)).collect())
+        Ok(new.into_iter().map(|index| self.hits.cell(index)).collect())
     }
 
     /// Every cell a stamp of the stroke hit, in file order.
     pub fn hits(&self) -> Vec<(usize, usize)> {
-        (0..self.hit.len())
-            .filter(|&index| self.hit[index])
-            .map(|index| self.cell(index))
+        self.hits
+            .indexes()
+            .map(|index| self.hits.cell(index))
             .collect()
-    }
-
-    fn cell(&self, index: usize) -> (usize, usize) {
-        (index % self.count.0, index / self.count.0)
     }
 }
