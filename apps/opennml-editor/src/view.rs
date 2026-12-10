@@ -18,6 +18,7 @@ use opennml_view::camera::{
 use opennml_view::gizmo::{Gizmo, GizmoDrag, GizmoEdit, Handle, plane_point, project};
 use opennml_view::map::{MapLoad, MapView};
 use opennml_world::level::LevelScene;
+use opennml_world::terrain::{Terrain, TerrainChange};
 
 use crate::editor::{Action, Editor};
 use crate::players::slot_color;
@@ -133,6 +134,19 @@ impl MapPane {
         self.gizmo_hover = None;
         self.hovered = None;
         self.map.replace_level_objects(device, queue, vfs, scene);
+    }
+
+    /// Takes the change `change` of the terrain over from `source` (the document's terrain after the change,
+    /// [`opennml_document::Document::terrain`]) and rebuilds what it affects ([`MapView::apply_terrain_change`]);
+    /// camera and view stay. The objects follow with [`MapPane::refresh_objects`].
+    pub fn refresh_terrain(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        source: &Terrain,
+        change: &TerrainChange,
+    ) {
+        self.map.apply_terrain_change(device, queue, source, change);
     }
 
     fn params(&self, size: (u32, u32)) -> ViewParams {

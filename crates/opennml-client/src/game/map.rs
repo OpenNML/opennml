@@ -46,7 +46,7 @@ use opennml_world::math::{
 };
 use opennml_world::rand::MsvcRand;
 use opennml_world::shadows::{Aabb, TileMask, instance_box, mesh_box, object_in_view};
-use opennml_world::terrain::FogFactors;
+use opennml_world::terrain::{FogFactors, Terrain, TerrainChange};
 use opennml_world::visibility::{Frustum, TerrainQuadtree};
 use opennml_world::weather::{WEATHER_SEED, Weather};
 
@@ -1340,6 +1340,40 @@ impl MapView {
         self.object_of = sim_index(&self.scene.objects);
         self.sim_starts = vec![None; self.renderer.entries().len()];
         self.set_particles_quality(vfs, self.particles_quality);
+    }
+
+    /// Map without a simulation (editor): takes the change `change` of the level's terrain over from `source`, the
+    /// same level's terrain after the change (the editor document's, `opennml_document::Document::terrain`), with
+    /// the light of this view ([`Terrain::apply_change`]), then [`MapView::terrain_changed`]. Objects that moved with
+    /// the terrain come with [`MapView::replace_level_objects`] (which also sets their shadows on the new terrain).
+    pub fn apply_terrain_change(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        source: &Terrain,
+        change: &TerrainChange,
+    ) {
+        debug_assert!(self.sim.is_none(), "the terrain of a match does not change");
+        self.scene.terrain.apply_change(source, change);
+        self.terrain_changed(device, queue, change);
+    }
+
+    /// After `scene.terrain` changed by `change` (e.g. the editor patched it for a preview with
+    /// [`Terrain::set_heights`]): the quadtree of the terrain is built anew, the renderer rewrites the affected
+    /// blocks and builds the water anew ([`SceneRenderer::update_terrain`]). Camera, light and weather stay; object
+    /// shadows stay until the objects are set again.
+    pub fn terrain_changed(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        change: &TerrainChange,
+    ) {
+        if change.is_empty() {
+            return;
+        }
+        self.quadtree = TerrainQuadtree::new(&self.scene.terrain);
+        self.renderer
+            .update_terrain(device, queue, &self.scene.terrain, change);
     }
 
     /// Sets `ParticlesQuality` and recreates the effects as if the map were reloaded

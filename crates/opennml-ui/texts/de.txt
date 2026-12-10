@@ -267,3 +267,5 @@
 99825=Platz %s ist kein Spielerplatz (0-7)
 99826=Objekt %s hat keine Eigenschaft %s
 99827=unbekannter Spielertyp %s
+99840=Geländehöhe setzen
+99841=das Rechteck %s liegt nicht in der Karte (0-%s x 0-%s, x0 <= x1, z0 <= z1)

@@ -80,7 +80,8 @@ use crate::keys::check_key;
 /// close, dialog answer) and its test play `editor_test_*` (start, steps, report, settings, end).
 /// 53 = editor surface: document command `duplicate_objects`, `rotate_objects` with an optional `position` per
 /// object (turn about a center in one step), and the editor `state` with `active_owner` and `placing`.
-pub const PROTOCOL_VERSION: u32 = 53;
+/// 54 = editor terrain: document command `set_height_rect`.
+pub const PROTOCOL_VERSION: u32 = 54;
 
 /// Error message of the control channel when the viewer no longer accepts commands (event loop
 /// ended); after that it closes the connection.
@@ -2351,7 +2352,7 @@ mod tests {
                 .contains("0, 1, 3 or 7")
         );
         assert_eq!(view(None, Some(0)).validate(), Ok(()), "0 = overlay off");
-        assert_eq!(PROTOCOL_VERSION, 53);
+        assert_eq!(PROTOCOL_VERSION, 54);
     }
 
     #[test]
@@ -3012,8 +3013,9 @@ mod tests {
         // O-331); 44 = lobby, search and run time in the network match; 45 = menu level;
         // 46 = network savegames; 47 = replays; 48 = 3D pointer;
         // 49 = sound driver; 50 = host migration; 51 = game data check; 52 = level editor (`editor_*`);
-        // 53 = editor surface (`duplicate_objects`, `rotate_objects` with `position`, editor state).
-        assert_eq!(PROTOCOL_VERSION, 53);
+        // 53 = editor surface (`duplicate_objects`, `rotate_objects` with `position`, editor state);
+        // 54 = editor terrain (`set_height_rect`).
+        assert_eq!(PROTOCOL_VERSION, 54);
     }
 
     fn ki_command(action: KiAction) -> Command {

@@ -295,6 +295,68 @@ mod tests {
         assert_eq!(quit.actions, [Action::Quit]);
     }
 
+    /// A height change by an agent or on the surface, its undo and its redo tell the host which part of the terrain
+    /// to rebuild before the objects (which may have moved with it) are shown anew.
+    #[test]
+    fn terrain_commands_undo_and_redo_rebuild_the_terrain_of_the_view() {
+        use opennml_world::terrain::{GridRect, TerrainChange};
+
+        let dir = tempfile::tempdir().unwrap();
+        let Some(mut editor) = editor(dir.path()) else {
+            return;
+        };
+        ok(
+            &mut editor,
+            json!({"id": 1, "cmd": "editor_open", "level": RIVER}),
+        );
+        let rebuild = |rect: GridRect| {
+            vec![
+                Action::TerrainChanged(TerrainChange {
+                    heights: Some(rect),
+                }),
+                Action::ObjectsChanged,
+            ]
+        };
+        let set = ok(
+            &mut editor,
+            json!({"id": 2, "cmd": "editor_command",
+                   "command": {"op": "set_height_rect", "rect": [10, 20, 30, 40], "height": 777.5}}),
+        );
+        assert_eq!(set.actions, rebuild(GridRect::new(10, 20, 30, 40)));
+        assert_eq!(set.value["undo"]["op"], "set_height_rect");
+        assert_eq!(set.value["modified"], true);
+        let undone = ok(&mut editor, json!({"id": 3, "cmd": "editor_undo"}));
+        assert_eq!(undone.actions, rebuild(GridRect::new(10, 20, 30, 40)));
+        let redone = ok(&mut editor, json!({"id": 4, "cmd": "editor_redo"}));
+        assert_eq!(redone.actions, rebuild(GridRect::new(10, 20, 30, 40)));
+
+        // The surface goes the same way.
+        let command = opennml_document::Command::SetHeightRect {
+            rect: [0, 0, 2, 1],
+            height: -50.0,
+        };
+        assert_eq!(editor.execute(command), rebuild(GridRect::new(0, 0, 2, 1)));
+        assert_eq!(editor.undo(), rebuild(GridRect::new(0, 0, 2, 1)));
+        // Object commands leave the terrain.
+        let object = editor.doc.as_ref().unwrap().objects()[0].clone();
+        let moved = opennml_document::Command::move_objects([(
+            object.id,
+            object.position[0] + 64.0,
+            object.position[2],
+        )]);
+        assert_eq!(editor.execute(moved), [Action::ObjectsChanged]);
+
+        let wrong = err(
+            &mut editor,
+            json!({"id": 5, "cmd": "editor_command",
+                   "command": {"op": "set_height_rect", "rect": [0, 0, 1000, 1], "height": 1.0}}),
+        );
+        assert!(
+            wrong.contains("rect [0, 0, 1000, 1] is not within"),
+            "{wrong}"
+        );
+    }
+
     #[test]
     fn wrong_queries_and_commands_name_what_is_allowed() {
         let dir = tempfile::tempdir().unwrap();

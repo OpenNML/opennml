@@ -6,7 +6,7 @@ use std::collections::{BTreeSet, HashMap};
 use image::{GrayImage, Luma, Rgba, RgbaImage};
 use opennml_formats::prj::Project;
 
-use crate::terrain::Terrain;
+use crate::terrain::{GridRect, Terrain};
 
 /// A ground texture in the alpha pass with the block-local tiles (`a * C + b`, `a` = x) on
 /// which it is drawn.
@@ -51,6 +51,20 @@ impl Terrain {
     pub fn chunk_origin(&self, chunk: usize) -> (usize, usize) {
         let c = self.chunk_size();
         ((c * chunk) % self.dim_x(), c * ((c * chunk) / self.dim_x()))
+    }
+
+    /// Blocks holding a grid point of `points`, ascending. A block holds the `(C + 1)²` grid points from its origin;
+    /// grid points on a block edge belong to both blocks.
+    pub fn chunks_with_points(&self, points: GridRect) -> Vec<usize> {
+        let c = self.chunk_size();
+        let (columns, rows) = (self.dim_x() / c, self.dim_z() / c);
+        let range =
+            |p0: usize, p1: usize, count: usize| p0.saturating_sub(1) / c..=(p1 / c).min(count - 1);
+        range(points.z0, points.z1, rows)
+            .flat_map(|row| {
+                range(points.x0, points.x1, columns).map(move |column| row * columns + column)
+            })
+            .collect()
     }
 }
 
@@ -276,6 +290,28 @@ mod tests {
         assert_eq!((terrain.chunk_size(), terrain.chunk_count()), (16, 4));
         assert_eq!(terrain.chunk_origin(1), (16, 0));
         assert_eq!(terrain.chunk_origin(2), (0, 16));
+    }
+
+    #[test]
+    fn grid_points_on_a_block_edge_belong_to_both_blocks() {
+        let (terrain, _) = test_terrain(32, |_, _| 3);
+        // Blocks 0 (0, 0), 1 (16, 0), 2 (0, 16), 3 (16, 16); each holds 17 x 17 grid points.
+        assert_eq!(
+            terrain.chunks_with_points(GridRect::new(3, 3, 15, 15)),
+            vec![0]
+        );
+        assert_eq!(
+            terrain.chunks_with_points(GridRect::new(16, 3, 16, 3)),
+            vec![0, 1]
+        );
+        assert_eq!(
+            terrain.chunks_with_points(GridRect::new(15, 16, 32, 32)),
+            vec![0, 1, 2, 3]
+        );
+        assert_eq!(
+            terrain.chunks_with_points(GridRect::new(17, 32, 32, 32)),
+            vec![3]
+        );
     }
 
     #[test]
