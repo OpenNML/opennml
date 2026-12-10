@@ -75,12 +75,15 @@ pub struct TerrainChange {
     pub water_params: bool,
     /// The steepness limit `params.path_normal` (`PATH_NORMAL`) changed.
     pub steepness: bool,
+    /// Tiles whose ground texture changed; `None` if none. Base textures, alpha maps and tile lists of the blocks
+    /// that blend these tiles follow ([`Terrain::chunks_with_tiles`]); the vertices stay.
+    pub tiles: Option<GridRect>,
 }
 
 impl TerrainChange {
     /// Nothing changed.
     pub fn is_empty(&self) -> bool {
-        self.heights.is_none() && !self.water_params && !self.steepness
+        self.heights.is_none() && !self.water_params && !self.steepness && self.tiles.is_none()
     }
 
     /// Adds `other` (a later change of the same terrain).
@@ -88,6 +91,7 @@ impl TerrainChange {
         self.heights = union(self.heights, other.heights);
         self.water_params |= other.water_params;
         self.steepness |= other.steepness;
+        self.tiles = union(self.tiles, other.tiles);
     }
 
     /// Grid points whose vertex values (position, normal, lit color, water alpha) may differ: the edited heights and
@@ -138,6 +142,31 @@ impl Terrain {
         change
     }
 
+    /// Sets the ground texture of tiles `(x, z, texture)` (`None`: a GUID the project file does not know). A texture
+    /// that stays is no change. Panics on a tile outside the map.
+    pub fn set_tiles(
+        &mut self,
+        tiles: impl IntoIterator<Item = (usize, usize, Option<u32>)>,
+    ) -> TerrainChange {
+        let (dim_x, dim_z) = (self.dim_x(), self.dim_z());
+        let mut changed = None;
+        for (x, z, texture) in tiles {
+            assert!(
+                x < dim_x && z < dim_z,
+                "tile ({x}, {z}) outside the terrain"
+            );
+            let tile = &mut self.tiles[z * dim_x + x];
+            if *tile != texture {
+                *tile = texture;
+                changed = union(changed, Some(GridRect::point(x, z)));
+            }
+        }
+        TerrainChange {
+            tiles: changed,
+            ..TerrainChange::default()
+        }
+    }
+
     /// Takes the edited values of `change` over from `source`, the same level's terrain after that change (e.g. the
     /// editor document's), and recomputes the derived values with the own light and parameters. Both terrains must
     /// have the same grid.
@@ -158,6 +187,12 @@ impl Terrain {
         }
         if change.steepness {
             self.params.path_normal = source.params.path_normal;
+        }
+        if let Some(rect) = change.tiles {
+            let dim_x = self.dim_x();
+            for (x, z) in rect.points() {
+                self.tiles[z * dim_x + x] = source.tiles[z * dim_x + x];
+            }
         }
         self.recompute(change);
     }

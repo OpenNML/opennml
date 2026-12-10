@@ -60,6 +60,8 @@ pub(super) enum Undo {
     Terrain(super::terrain::TerrainUndo),
     /// Water and steepness limit ([`super::water`]).
     Water(super::water::WaterUndo),
+    /// Ground textures of tiles ([`super::texture`]).
+    Textures(super::texture::TextureUndo),
 }
 
 impl Undo {
@@ -71,7 +73,8 @@ impl Undo {
             | Self::Removed(_)
             | Self::Players(_)
             | Self::Terrain(_)
-            | Self::Water(_) => Vec::new(),
+            | Self::Water(_)
+            | Self::Textures(_) => Vec::new(),
         }
     }
 }
@@ -290,6 +293,9 @@ impl Document {
         if let Some(result) = self.apply_players(command) {
             return result;
         }
+        if let Some(result) = self.apply_textures(command) {
+            return result;
+        }
         if let Some(result) = self.apply_terrain(command) {
             return result;
         }
@@ -357,6 +363,7 @@ impl Document {
             | Command::SetWater(_)
             | Command::SetSteepnessLimit { .. }
             | Command::SetHeightRect { .. }
+            | Command::SetTextureRect { .. }
             | Command::BrushStroke { .. } => unreachable!("applied above: {command:?}"),
             Command::SetObjectProperty {
                 property, value, ..
@@ -392,6 +399,7 @@ impl Document {
             Undo::Players(undo) => self.revert_players(undo),
             Undo::Terrain(undo) => self.revert_terrain(undo),
             Undo::Water(undo) => self.revert_water(undo),
+            Undo::Textures(undo) => self.revert_textures(undo),
         }
     }
 }
