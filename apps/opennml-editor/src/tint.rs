@@ -3,7 +3,9 @@
 //!
 //! A tint is a `COLOR_GUID` of the project file per grid point (`.hlm`); the game multiplies the lit color of the
 //! terrain by it. The tint brush paints the chosen tint on every grid point in its circle, "no tint" removes it
-//! (the brush itself lives in [`crate::terrain`]).
+//! (the brush itself lives in [`crate::terrain`]). The water over a tinted grid point takes the tint as in the
+//! game: `Terrain_RenderWaterPass` `0x00559570` colors the water with the finished terrain color (re/renderer;
+//! `opennml_render::water::water_vertices`).
 
 use std::collections::BTreeMap;
 
@@ -28,20 +30,32 @@ pub mod ids {
 /// Edge of a color swatch in the palette (points).
 const SWATCH_SIZE: f32 = 24.0;
 
-/// Shows "no tint" and the colors of the project file (by `COLOR_GUID`) as swatches; a click chooses one into
-/// `chosen` (`None` = no tint). Returns whether the choice changed.
+/// What a tint is called (`None` = no tint): the name of its color in `colors` (`COLOR_NAME`, trimmed; many names
+/// carry the RGB values), the RGB values of a color without name, the GUID of a color the project lacks. The palette
+/// shows it on the hover of a swatch and in the line "Chosen".
+pub fn tint_name(t: Texts, colors: &BTreeMap<u32, ProjectColor>, tint: Option<u32>) -> String {
+    let Some(guid) = tint else {
+        return t.get(ids::NO_TINT);
+    };
+    match colors.get(&guid) {
+        Some(color) if !color.name.trim().is_empty() => color.name.trim().to_string(),
+        Some(color) => {
+            let [r, g, b] = color.rgb();
+            format!("({r}, {g}, {b})")
+        }
+        None => guid.to_string(),
+    }
+}
+
+/// Shows "no tint" and the colors of the project file (by `COLOR_GUID`) as swatches, each named on hover
+/// ([`tint_name`]); a click chooses one into `chosen` (`None` = no tint). Returns whether the choice changed.
 pub fn palette(
     ui: &mut egui::Ui,
     t: Texts,
     colors: &BTreeMap<u32, ProjectColor>,
     chosen: &mut Option<u32>,
 ) -> bool {
-    let name = match chosen {
-        Some(guid) => colors
-            .get(guid)
-            .map_or_else(|| guid.to_string(), |color| color.name.clone()),
-        None => t.get(ids::NO_TINT),
-    };
+    let name = tint_name(t, colors, *chosen);
     ui.label(t.fill(crate::ground_texture::ids::CHOSEN, &[&name]));
     let mut changed = false;
     let none = egui::Button::selectable(chosen.is_none(), t.get(ids::NO_TINT));
@@ -64,7 +78,7 @@ pub fn palette(
                 .selected(selected);
             let response = ui
                 .add(swatch)
-                .on_hover_text(format!("{} ({})", color.name, color.guid));
+                .on_hover_text(tint_name(t, colors, Some(color.guid)));
             if selected {
                 // The chosen swatch gets a frame in the text color.
                 let stroke = egui::Stroke::new(2.0, ui.visuals().strong_text_color());
@@ -332,6 +346,40 @@ mod tests {
         let value = state(&mut editor);
         assert_eq!(value["tool"], "tint");
         assert_eq!(value["tint"], guid);
+    }
+
+    /// A tint is called by the name of its color in the project file (as the hover of its swatch and the line
+    /// "Chosen" show it), a color without name by its RGB values; "no tint" and a color the project lacks have their
+    /// own labels.
+    #[test]
+    fn a_tint_is_called_by_the_name_of_its_color() {
+        use std::collections::BTreeMap;
+
+        use opennml_formats::prj::ProjectColor;
+        let color = |guid: u32, name: &str, diffuse: u32| {
+            (
+                guid,
+                ProjectColor {
+                    guid,
+                    name: name.into(),
+                    diffuse,
+                },
+            )
+        };
+        let colors = BTreeMap::from([
+            color(0, "Weiß (255, 255, 255) ", 0x00ff_ffff),
+            color(17, "Blut 1", 0x0000_009d),
+            color(30, " ", 0x0011_2233),
+        ]);
+        let t = crate::texts::Texts {
+            version: opennml_rda::GameVersion::German,
+        };
+        let name = |chosen| super::tint_name(t, &colors, chosen);
+        assert_eq!(name(Some(17)), "Blut 1");
+        assert_eq!(name(Some(0)), "Weiß (255, 255, 255)");
+        assert_eq!(name(Some(30)), "(51, 34, 17)");
+        assert_eq!(name(None), "Keine Tönung");
+        assert_eq!(name(Some(99)), "99");
     }
 
     /// Every text of the tints exists in both languages.

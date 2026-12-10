@@ -321,7 +321,7 @@
 99935=deep water
 99936=not buildable
 99960=Tint
-99961=Gives every grid point in the brush circle the chosen tint; "No tint" removes it.
+99961=Gives every grid point in the brush circle the chosen tint; "No tint" removes it. As in the game, water over a tinted grid point takes the tint too.
 99962=Click on the map to take the tint of the nearest grid point; then the brush is back.
 99963=No tint
 99964=Paints the grid points without a tint again (white): removes their tint.
