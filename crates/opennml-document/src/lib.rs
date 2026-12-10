@@ -17,6 +17,7 @@ mod document;
 pub mod name;
 pub mod owner;
 pub mod palette;
+pub mod terrain_query;
 mod test_play;
 pub mod user_levels;
 

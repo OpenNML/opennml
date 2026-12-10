@@ -82,8 +82,9 @@ use crate::keys::check_key;
 /// object (turn about a center in one step), and the editor `state` with `active_owner` and `placing`.
 /// 54 = editor terrain: document commands `set_height_rect`, `brush_stroke`, `set_water` and
 /// `set_steepness_limit`, `set_texture_rect` and the texture tool of `brush_stroke`; `editor_mode`, the editor
-/// `state` with `mode`, `tool`, `brush`, `stroke`, `level_size`, `texture` and `pipette`, and the editor query kind
-/// `ground_textures`.
+/// `state` with `mode`, `tool`, `brush`, `stroke`, `level_size`, `texture`, `pipette` and `walkability_overlay`, the
+/// editor query kinds `ground_textures`, `terrain_at`, `terrain_raster`, `walkability` and `water`, and
+/// `editor_overlay`.
 pub const PROTOCOL_VERSION: u32 = 54;
 
 /// Error message of the control channel when the viewer no longer accepts commands (event loop
@@ -849,6 +850,12 @@ pub enum Command {
     /// is locked); ends placing and a running brush stroke. Response: the editor `state`.
     EditorMode {
         mode: crate::EditorMode,
+    },
+    /// Level editor only: switch the overlay "walkability" of the editor mode terrain on or off, as its switch in
+    /// the left panel does (it colors the tiles as walkable, steep, shallow water, deep water or not buildable).
+    /// Response: the editor `state`.
+    EditorOverlay {
+        walkability: bool,
     },
     /// Level editor only: start a test play of the working state, without saving; `slot` is the player's slot
     /// (default: the first human player of the level); with `paused` the match waits at step 0 (for
@@ -3023,7 +3030,8 @@ mod tests {
         // 49 = sound driver; 50 = host migration; 51 = game data check; 52 = level editor (`editor_*`);
         // 53 = editor surface (`duplicate_objects`, `rotate_objects` with `position`, editor state);
         // 54 = editor terrain (`set_height_rect`, `brush_stroke`, `set_water`,
-        // `set_steepness_limit`, `set_texture_rect`, `editor_mode`, ground textures).
+        // `set_steepness_limit`, `set_texture_rect`, `editor_mode`, ground textures, terrain query kinds,
+        // `editor_overlay`).
         assert_eq!(PROTOCOL_VERSION, 54);
     }
 

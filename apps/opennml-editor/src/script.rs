@@ -14,8 +14,8 @@
 //! - `close`: closing the window was requested (as by the close button of the window);
 //! - `shot FILE`: picture of the editor into `FILE` (relative to the folder of the script);
 //! - `state`: logs title, selection, hidden and objects of the document, the players, the level defaults, the status line,
-//!   active owner and placing mode, editor mode, terrain tool, brush and the running stroke, and the findings of the
-//!   last check.
+//!   active owner and placing mode, editor mode, terrain tool, brush and the running stroke, the overlay walkability,
+//!   and the findings of the last check.
 //!
 //! A frame lasts 25 ms.
 
@@ -299,6 +299,14 @@ fn log_state(editor: &Editor, at: &str) {
         editor.terrain_tools.tool,
         editor.terrain_tools.brush,
         editor.stroke.as_ref().map(|s| (s.tool(), s.points().len()))
+    );
+    log::info!(
+        "{at}: walkability overlay {}",
+        if editor.walkability.shown {
+            "on"
+        } else {
+            "off"
+        }
     );
     if let Some((revision, findings)) = &editor.check.result {
         let current = if *revision == doc.revision() {
