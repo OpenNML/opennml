@@ -3,7 +3,7 @@
 //! Document commands and queries pass through as JSON, so commands and query kinds the editor learns later need no
 //! new tool.
 
-use opennml_control::{Command, EditorAnswer};
+use opennml_control::{Command, EditorAnswer, EditorMode};
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::Value;
@@ -64,7 +64,9 @@ pub struct EditorOpenParams {
 pub struct EditorQueryParams {
     /// Object with the field kind and the parameters of the kind: {"kind": "editor"} (title, open dialog, status
     /// line, selection, free_camera, camera_target = point the game camera looks at, active_owner = owner of placed
-    /// objects 0-7 or 8 neutral, placing = {guid, name, rotation} of the type waiting to be placed or null),
+    /// objects 0-7 or 8 neutral, placing = {guid, name, rotation} of the type waiting to be placed or null, mode =
+    /// editor mode objects/terrain, tool = raise_lower/smooth/flatten, brush = {radius, strength, falloff}, stroke =
+    /// {tool, points} of a brush stroke being dragged or null, level_size = {tiles, world}),
     /// {"kind": "document"} (origin,
     /// name, modified, next undo and redo, counts, files),
     /// {"kind": "objects", "ids": [..], "guid": 4200, "area": [x0, z0, x1, z1], "limit": 200} (objects in file order
@@ -131,6 +133,23 @@ pub struct EditorCloseParams {
     /// Without answer: request closing like the close button of the window (with unsaved changes the warning shows,
     /// result dialog "unsaved"). With answer: answer that warning.
     pub answer: Option<AnswerParam>,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ModeParam {
+    /// Placing, selecting and moving objects
+    Objects,
+    /// Shaping the terrain with brushes (clicks hit no objects)
+    Terrain,
+    /// Locked: comes later (an error)
+    Scenario,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct EditorModeParams {
+    /// The editor mode to switch to
+    pub mode: ModeParam,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -205,6 +224,16 @@ pub fn close_command(p: &EditorCloseParams) -> Command {
             },
         },
     }
+}
+
+/// The control command of `editor_mode`.
+pub fn mode_command(p: &EditorModeParams) -> Command {
+    let mode = match p.mode {
+        ModeParam::Objects => EditorMode::Objects,
+        ModeParam::Terrain => EditorMode::Terrain,
+        ModeParam::Scenario => EditorMode::Scenario,
+    };
+    Command::EditorMode { mode }
 }
 
 /// Starts `opennml-editor` with a control channel (no `--paused`: the editor has no clock to stop).
@@ -300,6 +329,13 @@ mod tests {
             query_command(&catalog),
             Command::EditorQuery {
                 query: json!({"kind": "catalog", "guid": 1001})
+            }
+        );
+        let mode: EditorModeParams = serde_json::from_value(json!({"mode": "scenario"})).unwrap();
+        assert_eq!(
+            mode_command(&mode),
+            Command::EditorMode {
+                mode: EditorMode::Scenario
             }
         );
         let close: EditorCloseParams = serde_json::from_value(json!({})).unwrap();

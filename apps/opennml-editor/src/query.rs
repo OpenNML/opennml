@@ -13,7 +13,8 @@ use crate::editor::Editor;
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Query {
     /// The surface: title, open dialog, status line, selection, camera (free camera on, target of the game camera),
-    /// active owner and placing mode.
+    /// active owner and placing mode, editor mode, terrain tool, brush, the brush stroke being dragged and the size
+    /// of the level.
     Editor,
     /// The open level: origin, name, unsaved changes, next undo and redo, counts, files.
     Document,
@@ -232,6 +233,20 @@ pub fn editor_state(editor: &Editor) -> Value {
                 .map(|e| e.name.as_str()),
             "rotation": p.rotation_deg,
         })),
+        "mode": editor.mode,
+        "tool": editor.terrain_tools.tool,
+        "brush": editor.terrain_tools.brush,
+        "stroke": editor.stroke.as_ref().map(|s| json!({
+            "tool": s.tool(),
+            "points": s.points().len(),
+        })),
+        "level_size": editor.doc.as_ref().map(|doc| {
+            let terrain = doc.terrain();
+            json!({
+                "tiles": [terrain.dim_x(), terrain.dim_z()],
+                "world": [terrain.params.width(), terrain.params.depth()],
+            })
+        }),
     })
 }
 

@@ -209,16 +209,27 @@ impl Document {
     /// the tile); types standing on the water (`OBJ_ONWATER`: surf, fish, ships, start positions ...) at least the
     /// water level. All objects of the original levels but 2 per edition stand at this height.
     pub fn ground_height(&self, guid: u32, x: f32, z: f32) -> f32 {
+        self.ground_height_on(&self.terrain, guid, x, z)
+    }
+
+    /// [`Document::ground_height`] on `terrain`, a terrain of the same level (e.g. a preview with other heights).
+    pub(super) fn ground_height_on(
+        &self,
+        terrain: &opennml_world::terrain::Terrain,
+        guid: u32,
+        x: f32,
+        z: f32,
+    ) -> f32 {
         let on_water = self
             .project
             .objects
             .get(&guid)
             .is_some_and(|kind| kind.on_water);
-        let terrain = self.terrain.height_at(x, z);
+        let height = terrain.height_at(x, z);
         if on_water {
-            terrain.max(self.terrain.params.water_level)
+            height.max(terrain.params.water_level)
         } else {
-            terrain
+            height
         }
     }
 

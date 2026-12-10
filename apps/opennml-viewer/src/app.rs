@@ -2543,6 +2543,7 @@ impl App {
             | Command::EditorSave { .. }
             | Command::EditorClose
             | Command::EditorDialog { .. }
+            | Command::EditorMode { .. }
             | Command::EditorTestStart { .. }
             | Command::EditorTestStep { .. }
             | Command::EditorTestReport

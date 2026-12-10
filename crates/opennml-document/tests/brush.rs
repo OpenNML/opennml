@@ -287,6 +287,35 @@ fn objects_on_the_terrain_follow_a_stroke_and_the_others_stay() {
     assert_eq!(start_position(&doc), [100.0, 85.9375, 100.0]);
 }
 
+/// While a stroke is dragged a view shows the objects on the terrain at the heights the command will give them.
+#[test]
+fn the_preview_of_the_objects_on_the_terrain_equals_the_command() {
+    let dir = tempfile::tempdir().unwrap();
+    let (_vfs, mut doc) = open_terrain(dir.path());
+    let points = [[64.0, 64.0], [200.0, 180.0]];
+    let tool = BrushTool::Raise;
+    let brush = brush(1.5, 1.0, 0.3);
+    let mut preview = doc.terrain().clone();
+    assert_eq!(doc.objects_following(&preview), []);
+    let mut drag = HeightStroke::new(tool, brush, &preview).unwrap();
+    for point in points {
+        preview.set_heights(drag.push(point).unwrap());
+    }
+    let following = doc.objects_following(&preview);
+
+    let before = doc.objects();
+    doc.execute(stroke(tool, brush, &points)).unwrap();
+    let moved: Vec<_> = doc
+        .objects()
+        .into_iter()
+        .zip(&before)
+        .filter(|(after, before)| after.position != before.position)
+        .map(|(after, _)| (after.id, after.position))
+        .collect();
+    assert!(moved.len() >= 2, "{moved:?}");
+    assert_eq!(following, moved);
+}
+
 #[test]
 fn every_tool_undoes_byte_identical_in_one_step_and_redo_repeats() {
     for tool in [

@@ -1,6 +1,6 @@
 //! Commands of the level editor `opennml-editor` (`editor_*`, `docs/viewer-control.md`, section "Editor
-//! (`editor_*`)"): open a level, query, run a document command, undo, redo, save, close, and the test play of the
-//! working state (`editor_test_*`: start, steps, report, settings, end). Document commands and
+//! (`editor_*`)"): open a level, query, run a document command, undo, redo, save, close, switch the editor mode, and
+//! the test play of the working state (`editor_test_*`: start, steps, report, settings, end). Document commands and
 //! queries travel as JSON objects and are read only by the editor, so new document commands and query kinds need no
 //! change of the protocol.
 
@@ -19,6 +19,17 @@ pub enum EditorAnswer {
     Discard,
     /// Close the dialog, nothing else happens.
     Cancel,
+}
+
+/// What the editor works on (`editor_mode`, the switch at the start of its toolbar). Placing belongs to `objects`;
+/// `terrain` shapes the terrain with brushes; `scenario` is shown but locked (it comes later).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EditorMode {
+    #[default]
+    Objects,
+    Terrain,
+    Scenario,
 }
 
 /// Most steps one `editor_test_step` runs (1,000 game seconds).
@@ -178,6 +189,16 @@ mod tests {
                                 "points": [[100.0, 200.0], [356.0, 200.0]]}),
             },
         );
+        for (name, mode) in [
+            ("objects", EditorMode::Objects),
+            ("terrain", EditorMode::Terrain),
+            ("scenario", EditorMode::Scenario),
+        ] {
+            round_trip(
+                json!({"id": 7, "cmd": "editor_mode", "mode": name}),
+                Command::EditorMode { mode },
+            );
+        }
         round_trip(json!({"id": 7, "cmd": "editor_undo"}), Command::EditorUndo);
         round_trip(json!({"id": 7, "cmd": "editor_redo"}), Command::EditorRedo);
         round_trip(

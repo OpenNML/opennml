@@ -1,13 +1,16 @@
 //! Map view of the open document: the scene of the document in the map view of the game, the game camera (keys and
 //! mouse wheel like the viewer) and the free camera (F2: WASD, Q/E, look with the right mouse button held). The
 //! mouse selects objects and drags the selection; the selection is drawn as rings on the map, with the gizmo
-//! ([`opennml_view::gizmo`]) at its center to move it along an axis or freely and to turn it about its center.
+//! ([`opennml_view::gizmo`]) at its center to move it along an axis or freely and to turn it about its center. In the
+//! editor mode terrain the mouse drags brush strokes instead ([`crate::terrain`]); the brush shows as a circle on
+//! the terrain.
 
 use std::collections::BTreeMap;
 
 use anyhow::Result;
 use glam::{Affine3A, Vec2, Vec3};
 use opennml_client::game::options::{AspectSetting, Controls, ViewOptions, WeatherSetting};
+use opennml_control::EditorMode;
 use opennml_document::{Command, Document, ObjectId};
 use opennml_formats::wld::TerrainParams;
 use opennml_rda::Vfs;
@@ -23,6 +26,7 @@ use opennml_world::terrain::{Terrain, TerrainChange};
 
 use crate::editor::{Action, Editor};
 use crate::players::slot_color;
+use crate::terrain::StrokePreview;
 use crate::test_play::TestSession;
 
 /// Pointer travel (points) from which a press on an object drags it.
@@ -30,6 +34,8 @@ const DRAG_THRESHOLD: f32 = 4.0;
 /// Radius of the selection ring on the ground (world units, a quarter tile).
 const RING_RADIUS: f32 = 32.0;
 const RING_SEGMENTS: usize = 24;
+/// Segments of the brush circle.
+const BRUSH_SEGMENTS: usize = 48;
 
 /// View settings of the editor: the level as at its start, without weather (it would hide the objects).
 pub fn view_options(text_width: u32) -> ViewOptions {
@@ -61,6 +67,11 @@ pub struct MapPane {
     gizmo_hover: Option<Handle>,
     /// The drag on a handle of the gizmo.
     gizmo_drag: Option<GizmoDrag>,
+    /// Ground point under the mouse pointer in the editor mode terrain (center of the brush circle).
+    brush_at: Option<Vec3>,
+    /// Pointer position (pixels) of the last point added to the stroke being dragged: a pointer held still adds no
+    /// points, although the ground under it moves with the preview.
+    stroke_cursor: Option<(f64, f64)>,
 }
 
 /// Dragging the selection with the left mouse button.
@@ -116,6 +127,8 @@ impl MapPane {
             place_target: None,
             gizmo_hover: None,
             gizmo_drag: None,
+            brush_at: None,
+            stroke_cursor: None,
         })
     }
 
@@ -156,6 +169,41 @@ impl MapPane {
         self.map.apply_terrain_change(device, queue, source, change);
     }
 
+    /// Shows a brush stroke being dragged (or the document's heights again where a discarded stroke changed the
+    /// view): the heights of the terrain, rebuilt through the same path as a command's change
+    /// ([`MapView::terrain_changed`]), and the objects on the terrain of `doc` at the heights the command will give
+    /// them ([`Document::objects_following`]; the models only, shadows follow after the command).
+    pub fn preview_stroke(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        doc: &Document,
+        preview: &StrokePreview,
+    ) {
+        let change = match preview {
+            StrokePreview::Heights(heights) => {
+                self.map.scene.terrain.set_heights(heights.iter().copied())
+            }
+        };
+        if !change.is_empty() {
+            self.map.terrain_changed(device, queue, &change);
+        }
+        let transforms: BTreeMap<usize, Affine3A> = doc
+            .objects_following(&self.map.scene.terrain)
+            .into_iter()
+            .filter_map(|(id, [_, y, _])| {
+                let k = self.scene_index(doc, id)?;
+                let rise = y - self.map.scene.objects[k].position.y;
+                Some((k, Affine3A::from_translation(Vec3::new(0.0, rise, 0.0))))
+            })
+            .collect();
+        if transforms.is_empty() {
+            self.clear_preview();
+        } else {
+            self.move_entries(&transforms);
+        }
+    }
+
     /// Shows the water values and the steepness limit of `params` as a preview (a field of the level panel is being
     /// edited); the next [`MapPane::refresh_terrain`] takes the values of the document again.
     pub fn preview_water(
@@ -184,7 +232,8 @@ impl MapPane {
     /// Mouse on the map: hover, click to select (Ctrl or Shift: add or remove), drag the selection with the left
     /// button or a handle of its gizmo (Escape cancels); the move or turn is one command when the button is released.
     /// While placing a click places the type; a right-click (not turning the view) ends placing or setting a start
-    /// position. `size`: pixels of the map.
+    /// position. In the editor mode terrain the mouse drags brush strokes instead ([`MapPane::stroke_pointer`]).
+    /// `size`: pixels of the map.
     pub fn pointer(
         &mut self,
         ctx: &egui::Context,
@@ -193,7 +242,7 @@ impl MapPane {
     ) -> Vec<Action> {
         let ppp = ctx.pixels_per_point();
         let free = !ctx.is_pointer_over_egui() && !editor.dialog_open();
-        let (pos, press, down, add, escape, right_click) = ctx.input(|i| {
+        let (pos, press, down, add, lower, escape, right_click) = ctx.input(|i| {
             (
                 // The last position of the frame, also if the pointer left the window right after it.
                 i.events
@@ -216,6 +265,7 @@ impl MapPane {
                 }),
                 i.pointer.primary_down(),
                 i.modifiers.command || i.modifiers.shift,
+                i.modifiers.shift,
                 i.key_pressed(egui::Key::Escape),
                 // Released without travelling or holding long: a click, not looking around.
                 i.pointer.secondary_clicked(),
@@ -223,9 +273,25 @@ impl MapPane {
         });
         let params = self.params(size);
         let cursor = pos.map(|p| (f64::from(p.x * ppp), f64::from(p.y * ppp)));
+        let mut actions = Vec::new();
         if right_click && free && self.drag.is_none() {
-            editor.right_click_on_map();
+            actions = editor.right_click_on_map();
         }
+        if editor.mode == EditorMode::Terrain {
+            let at = |p: egui::Pos2| (f64::from(p.x * ppp), f64::from(p.y * ppp));
+            actions.extend(self.stroke_pointer(
+                editor,
+                &params,
+                cursor,
+                press.filter(|_| free).map(at),
+                free,
+                down,
+                lower,
+                size,
+            ));
+            return actions;
+        }
+        self.brush_at = None;
         // Placing: a click on the ground places the type, objects are not selected.
         self.place_target = None;
         if editor.placing.is_some() && self.drag.is_none() {
@@ -347,6 +413,51 @@ impl MapPane {
         }
     }
 
+    /// The mouse in the editor mode terrain (`cursor` and `press` in pixels, `press` only over the map, `free`: the
+    /// pointer is over the map): the brush circle follows the ground point under the pointer; a press starts a stroke there (`lower`: Shift held),
+    /// dragging adds the ground points under the pointer, releasing ends the stroke with one command. Objects are
+    /// neither hovered nor selected.
+    #[allow(clippy::too_many_arguments)]
+    fn stroke_pointer(
+        &mut self,
+        editor: &mut Editor,
+        params: &ViewParams,
+        cursor: Option<(f64, f64)>,
+        press: Option<(f64, f64)>,
+        free: bool,
+        down: bool,
+        lower: bool,
+        size: (u32, u32),
+    ) -> Vec<Action> {
+        if self.drag.take().is_some() || self.gizmo_drag.take().is_some() {
+            self.clear_preview();
+        }
+        self.hovered = None;
+        self.place_target = None;
+        self.gizmo_hover = None;
+        // While a stroke runs the circle follows the pointer also over a panel.
+        self.brush_at = cursor
+            .filter(|_| free || editor.stroke.is_some())
+            .and_then(|c| self.map.ground_point(params, c, size));
+        let mut actions = Vec::new();
+        if let Some((p, point)) =
+            press.and_then(|p| Some((p, self.map.ground_point(params, p, size)?)))
+        {
+            actions.extend(editor.press_stroke([point.x, point.z], lower));
+            self.stroke_cursor = Some(p);
+        }
+        if editor.stroke.is_some() {
+            if let (Some(point), true) = (self.brush_at, cursor != self.stroke_cursor) {
+                actions.extend(editor.drag_stroke([point.x, point.z]));
+                self.stroke_cursor = cursor;
+            }
+            if !down {
+                actions.extend(editor.release_stroke());
+            }
+        }
+        actions
+    }
+
     /// A drag on the gizmo: follows the pointer on the plane through the center and shows a preview; at the release
     /// the change becomes one command; Escape (or a selection gone meanwhile) cancels it.
     fn gizmo_pointer(
@@ -392,7 +503,10 @@ impl MapPane {
         size: (u32, u32),
         ppp: f32,
     ) -> Option<Gizmo> {
-        if editor.placing.is_some() || editor.players.placing_start.is_some() {
+        if editor.placing.is_some()
+            || editor.players.placing_start.is_some()
+            || editor.mode == EditorMode::Terrain
+        {
             return None;
         }
         let mut center = editor.gizmo_center()?;
@@ -452,6 +566,12 @@ impl MapPane {
     /// Draws the dragged objects at their targets (the models only; shadows and effects follow after the command).
     fn preview(&mut self, editor: &Editor) {
         let transforms = self.preview_transforms(editor);
+        self.move_entries(&transforms);
+    }
+
+    /// Draws the objects of `transforms` (index in `map.scene.objects` -> transform applied after its world matrix)
+    /// moved, all others where they are; [`MapPane::clear_preview`] puts them back.
+    fn move_entries(&mut self, transforms: &BTreeMap<usize, Affine3A>) {
         let entries = self.map.renderer.entries_mut();
         let base = self
             .preview_base
@@ -536,6 +656,47 @@ impl MapPane {
                 .map(|d| d.handle)
                 .or(self.gizmo_hover);
             gizmo.paint(&painter, highlighted);
+        }
+    }
+
+    /// The brush on the terrain under the mouse pointer in the editor mode terrain: a circle of its radius and, thinner,
+    /// the inner part the falloff leaves at full effect; over water on the water surface. Only within `map_area`.
+    pub fn draw_brush(
+        &self,
+        ctx: &egui::Context,
+        editor: &Editor,
+        size: (u32, u32),
+        map_area: egui::Rect,
+    ) {
+        let (EditorMode::Terrain, Some(center)) = (editor.mode, self.brush_at) else {
+            return;
+        };
+        let params = self.params(size);
+        let view_projection = params.projection * params.view;
+        let ppp = ctx.pixels_per_point();
+        let painter = map_painter(ctx, map_area);
+        let terrain = &self.map.scene.terrain;
+        let (tile_x, tile_z) = (terrain.params.size_x, terrain.params.size_z);
+        let circle = |radius: f32, stroke: egui::Stroke| {
+            let points: Option<Vec<egui::Pos2>> = (0..=BRUSH_SEGMENTS)
+                .map(|k| {
+                    let angle = k as f32 / BRUSH_SEGMENTS as f32 * std::f32::consts::TAU;
+                    let x = center.x + angle.cos() * radius * tile_x;
+                    let z = center.z + angle.sin() * radius * tile_z;
+                    let y = terrain.height_at(x, z).max(terrain.params.water_level);
+                    project(view_projection, Vec3::new(x, y, z), size, ppp)
+                })
+                .collect();
+            if let Some(points) = points {
+                painter.add(egui::Shape::line(points, stroke));
+            }
+        };
+        let brush = editor.terrain_tools.brush;
+        let color = egui::Color32::from_rgb(255, 235, 150);
+        circle(brush.radius, egui::Stroke::new(2.0, color));
+        let inner = brush.radius * (1.0 - brush.falloff);
+        if inner > 0.0 && brush.falloff > 0.0 {
+            circle(inner, egui::Stroke::new(1.0, color.gamma_multiply(0.6)));
         }
     }
 
@@ -765,6 +926,7 @@ pub fn surface(
         input = pane.input(ctx, selected);
         actions.extend(pane.pointer(ctx, editor, size));
         pane.draw_selection(ctx, editor, size, map_area);
+        pane.draw_brush(ctx, editor, size, map_area);
         pane.draw_start_positions(ctx, editor, size, map_area);
         crate::performance::draw(ctx, map_area, editor, pane.drawn_objects());
     }

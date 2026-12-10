@@ -120,6 +120,11 @@ impl Stage<'_> {
                         pane.preview_water(self.device, self.queue, &editor.vfs, &params);
                     }
                 }
+                Action::PreviewStroke(preview) => {
+                    if let (Some(pane), Some(doc)) = (self.pane.as_mut(), editor.doc.as_ref()) {
+                        pane.preview_stroke(self.device, self.queue, doc, &preview);
+                    }
+                }
                 Action::ToggleFreeCamera => {
                     if let Some(pane) = self.pane.as_mut() {
                         pane.toggle_free_camera();

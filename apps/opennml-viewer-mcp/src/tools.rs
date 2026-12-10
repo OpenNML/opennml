@@ -18,9 +18,9 @@ use tokio::sync::Mutex;
 use crate::launch::{Profile, Program};
 use crate::session::Session;
 use crate::tools_editor::{
-    EditorCloseParams, EditorCommandParams, EditorOpenParams, EditorQueryParams, EditorSaveParams,
-    EditorScreenshotParams, EditorStartParams, EditorTestSetParams, EditorTestStartParams,
-    EditorTestStepParams,
+    EditorCloseParams, EditorCommandParams, EditorModeParams, EditorOpenParams, EditorQueryParams,
+    EditorSaveParams, EditorScreenshotParams, EditorStartParams, EditorTestSetParams,
+    EditorTestStartParams, EditorTestStepParams,
 };
 use crate::tools_ki::{KiParams, SlotParam};
 use crate::tools_script::ScriptParams;
@@ -1234,6 +1234,18 @@ impl ViewerServer {
     }
 
     #[tool(
+        description = "Switches the editor mode like the switch at the start of the editor's toolbar: mode = objects (placing, selecting, moving objects) or terrain (brushes shape the terrain; clicks in the window hit no objects); scenario is locked (an error). Ends placing and a brush stroke being dragged in the window; the selection stays. Brush strokes and the other document commands work in every mode (editor_command). Result: the state of the surface as editor_query editor (mode, tool, brush, stroke, level_size)."
+    )]
+    async fn editor_mode(
+        &self,
+        Parameters(p): Parameters<EditorModeParams>,
+    ) -> Result<CallToolResult, McpError> {
+        let command = crate::tools_editor::mode_command(&p);
+        let mut session = self.session.lock().await;
+        Ok(reply(crate::tools_editor::run(&mut session, command).await))
+    }
+
+    #[tool(
         description = "Starts a test play of the level as it is in the editor, without saving: the match loads the working state through the memory layer like a match from a file and runs embedded in the editor window with the game UI. slot = the player's slot (default: the first human player); the other slots follow their type. A map plays in free play without its level script, a scenario (level script with victory or defeat) like a campaign level with its script. The window runs the match in real time; paused = true starts it paused at step 0, so that editor_test_step gives exactly the steps asked for. Errors of the check of the level (editor_query check) block it: the error names them. Result: the report as editor_test_report."
     )]
     async fn editor_test_start(
@@ -1306,7 +1318,7 @@ impl ServerHandler for ViewerServer {
                  then viewer_time pause and viewer_input with step actions for bit-exact \
                  repeatable checks; viewer_state and viewer_screenshot for reading values. \
                  The level editor: editor_start (or editor_attach), then editor_open, editor_query, \
-                 editor_command, editor_undo, editor_redo, editor_save, editor_screenshot; test play with \
+                 editor_command, editor_undo, editor_redo, editor_save, editor_screenshot, editor_mode; test play with \
                  editor_test_start, editor_test_step, editor_test_report, editor_test_set, editor_test_end. \
                  Description: docs/viewer-control.md.",
             )
@@ -2541,6 +2553,7 @@ mod tests {
             "editor_save",
             "editor_screenshot",
             "editor_close",
+            "editor_mode",
             "editor_test_start",
             "editor_test_step",
             "editor_test_report",
@@ -2565,6 +2578,13 @@ mod tests {
             .unwrap();
         assert_eq!(result.is_error, Some(false));
         server.editor_undo().await.unwrap();
+        let result = server
+            .editor_mode(Parameters(EditorModeParams {
+                mode: crate::tools_editor::ModeParam::Terrain,
+            }))
+            .await
+            .unwrap();
+        assert_eq!(result.is_error, Some(false));
         // Checked before sending: a command without op does not reach the editor.
         let result = server
             .editor_command(Parameters(EditorCommandParams {
@@ -2585,6 +2605,9 @@ mod tests {
                 Command::Hello,
                 Command::EditorCommand { command },
                 Command::EditorUndo,
+                Command::EditorMode {
+                    mode: opennml_control::EditorMode::Terrain
+                },
                 Command::Screenshot {
                     overlay: false,
                     max_size: Some(SCREENSHOT_MAX_SIZE),

@@ -4,6 +4,7 @@
 
 use std::collections::BTreeSet;
 
+use opennml_control::EditorMode;
 use opennml_document::user_levels::own_levels;
 use opennml_document::{Command, Document, ObjectId, Origin};
 use opennml_formats::wld::TerrainParams;
@@ -41,6 +42,10 @@ pub enum Action {
     /// `Document::terrain` into the map view and rebuild what it affects. Comes before the [`Action::ObjectsChanged`]
     /// of the same change (objects on the terrain moved with it).
     TerrainChanged(TerrainChange),
+    /// Show a brush stroke being dragged in the map view, or the document's terrain again where a discarded stroke
+    /// changed it ([`crate::terrain`]); the document stays. A command at the release follows with
+    /// [`Action::TerrainChanged`].
+    PreviewStroke(crate::terrain::StrokePreview),
     /// Switch between the game camera and the free camera.
     ToggleFreeCamera,
     /// Move the game camera to look at the ground point `[x, z]` (a finding of the check was chosen).
@@ -115,6 +120,12 @@ pub struct Editor {
     pub water_edit: Option<crate::water::WaterEdit>,
     /// Player names as text IDs resolved (`29081 RED`): the texts of the installation.
     game_texts: Option<opennml_ui::assets::Texts>,
+    /// What the editor works on: objects (placing, selecting, moving) or the terrain (brushes).
+    pub mode: EditorMode,
+    /// Tool and brush of the editor mode terrain.
+    pub terrain_tools: crate::terrain::TerrainTools,
+    /// The brush stroke being dragged on the map; `None` otherwise.
+    pub stroke: Option<crate::terrain::Stroke>,
     /// The placing mode: the type the next click on the map places; `None` while selecting.
     pub placing: Option<crate::placing::Placing>,
     /// The place menu of the toolbar.
@@ -157,6 +168,9 @@ impl Editor {
             players: PlayersPanel::default(),
             water_edit: None,
             game_texts,
+            mode: EditorMode::default(),
+            terrain_tools: Default::default(),
+            stroke: None,
             placing: None,
             place_menu: Default::default(),
             active_owner: opennml_document::owner::NEUTRAL,
@@ -180,6 +194,8 @@ impl Editor {
                 self.players = PlayersPanel::default();
                 self.water_edit = None;
                 self.placing = None;
+                // The map is built anew.
+                self.stroke = None;
                 self.reset_active_owner();
                 self.test_slot = None;
                 self.status = None;
@@ -346,9 +362,10 @@ impl Editor {
     /// After a change of the document (command, undo, redo): the view of the level is prepared anew, the selection
     /// and the hidden objects keep only objects that still exist (undo brings a deleted object back visible), an
     /// active owner without player falls to neutral. The map view shows the objects anew, and before that takes
-    /// over a change of the terrain ([`Action::TerrainChanged`]). Every path that changes the document (surface,
-    /// control channel) ends here.
+    /// over a change of the terrain ([`Action::TerrainChanged`]). A stroke still being dragged ends without a command.
+    /// Every path that changes the document (surface, control channel) ends here.
     pub fn objects_changed(&mut self) -> Vec<Action> {
+        let mut actions = self.cancel_stroke();
         let terrain = self
             .doc
             .as_mut()
@@ -361,7 +378,6 @@ impl Editor {
             self.hidden.retain(|&id| level.object(id).is_some());
         }
         self.status = None;
-        let mut actions = Vec::new();
         if !terrain.is_empty() {
             actions.push(Action::TerrainChanged(terrain));
         }
@@ -454,8 +470,12 @@ impl Editor {
     }
 
     /// A click on the map: on object `hit` (or on none). With `add` (Ctrl/Shift held) the object joins or leaves the
-    /// selection, otherwise it becomes the selection; a click on no object without `add` clears it.
+    /// selection, otherwise it becomes the selection; a click on no object without `add` clears it. In the editor mode
+    /// terrain clicks hit no objects.
     pub fn click(&mut self, hit: Option<ObjectId>, add: bool) {
+        if self.mode == EditorMode::Terrain {
+            return;
+        }
         match (hit, add) {
             (Some(id), true) => {
                 if !self.selection.remove(&id) {
@@ -559,13 +579,15 @@ impl Editor {
             self.run_check();
         }
         actions.extend(self.edit_shortcuts(ctx));
+        self.terrain_shortcuts(ctx);
         actions
     }
 
     /// Ctrl+Z, Ctrl+Y and Ctrl+Shift+Z, and while no text field has the focus Ctrl+D (duplicate), Delete, R and
-    /// Shift+R (rotate the selection by [`ROTATE_STEP`], while placing the object to be placed) and Escape (ends
-    /// setting a start position on the map, else placing, else clears the selection). While placing or setting a start
-    /// position Escape ends it also if a text field has the focus (not while a menu is open: Escape closes it).
+    /// Shift+R (rotate the selection by [`ROTATE_STEP`], while placing the object to be placed) and Escape (discards
+    /// a brush stroke being dragged, else ends setting a start position on the map, else placing, else clears the
+    /// selection). While dragging a stroke, placing or setting a start position Escape ends it also if a text field
+    /// has the focus (not while a menu is open: Escape closes it).
     fn edit_shortcuts(&mut self, ctx: &egui::Context) -> Vec<Action> {
         use egui::{Key, KeyboardShortcut, Modifiers};
         if self.doc.is_none() {
@@ -580,7 +602,9 @@ impl Editor {
         if !typing && ctx.input_mut(|i| i.consume_shortcut(&duplicate)) {
             return self.duplicate_selection();
         }
-        let ends_mode = (self.placing.is_some() || self.players.placing_start.is_some())
+        let ends_mode = (self.placing.is_some()
+            || self.players.placing_start.is_some()
+            || self.stroke.is_some())
             && !egui::Popup::is_any_open(ctx);
         let (redo_shift, undo, redo, delete, right, left, escape) = ctx.input_mut(|i| {
             let mut key = |modifiers, key| !typing && i.consume_key(modifiers, key);
@@ -620,8 +644,13 @@ impl Editor {
             Some(degrees) => actions.extend(self.rotate_selection(degrees)),
             None => {}
         }
-        // One Escape ends one thing: setting a start position first, else placing, else the selection.
-        if escape && self.players.placing_start.take().is_none() && self.placing.take().is_none() {
+        // One Escape ends one thing: a stroke first, then setting a start position, else placing, else the selection.
+        if escape && self.stroke.is_some() {
+            actions.extend(self.cancel_stroke());
+        } else if escape
+            && self.players.placing_start.take().is_none()
+            && self.placing.take().is_none()
+        {
             self.selection.clear();
         }
         actions
@@ -749,8 +778,8 @@ impl Editor {
         actions
     }
 
-    /// The toolbar under the menu: save, undo and redo, "+ Place" and the active owner, test play and check, enabled
-    /// like their menu entries.
+    /// The toolbar under the menu: the switch of the editor mode, save, undo and redo, in the editor mode objects
+    /// "+ Place" and the active owner, test play and check, enabled like their menu entries.
     fn toolbar(&mut self, ui: &mut egui::Ui) -> Vec<Action> {
         let t = self.texts;
         let doc = self.doc.as_ref();
@@ -761,7 +790,8 @@ impl Editor {
         egui::Panel::top("toolbar").show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.spacing_mut().button_padding = egui::vec2(8.0, 3.0);
-                // The switch between objects, terrain and scenario comes first here later.
+                actions.extend(self.mode_switch(ui));
+                ui.separator();
                 let button = |ui: &mut egui::Ui, enabled: bool, id: i32, hint: String| {
                     ui.add_enabled(enabled, egui::Button::new(t.get(id)))
                         .on_hover_text(hint)
@@ -798,8 +828,10 @@ impl Editor {
                     actions.extend(self.redo());
                 }
                 ui.separator();
-                self.place_tools(ui);
-                ui.separator();
+                if self.mode == EditorMode::Objects {
+                    self.place_tools(ui);
+                    ui.separator();
+                }
                 let start = format!("{} (F5)", t.get(texts::START_TEST_PLAY));
                 if button(ui, has_doc, texts::TEST_PLAY, start) {
                     actions.push(Action::StartTestPlay(self.test_slot));
@@ -889,7 +921,16 @@ impl Editor {
                         ui.colored_label(ui.visuals().warn_fg_color, t.get(texts::UNSAVED_STATUS));
                     }
                     ui.separator();
-                    player_command = players::section(ui, t, &level.players, &mut self.players);
+                    // The editor mode terrain shows its tools here instead of the players.
+                    match self.mode {
+                        EditorMode::Terrain => {
+                            crate::terrain::section(ui, t, &mut self.terrain_tools);
+                        }
+                        _ => {
+                            player_command =
+                                players::section(ui, t, &level.players, &mut self.players);
+                        }
+                    }
                     ui.separator();
                     water_input =
                         crate::water::section(ui, t, &doc.terrain().params, &textures, water_edit);
