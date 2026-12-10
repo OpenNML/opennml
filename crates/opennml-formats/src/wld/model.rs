@@ -244,8 +244,14 @@ impl Item {
 /// End of the `[OBJECT]` block starting at `start`, if it is written one statement per line: `[OBJECT]`, `{`, ...,
 /// `}`.
 fn object_end(lines: &[Line], start: usize) -> Option<usize> {
+    block_end(lines, start, "[OBJECT]")
+}
+
+/// End of the block `head` (e.g. `[TERRAIN]`) starting at `start`, if it is written one statement per line: `head`,
+/// `{`, ..., `}`.
+fn block_end(lines: &[Line], start: usize, head: &str) -> Option<usize> {
     let head = matches!(tokens(&lines[start].text).as_slice(),
-        [Token::Word(k)] if k.eq_ignore_ascii_case("[OBJECT]"));
+        [Token::Word(k)] if k.eq_ignore_ascii_case(head));
     if !head || tokens(&lines.get(start + 1)?.text) != [Token::Open] {
         return None;
     }
@@ -537,6 +543,83 @@ impl WldFile {
             .position(|&s| s == removed.slot)
             .expect("restored object")
     }
+
+    /// The lines of the `[TERRAIN]` block (for undo of [`WldFile::set_terrain_value`]); `None` if the file has no
+    /// `[TERRAIN]` block written one statement per line at the top level (all shipped files have one).
+    pub fn terrain_block(&self) -> Option<TerrainBlock> {
+        let (slot, start, end) = self.terrain_lines()?;
+        Some(TerrainBlock {
+            lines: self.items[slot].lines()[start..=end].to_vec(),
+        })
+    }
+
+    /// Puts the lines of a `[TERRAIN]` block from [`WldFile::terrain_block`] in place of the current ones (undo) and
+    /// returns these. Panics if the file has no `[TERRAIN]` block.
+    pub fn replace_terrain_block(&mut self, block: TerrainBlock) -> TerrainBlock {
+        let (slot, start, end) = self.terrain_lines().expect("a [TERRAIN] block");
+        let lines = self.items[slot]
+            .lines_mut()
+            .splice(start..=end, block.lines)
+            .collect();
+        TerrainBlock { lines }
+    }
+
+    /// Sets `key` of the `[TERRAIN]` block (e.g. `WATER_LEVEL`, case as in the file) to `value`, one word written as
+    /// given (floats `%f` like the original editor: `-10.000000`). Only that line changes; a missing key is appended
+    /// before the closing brace of the block, indented like its keys. An error if the file has no `[TERRAIN]` block
+    /// ([`WldFile::terrain_block`]) or `value` is no word.
+    pub fn set_terrain_value(&mut self, key: &str, value: &str) -> Result<(), FormatError> {
+        let value = format_value(value, Quote::Word)?;
+        let (slot, start, end) = self
+            .terrain_lines()
+            .ok_or_else(|| FormatError::Invalid("the world file has no [TERRAIN] block".into()))?;
+        let (line_end, unit) = (self.style.end, self.style.unit.clone());
+        let lines = self.items[slot].lines_mut();
+        let block = &lines[start..=end];
+        let depths = depths(block);
+        // Lines 2.. up to the closing brace are the content of the block.
+        let content = 2..block.len() - 1;
+        if let Some(k) = content
+            .clone()
+            .find(|&k| depths[k] == 1 && is_key(&block[k].text, key))
+        {
+            let text = replace_args(&block[k].text, &value);
+            lines[start + k].text = text;
+        } else {
+            let indent = content.rev().find(|&k| depths[k] == 1).map_or_else(
+                || format!("{}{unit}", indent_of(&block[0].text)),
+                |k| indent_of(&block[k].text).to_string(),
+            );
+            lines.insert(
+                end,
+                Line {
+                    text: format!("{indent}{key} {value}"),
+                    end: line_end,
+                },
+            );
+        }
+        Ok(())
+    }
+
+    /// Item and first and last line (inclusive) of the `[TERRAIN]` block.
+    fn terrain_lines(&self) -> Option<(usize, usize, usize)> {
+        // Items begin at the top level: objects are split off there.
+        self.items.iter().enumerate().find_map(|(slot, item)| {
+            let Item::Raw(lines) = item else {
+                return None;
+            };
+            let depths = depths(lines);
+            (0..lines.len())
+                .filter(|&i| depths[i] == 0)
+                .find_map(|i| block_end(lines, i, "[TERRAIN]").map(|end| (slot, i, end)))
+        })
+    }
+}
+
+/// The lines of the `[TERRAIN]` block of a `.wld`, from `[TERRAIN]` to the closing `}` ([`WldFile::terrain_block`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TerrainBlock {
+    lines: Vec<Line>,
 }
 
 fn object_slots(items: &[Item]) -> Vec<usize> {
@@ -1213,6 +1296,50 @@ mod tests {
         assert!(file.set_object_config(0, 14, "1\"2", None).is_err());
         assert!(file.set_object_config(0, 14, "1", Some("a\r\nb")).is_err());
         assert!(file.set_object_config(0, 14, "\u{4E2D}", None).is_err());
+        assert_eq!(text(&file), SAMPLE);
+    }
+
+    #[test]
+    fn terrain_values_rewrite_their_line_and_missing_keys_are_appended() {
+        let mut file = WldFile::parse(SAMPLE.as_bytes());
+        let before = file.terrain_block().unwrap();
+        file.set_terrain_value("WATER_LEVEL", "25.500000").unwrap();
+        file.set_terrain_value("path_normal", "0.500000").unwrap();
+        let expected = SAMPLE
+            .replace(
+                "\tWATER_LEVEL -10.000000\r\n",
+                "\tWATER_LEVEL 25.500000\r\n",
+            )
+            .replace("\tPATH_NORMAL 0.700000\r\n", "\tPATH_NORMAL 0.500000\r\n");
+        assert_eq!(text(&file), expected);
+        let terrain = file.runtime().unwrap().terrain;
+        assert_eq!((terrain.water_level, terrain.path_normal), (25.5, 0.5));
+
+        // A key the block does not have yet goes before its closing brace, indented like the keys.
+        let mut file = WldFile::parse(b"WORLDFILE V1.08e\r\n[TERRAIN]\r\n{\r\n\tTERRAIN_DIM_X 16\r\n\tTERRAIN_DIM_Z 16\r\n}\r\n[OBJECT]\r\n{\r\n\tOBJ_GUID 1\r\n\tOBJ_POSITION 0 0 0\r\n}\r\n");
+        file.set_terrain_value("WATER_MAXDEPTH", "300").unwrap();
+        assert_eq!(
+            text(&file),
+            "WORLDFILE V1.08e\r\n[TERRAIN]\r\n{\r\n\tTERRAIN_DIM_X 16\r\n\tTERRAIN_DIM_Z 16\r\n\tWATER_MAXDEPTH 300\r\n}\r\n[OBJECT]\r\n{\r\n\tOBJ_GUID 1\r\n\tOBJ_POSITION 0 0 0\r\n}\r\n"
+        );
+        assert_eq!(file.object(0).unwrap().guid, 1);
+
+        // Undo: the block from before puts the bytes back.
+        let mut file = WldFile::parse(SAMPLE.as_bytes());
+        file.set_terrain_value("WATER_LEVEL", "1.000000").unwrap();
+        file.set_terrain_value("WATER_NEW_KEY", "1").unwrap();
+        file.replace_terrain_block(before);
+        assert_eq!(text(&file), SAMPLE);
+    }
+
+    #[test]
+    fn terrain_values_need_a_terrain_block_and_a_word() {
+        let mut file = WldFile::parse(b"WORLDFILE V1.08e\r\n[FOG]\r\n{\r\n}\r\n");
+        assert!(file.terrain_block().is_none());
+        assert!(file.set_terrain_value("WATER_LEVEL", "1.0").is_err());
+        let mut file = WldFile::parse(SAMPLE.as_bytes());
+        assert!(file.set_terrain_value("WATER_LEVEL", "1 2").is_err());
+        assert!(file.set_terrain_value("WATER_LEVEL", "").is_err());
         assert_eq!(text(&file), SAMPLE);
     }
 
