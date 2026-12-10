@@ -1,6 +1,7 @@
 //! The dialog "New level" (menu File) and making a new level without a file: an empty level of a size, a base
-//! texture, a start height and a water level ([`opennml_document::new_level`]). Unsaved changes of the open level are
-//! asked about first, as when opening a level. The new level has no name until it is saved: the first save opens
+//! texture, a start height and a water level, or a level from the game's random map generator of a seed text, size,
+//! map type, landscape, time of day and player count ([`opennml_document::new_level`]). Unsaved changes of the open
+//! level are asked about first, as when opening a level. The new level has no name until it is saved: the first save opens
 //! "Save level as".
 //!
 //! The dialog state is a choice of the way ([`NewLevelKind`]) and the values of each way, so another way (a level
@@ -9,7 +10,9 @@
 use std::collections::BTreeMap;
 
 use opennml_document::Document;
-use opennml_document::new_level::{self, EmptyLevel, NewLevel, NewLevelError};
+use opennml_document::new_level::{
+    self, EmptyLevel, NewLevel, NewLevelError, RandomMapChoices, RandomMapLevel, max_players,
+};
 use opennml_formats::prj::ProjectTexture;
 
 use crate::editor::{Action, Editor, Pending};
@@ -36,6 +39,21 @@ pub mod ids {
     pub const NEW_NEEDS_NAME: i32 = 99_991;
     pub const EMPTY_LEVEL_HINT: i32 = 99_992;
     // 99 998: the finding "no players" of the check (`opennml_document::FindingKind::NoPlayers`).
+    // A level from a random map: 100 020-100 049.
+    pub const RANDOM_MAP: i32 = 100_020;
+    pub const RANDOM_MAP_HINT: i32 = 100_021;
+    pub const SEED: i32 = 100_022;
+    pub const TERRAIN_TYPE: i32 = 100_023;
+    pub const LANDSCAPE: i32 = 100_024;
+    pub const DAYTIME: i32 = 100_025;
+    pub const PLAYER_COUNT: i32 = 100_026;
+    /// The landscapes `CARIBBEAN`, `PRAIRIE`, `DESERT`, `WINTER`, `MEADOW` in this order.
+    pub const CARIBBEAN: i32 = 100_027;
+    /// The times of day `DAY`, `NIGHT` in this order.
+    pub const DAY: i32 = 100_032;
+    pub const ENTER_SEED: i32 = 100_034;
+    /// `%s`: the highest player count of the size.
+    pub const MAX_PLAYERS: i32 = 100_035;
 }
 
 /// Start height the dialog offers.
@@ -48,6 +66,7 @@ pub const DEFAULT_SIZE: u32 = 128;
 pub enum NewLevelKind {
     #[default]
     Empty,
+    RandomMap,
 }
 
 /// Values of an empty level as the dialog edits them; the base texture is chosen by the user.
@@ -70,11 +89,39 @@ impl Default for EmptyValues {
     }
 }
 
+/// Values of a level from a random map as the dialog edits them; the seed text is entered by the user.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RandomValues {
+    pub seed: String,
+    pub size: u32,
+    pub terrain: usize,
+    pub landscape: usize,
+    pub daytime: usize,
+    /// Players as chosen; the level takes at most [`max_players`] of the size.
+    pub players: u32,
+}
+
+impl Default for RandomValues {
+    fn default() -> Self {
+        Self {
+            seed: String::new(),
+            size: DEFAULT_SIZE,
+            terrain: 0,
+            landscape: 0,
+            daytime: 0,
+            players: 2,
+        }
+    }
+}
+
 /// The dialog "New level".
 #[derive(Default)]
 pub struct NewLevelDialog {
     pub kind: NewLevelKind,
     pub empty: EmptyValues,
+    pub random: RandomValues,
+    /// Map types, landscapes and times of day of the installation; `None` if they could not be read (no random map).
+    pub choices: Option<RandomMapChoices>,
     /// The ground textures of the project of a new level (the base texture palette).
     pub textures: BTreeMap<u32, ProjectTexture>,
     palette: TexturePalette,
@@ -93,6 +140,27 @@ impl NewLevelDialog {
                     water_level: v.water_level,
                 }))
             }
+            NewLevelKind::RandomMap => {
+                let v = &self.random;
+                (!v.seed.is_empty()).then(|| {
+                    NewLevel::RandomMap(RandomMapLevel {
+                        seed: v.seed.clone(),
+                        size: v.size,
+                        terrain: v.terrain,
+                        landscape: v.landscape,
+                        daytime: v.daytime,
+                        players: v.players.min(max_players(v.size)),
+                    })
+                })
+            }
+        }
+    }
+
+    /// The hint while [`Self::level`] lacks a value.
+    fn missing(&self) -> i32 {
+        match self.kind {
+            NewLevelKind::Empty => ids::CHOOSE_BASE_TEXTURE,
+            NewLevelKind::RandomMap => ids::ENTER_SEED,
         }
     }
 }
@@ -110,6 +178,7 @@ impl Editor {
         };
         self.new_level_dialog = Some(NewLevelDialog {
             textures,
+            choices: new_level::random_map_choices(&self.vfs).ok(),
             ..NewLevelDialog::default()
         });
     }
@@ -158,14 +227,24 @@ impl Editor {
         let response = egui::Modal::new(egui::Id::new("new_level")).show(ctx, |ui| {
             ui.set_width(560.0);
             ui.heading(t.get(ids::NEW_LEVEL));
-            ui.selectable_value(
-                &mut dialog.kind,
-                NewLevelKind::Empty,
-                t.get(ids::EMPTY_LEVEL),
-            );
+            ui.horizontal(|ui| {
+                ui.selectable_value(
+                    &mut dialog.kind,
+                    NewLevelKind::Empty,
+                    t.get(ids::EMPTY_LEVEL),
+                );
+                ui.add_enabled_ui(dialog.choices.is_some(), |ui| {
+                    ui.selectable_value(
+                        &mut dialog.kind,
+                        NewLevelKind::RandomMap,
+                        t.get(ids::RANDOM_MAP),
+                    );
+                });
+            });
             ui.separator();
             match dialog.kind {
                 NewLevelKind::Empty => empty_values(ui, t, vfs, dialog),
+                NewLevelKind::RandomMap => random_values(ui, t, dialog),
             }
             ui.separator();
             ui.horizontal(|ui| {
@@ -176,7 +255,7 @@ impl Editor {
                     close = true;
                 }
                 if !ready {
-                    ui.label(t.get(ids::CHOOSE_BASE_TEXTURE));
+                    ui.label(t.get(dialog.missing()));
                 }
             });
         });
@@ -220,6 +299,84 @@ fn empty_values(ui: &mut egui::Ui, t: Texts, vfs: &opennml_rda::Vfs, dialog: &mu
             dialog
                 .palette
                 .show(ui, t, vfs, &dialog.textures, &mut dialog.empty.base_texture);
+        });
+}
+
+/// The name of a landscape or time-of-day word of `randommaptypes.ini` in the editor's language; a word the shipped
+/// file does not have shows as it is.
+fn word_name(t: Texts, word: &str) -> String {
+    const WORDS: [&str; 7] = [
+        "CARIBBEAN",
+        "PRAIRIE",
+        "DESERT",
+        "WINTER",
+        "MEADOW",
+        "DAY",
+        "NIGHT",
+    ];
+    match WORDS.iter().position(|w| w.eq_ignore_ascii_case(word)) {
+        Some(i @ 0..=4) => t.get(ids::CARIBBEAN + i as i32),
+        Some(i) => t.get(ids::DAY + i as i32 - 5),
+        None => word.to_string(),
+    }
+}
+
+/// The fields of a level from a random map: seed, size, map type, landscape, time of day, players.
+fn random_values(ui: &mut egui::Ui, t: Texts, dialog: &mut NewLevelDialog) {
+    let Some(choices) = &dialog.choices else {
+        return;
+    };
+    ui.small(t.get(ids::RANDOM_MAP_HINT));
+    let values = &mut dialog.random;
+    let combo = |ui: &mut egui::Ui, id: &str, value: &mut usize, names: &[String]| {
+        let shown = names.get(*value).cloned().unwrap_or_default();
+        egui::ComboBox::from_id_salt(id)
+            .selected_text(shown)
+            .show_ui(ui, |ui| {
+                for (i, name) in names.iter().enumerate() {
+                    ui.selectable_value(value, i, name);
+                }
+            });
+    };
+    egui::Grid::new("new_level_random")
+        .num_columns(2)
+        .show(ui, |ui| {
+            ui.label(t.get(ids::SEED));
+            ui.add(
+                egui::TextEdit::singleline(&mut values.seed).char_limit(new_level::MAX_SEED_LENGTH),
+            );
+            ui.end_row();
+            ui.label(t.get(ids::SIZE));
+            ui.horizontal(|ui| {
+                for size in new_level::SIZES {
+                    let label = t.fill(ids::TILES, &[&size.to_string(), &size.to_string()]);
+                    ui.selectable_value(&mut values.size, size, label);
+                }
+            });
+            ui.end_row();
+            ui.label(t.get(ids::TERRAIN_TYPE));
+            combo(ui, "random_terrain", &mut values.terrain, &choices.terrains);
+            ui.end_row();
+            ui.label(t.get(ids::LANDSCAPE));
+            let landscapes: Vec<String> =
+                choices.landscapes.iter().map(|w| word_name(t, w)).collect();
+            combo(ui, "random_landscape", &mut values.landscape, &landscapes);
+            ui.end_row();
+            ui.label(t.get(ids::DAYTIME));
+            ui.horizontal(|ui| {
+                for (i, word) in choices.daytimes.iter().enumerate() {
+                    ui.selectable_value(&mut values.daytime, i, word_name(t, word));
+                }
+            });
+            ui.end_row();
+            let max = max_players(values.size);
+            values.players = values.players.clamp(2, max);
+            ui.label(t.get(ids::PLAYER_COUNT));
+            ui.horizontal(|ui| {
+                ui.add(egui::Slider::new(&mut values.players, 2..=max));
+                ui.label(t.fill(ids::MAX_PLAYERS, &[&max.to_string()]));
+            });
+            ui.end_row();
         });
 }
 
@@ -383,12 +540,93 @@ mod tests {
     }
 
     #[test]
+    fn the_dialog_makes_a_level_from_a_random_map_with_at_most_the_players_of_the_size() {
+        let dir = tempfile::tempdir().unwrap();
+        let Some(mut editor) = editor(dir.path()) else {
+            return;
+        };
+        editor.show_new_level_dialog();
+        let dialog = editor.new_level_dialog.as_mut().unwrap();
+        dialog.kind = NewLevelKind::RandomMap;
+        let choices = dialog.choices.clone().unwrap();
+        assert_eq!(choices.terrains.len(), 6);
+        assert!(dialog.level().is_none(), "no seed yet");
+        // The dialog with the random map draws without a window and stays open.
+        let ctx = egui::Context::default();
+        assert_eq!(crate::testkit::pass(&ctx, &mut editor, Vec::new()), []);
+
+        let dialog = editor.new_level_dialog.as_mut().unwrap();
+        dialog.random.seed = "Islands".into();
+        dialog.random.terrain = 3;
+        dialog.random.players = 8;
+        dialog.random.size = 64;
+        let Some(NewLevel::RandomMap(level)) = dialog.level() else {
+            panic!("{:?}", dialog.level());
+        };
+        assert_eq!(
+            (level.size, level.players),
+            (64, 2),
+            "two players on 64 tiles"
+        );
+        dialog.random.size = 128;
+        let actions = editor.create_from_dialog();
+
+        assert_eq!(actions, [Action::Reload]);
+        let doc = editor.doc.as_ref().unwrap();
+        assert_eq!(doc.origin(), &Origin::New);
+        assert_eq!(doc.terrain().dim_x(), 128);
+        let players = doc.players();
+        assert_eq!(players.len(), 4);
+        assert!(players.iter().all(|p| p.start_position.is_some()));
+        assert!(!doc.is_modified());
+    }
+
+    #[test]
+    fn an_agent_makes_a_level_from_a_random_map() {
+        let dir = tempfile::tempdir().unwrap();
+        let Some(mut editor) = editor(dir.path()) else {
+            return;
+        };
+        let choices: ControlCommand = serde_json::from_value(json!({
+            "cmd": "editor_query", "query": {"kind": "random_map_choices"},
+        }))
+        .unwrap();
+        let reply = crate::control::execute(&mut editor, choices).unwrap();
+        assert_eq!(reply.value["terrains"][3], "Islands");
+        assert_eq!(reply.value["landscapes"][4], "MEADOW");
+        assert_eq!(reply.value["daytimes"], json!(["DAY", "NIGHT"]));
+        assert_eq!(
+            reply.value["sizes"],
+            json!([{"size": 64, "max_players": 2}, {"size": 128, "max_players": 4},
+                   {"size": 256, "max_players": 8}])
+        );
+
+        let request = |players: u32| -> ControlCommand {
+            serde_json::from_value(json!({
+                "cmd": "editor_new_level",
+                "level": {"kind": "random_map", "seed": "Islands", "size": 64, "terrain": 3,
+                          "landscape": 4, "daytime": 1, "players": players},
+            }))
+            .unwrap()
+        };
+        let error = crate::control::execute(&mut editor, request(3)).unwrap_err();
+        assert!(error.contains("players"), "{error}");
+        let reply = crate::control::execute(&mut editor, request(2)).unwrap();
+        assert_eq!(reply.actions, [Action::Reload]);
+        assert_eq!(reply.value["origin"], json!({"new": true}));
+        assert_eq!(reply.value["players"], 2);
+    }
+
+    #[test]
     fn every_new_level_text_exists_in_both_languages() {
         for version in [
             opennml_rda::GameVersion::German,
             opennml_rda::GameVersion::English,
         ] {
-            for id in (ids::NEW_LEVEL_MENU..=ids::EMPTY_LEVEL_HINT).chain([99_998]) {
+            for id in (ids::NEW_LEVEL_MENU..=ids::EMPTY_LEVEL_HINT)
+                .chain([99_998])
+                .chain(ids::RANDOM_MAP..=ids::MAX_PLAYERS)
+            {
                 assert!(
                     opennml_ui::own_texts::text(id, version).is_some(),
                     "{id} {version:?}"

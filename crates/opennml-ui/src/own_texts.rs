@@ -233,6 +233,7 @@ mod tests {
             5,
             "editor: check of the terrain"
         );
+        assert_eq!(in_range(100_020..100_050), 16, "editor: random map level");
         assert_eq!(en.len(), de.len());
         for (&(id, de), &(en_id, en)) in de.iter().zip(en) {
             assert_eq!(id, en_id, "same order");

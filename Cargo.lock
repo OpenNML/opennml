@@ -2265,6 +2265,7 @@ dependencies = [
  "anyhow",
  "log",
  "opennml-formats",
+ "opennml-randommap",
  "opennml-rda",
  "opennml-sim",
  "opennml-ui",

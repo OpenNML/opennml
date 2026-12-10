@@ -327,6 +327,18 @@ impl Command {
         }
     }
 
+    /// "Add player" with the defaults of the editor: the player named `name` on `slot` gets the nation and type of
+    /// `last`, the last player of the level (the block the new player is copied from), else the first nation and
+    /// type 0 (human).
+    pub fn add_player(slot: i32, name: String, last: Option<&crate::PlayerInfo>) -> Self {
+        Self::AddPlayer {
+            slot,
+            name,
+            nation: last.map_or_else(|| NATIONS[0].to_string(), |p| p.nation.clone()),
+            kind: last.map_or(0, |p| p.kind),
+        }
+    }
+
     /// The objects the command names, in its order.
     pub fn object_ids(&self) -> Vec<ObjectId> {
         match self {

@@ -7,8 +7,10 @@
 //! public format documentation `docs/formats/wld.md` lists them). Like every multiplayer map it has no cameras, the
 //! project file of every shipped level and starting resources of 1000 each in summer by day.
 //!
-//! [`LevelValues`] builds the file models of a level from heights per grid point and textures per tile; a new level
-//! from another source (for example a random map) can build on it.
+//! [`LevelValues`] builds the file models of a level from heights per grid point and textures per tile. An empty level
+//! ([`EmptyLevel`]) takes the defaults; a level from a random map ([`RandomMapLevel`], module `random_map`) takes
+//! terrain, light and amounts from the game's random map generator and its data and keeps the defaults only where
+//! those have no value.
 
 use std::collections::BTreeMap;
 
@@ -22,6 +24,12 @@ use serde::{Deserialize, Serialize};
 
 use crate::command::{CommandError, Resource, Season};
 use crate::document::Document;
+
+mod random_map;
+
+pub use random_map::{
+    MAX_SEED_LENGTH, RandomMapChoices, RandomMapLevel, max_players, random_map_choices,
+};
 
 /// Edge lengths of a new map in tiles (square maps, as every shipped map).
 pub const SIZES: [u32; 3] = [64, 128, 256];
@@ -45,6 +53,9 @@ pub const SEASON: Season = Season::SummerDay;
 pub enum NewLevel {
     /// A flat map of one ground texture, without players and objects.
     Empty(EmptyLevel),
+    /// The map the random map generator of the game makes from a seed text and the menu values, with its objects, a
+    /// player and a start position per player slot ([`RandomMapLevel`]).
+    RandomMap(RandomMapLevel),
 }
 
 /// Values of an empty new level.
@@ -134,7 +145,8 @@ pub(crate) struct LevelValues {
     pub light: ObjectLight,
     pub shadow: ShadowParams,
     pub fog: FogParams,
-    pub resources: i32,
+    /// Starting resources in the order of [`Resource::ALL`].
+    pub resources: [i32; 3],
     pub season: Season,
 }
 
@@ -171,7 +183,7 @@ impl LevelValues {
             light: object_light(),
             shadow: shadow(),
             fog: fog(),
-            resources: START_RESOURCES,
+            resources: [START_RESOURCES; 3],
             season: SEASON,
         })
     }
@@ -217,7 +229,8 @@ impl LevelValues {
         };
         let mut resources: Vec<ConfigEntry> = Resource::ALL
             .into_iter()
-            .map(|r| entry(r.config_guid(), self.resources.to_string()))
+            .zip(self.resources)
+            .map(|(r, amount)| entry(r.config_guid(), amount.to_string()))
             .collect();
         resources.push(entry(
             Season::CONFIG_GUID,
@@ -245,21 +258,35 @@ pub fn project_textures(
 }
 
 impl Document {
-    /// A new level made from `level`, without a file: no players, no objects, the values it does not ask for from
-    /// the fixed defaults of this module. Its origin is [`crate::Origin::New`]; it has no unsaved changes until the
-    /// first command, and saving it needs a name ([`Document::save_as`]).
+    /// A new level made from `level`, without a file: an empty level has no players and no objects, a level from a
+    /// random map what the generator makes ([`random_map`]); the values a level does not ask for come from the fixed
+    /// defaults of this module. Its origin is [`crate::Origin::New`]; it has no unsaved changes until the first
+    /// command, and saving it needs a name ([`Document::save_as`]). The same `level` on the same installation gives
+    /// the same file set, byte for byte.
     pub fn new_level(vfs: &opennml_rda::Vfs, level: &NewLevel) -> Result<Self, NewLevelError> {
         let load = |e: anyhow::Error| NewLevelError::Load(format!("{e:#}"));
+        if let NewLevel::RandomMap(random) = level {
+            random.check().map_err(NewLevelError::Invalid)?;
+        }
         let project = crate::document::load_project(vfs, PROJECT_FILE).map_err(load)?;
-        let values = match level {
-            NewLevel::Empty(empty) => {
-                LevelValues::empty(empty, &project.project).map_err(NewLevelError::Invalid)?
+        let (values, content) = match level {
+            NewLevel::Empty(empty) => (
+                LevelValues::empty(empty, &project.project).map_err(NewLevelError::Invalid)?,
+                None,
+            ),
+            NewLevel::RandomMap(random) => {
+                let (values, content) = random_map::generate(vfs, random)?;
+                (values, Some(content))
             }
         };
         let labels = crate::catalog::level_resource_labels(vfs);
         let models = values
             .models(&project.project, &labels)
             .map_err(NewLevelError::Load)?;
-        Document::assemble(vfs, crate::Origin::New, models, project).map_err(load)
+        let mut doc = Document::assemble(vfs, crate::Origin::New, models, project).map_err(load)?;
+        if let Some(content) = content {
+            content.place(&mut doc)?;
+        }
+        Ok(doc)
     }
 }

@@ -267,6 +267,23 @@ mod tests {
                 discard: true,
             },
         );
+        round_trip(
+            json!({"id": 7, "cmd": "editor_new_level",
+                   "level": {"kind": "random_map", "seed": "Islands", "size": 128, "terrain": 3,
+                             "landscape": 4, "daytime": 1, "players": 4},
+                   "discard": false}),
+            Command::EditorNewLevel {
+                level: json!({"kind": "random_map", "seed": "Islands", "size": 128, "terrain": 3,
+                              "landscape": 4, "daytime": 1, "players": 4}),
+                discard: false,
+            },
+        );
+        round_trip(
+            json!({"id": 7, "cmd": "editor_query", "query": {"kind": "random_map_choices"}}),
+            Command::EditorQuery {
+                query: json!({"kind": "random_map_choices"}),
+            },
+        );
         for walkability in [true, false] {
             round_trip(
                 json!({"id": 7, "cmd": "editor_overlay", "walkability": walkability}),

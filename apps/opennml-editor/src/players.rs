@@ -143,14 +143,11 @@ pub fn section(
         let free = view.free_slot();
         let add = ui.add_enabled(free.is_some(), egui::Button::new(t.get(texts::ADD_PLAYER)));
         if let (true, Some(slot)) = (add.clicked(), free) {
-            // Nation and type of the last player, like the block the new player is copied from.
-            let last = view.players.last().map(|p| &p.info);
-            out(Some(Command::AddPlayer {
+            out(Some(Command::add_player(
                 slot,
-                name: t.fill(texts::DEFAULT_PLAYER_NAME, &[&(slot + 1).to_string()]),
-                nation: last.map_or_else(|| NATIONS[0].to_string(), |p| p.nation.clone()),
-                kind: last.map_or(0, |p| p.kind),
-            }));
+                t.fill(texts::DEFAULT_PLAYER_NAME, &[&(slot + 1).to_string()]),
+                view.players.last().map(|p| &p.info),
+            )));
         }
         if free.is_none() {
             ui.label(t.get(texts::NO_FREE_SLOT));

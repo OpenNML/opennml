@@ -84,7 +84,8 @@ use crate::keys::check_key;
 /// `set_steepness_limit`, `set_texture_rect`, `set_tint_rect` and the texture and tint tools of `brush_stroke`;
 /// `editor_mode`, the editor `state` with `mode`, `tool`, `brush`, `stroke`, `level_size`, `texture`, `tint`,
 /// `pipette` and `walkability_overlay`, the editor query kinds `ground_textures`, `tint_colors`, `terrain_at`,
-/// `terrain_raster`, `walkability` and `water`, `editor_overlay`, and `editor_new_level` (an empty level).
+/// `terrain_raster`, `walkability`, `water` and `random_map_choices`, `editor_overlay`, and `editor_new_level` (an
+/// empty level or a level from a random map).
 pub const PROTOCOL_VERSION: u32 = 54;
 
 /// Error message of the control channel when the viewer no longer accepts commands (event loop
@@ -819,8 +820,8 @@ pub enum Command {
         discard: bool,
     },
     /// Level editor only: make a new level without a file, from `level`, an object with the field `kind`: `empty`
-    /// (`size` 64/128/256 tiles, `base_texture` TEX_GUID, `height`, `water_level`); read by the editor
-    /// (`docs/viewer-control.md`). It has no name until it is saved with a name. With unsaved changes the editor
+    /// (`size` 64/128/256 tiles, `base_texture` TEX_GUID, `height`, `water_level`) or `random_map` (`seed`, `size`,
+    /// `terrain`, `landscape`, `daytime`, `players`); read by the editor (`docs/viewer-control.md`). It has no name until it is saved with a name. With unsaved changes the editor
     /// refuses unless `discard` is set.
     EditorNewLevel {
         level: serde_json::Value,
@@ -3041,7 +3042,7 @@ mod tests {
         // 53 = editor surface (`duplicate_objects`, `rotate_objects` with `position`, editor state);
         // 54 = editor terrain (`set_height_rect`, `brush_stroke`, `set_water`,
         // `set_steepness_limit`, `set_texture_rect`, `set_tint_rect`, `editor_mode`, ground textures, tint colors,
-        // terrain query kinds, `editor_overlay`, `editor_new_level`).
+        // terrain query kinds, `editor_overlay`, `editor_new_level` with `empty` and `random_map`).
         assert_eq!(PROTOCOL_VERSION, 54);
     }
 

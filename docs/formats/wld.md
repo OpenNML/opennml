@@ -206,6 +206,14 @@ parentheses):
 The `.lvl` of a new level (`LvlFile::new`) names `Data\Projects\nml-wiese.prj` and has the level `[RESOURCES]` wood,
 food and gold 1000 and `Sommer Tag` (as `[2players]-battlebeach`), no players.
 
+A new level from a random map keeps from this table only what the generator has no value for (the light blocks of a
+map script without `ObjectLight` or `ShadowLight`, D-345). `[TERRAIN]` is the one of the map script (`TerrainLight`
+of the time of day, `Water` of the landscape, `PathNormal`, the layout the generator sets), `[LIGHT]` and `[SHADOW]`
+come from `ObjectLight` and `ShadowLight` of the time of day, and `[FOG]` holds only `FOG_COLOR 0 0 0`: random maps
+have no `[FOG]`, and without `FOG_START`/`FOG_END` the camera uses its own range as without the block. Its `.lvl` has
+the starting resources of the first stage of `resourcenconfig.ini` (2000 each in the shipped file) and the season of
+landscape and time of day (`Winter` for `WINTER`, `Nacht` for `NIGHT`).
+
 ## Validation
 
 Every `.wld` parses; every key checks out against the schema (argument count, block structure), the grid sizes against

@@ -4,7 +4,9 @@
 
 mod common;
 
-use opennml_document::new_level::{EmptyLevel, NewLevel, NewLevelError};
+use opennml_document::new_level::{
+    EmptyLevel, NewLevel, NewLevelError, RandomMapLevel, max_players,
+};
 use opennml_document::{Command, CommandError, Document, Origin, SaveError, Season};
 use opennml_rda::Vfs;
 
@@ -190,6 +192,67 @@ fn wrong_values_make_no_level() {
 fn the_new_level_values_are_plain_data_with_a_stable_shape() {
     let level = empty(128, SAND, 100.0, -10.0);
     let json = r#"{"kind":"empty","size":128,"base_texture":6,"height":100.0,"water_level":-10.0}"#;
+    assert_eq!(serde_json::to_string(&level).unwrap(), json);
+    assert_eq!(serde_json::from_str::<NewLevel>(json).unwrap(), level);
+}
+
+fn random(seed: &str, size: u32, players: u32) -> NewLevel {
+    NewLevel::RandomMap(RandomMapLevel {
+        seed: seed.into(),
+        size,
+        terrain: 3,
+        landscape: 4,
+        daytime: 0,
+        players,
+    })
+}
+
+#[test]
+fn a_random_map_needs_a_seed_a_size_and_players_the_size_takes() {
+    let dir = tempfile::tempdir().unwrap();
+    let vfs = install(dir.path());
+    let invalid = |level: NewLevel| match Document::new_level(&vfs, &level) {
+        Err(NewLevelError::Invalid(CommandError::InvalidTerrainValue {
+            field, allowed, ..
+        })) => (field, allowed),
+        other => panic!("{other:?}"),
+    };
+
+    assert_eq!(
+        invalid(random("Islands", 100, 2)),
+        ("size".into(), "64, 128, 256".into())
+    );
+    assert_eq!(
+        invalid(random("", 64, 2)),
+        ("seed".into(), "1-30 characters".into())
+    );
+    assert_eq!(
+        invalid(random(&"x".repeat(31), 64, 2)),
+        ("seed".into(), "1-30 characters".into())
+    );
+    assert_eq!(
+        invalid(random("Islands", 64, 3)),
+        ("players".into(), "2-2".into())
+    );
+    assert_eq!(
+        invalid(random("Islands", 128, 5)),
+        ("players".into(), "2-4".into())
+    );
+    assert_eq!(
+        invalid(random("Islands", 256, 1)),
+        ("players".into(), "2-8".into())
+    );
+    assert_eq!(
+        [64, 128, 256].map(max_players),
+        [2, 4, 8],
+        "the highest player count per size"
+    );
+}
+
+#[test]
+fn the_random_map_values_are_plain_data_with_a_stable_shape() {
+    let level = random("Islands", 128, 4);
+    let json = r#"{"kind":"random_map","seed":"Islands","size":128,"terrain":3,"landscape":4,"daytime":0,"players":4}"#;
     assert_eq!(serde_json::to_string(&level).unwrap(), json);
     assert_eq!(serde_json::from_str::<NewLevel>(json).unwrap(), level);
 }
