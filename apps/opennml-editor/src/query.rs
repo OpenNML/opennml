@@ -213,11 +213,22 @@ pub fn answer(editor: &Editor, query: Value) -> Result<Value, String> {
         }
         Query::GroundTextures => {
             let textures = doc()?.project_textures();
-            let rows: Vec<Value> = crate::ground_texture::groups(textures)
+            // The palette first, in its order, then the other textures by name.
+            let mut order = crate::ground_texture::palette(textures);
+            let mut others: Vec<(u32, String)> = textures
+                .values()
+                .filter(|t| !crate::ground_texture::in_palette(t))
+                .map(|t| (t.guid, t.name.clone()))
+                .collect();
+            others.sort_by(|a, b| (&a.1, a.0).cmp(&(&b.1, b.0)));
+            order.extend(others);
+            let rows: Vec<Value> = order
                 .into_iter()
-                .flat_map(|group| group.textures)
                 .filter_map(|(guid, _)| textures.get(&guid))
-                .map(|t| json!({"guid": t.guid, "name": t.name, "group": t.group, "bits": t.bits}))
+                .map(|t| {
+                    let palette = crate::ground_texture::in_palette(t);
+                    json!({"guid": t.guid, "name": t.name, "group": t.group, "bits": t.bits, "palette": palette})
+                })
                 .collect();
             json!({"textures": rows})
         }

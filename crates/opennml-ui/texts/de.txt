@@ -308,7 +308,6 @@
 99901=Malt die gewählte Bodentextur auf jede Kachel, deren Mitte im Pinselkreis liegt.
 99902=Pipette
 99903=Klick auf eine Kachel der Karte übernimmt ihre Bodentextur; danach ist wieder der Pinsel aktiv.
-99904=Gruppe %s
 99905=Gewählt: %s
 99906=Zuerst eine Bodentextur in der Palette wählen.
 99907=Diese Kachel hat keine Bodentextur der Projektdatei.

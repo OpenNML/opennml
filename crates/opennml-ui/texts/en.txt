@@ -308,7 +308,6 @@
 99901=Paints the chosen ground texture on every tile whose center lies in the brush circle.
 99902=Eyedropper
 99903=Click a tile on the map to take its ground texture; then the brush is back.
-99904=Group %s
 99905=Chosen: %s
 99906=Choose a ground texture in the palette first.
 99907=This tile has no ground texture of the project file.
