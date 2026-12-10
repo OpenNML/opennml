@@ -178,6 +178,26 @@ fn an_object_under_the_water_level_whose_type_neither_stands_on_the_water_nor_sw
     );
 }
 
+/// The editor keeps a type at the water level like the game does: the canoe has only the stand flag `ONWATER` of
+/// the game (not `OBJ_ONWATER` of the project), and still stays on the water when moved over it.
+#[test]
+fn types_with_the_stand_flag_onwater_stay_at_the_water_level() {
+    let (_dir, vfs, mut doc) = open_with(&[(25, [100.0, 40.0, 8.0], Some(0))]);
+    assert!(ground(300.0, 16.0) < 40.0);
+    assert_eq!(doc.ground_height(25, 300.0, 16.0), 40.0);
+    assert_eq!(doc.ground_height(26, 300.0, 16.0), ground(300.0, 16.0));
+    doc.execute(Command::MoveObjects {
+        objects: vec![MoveObject {
+            id: ObjectId(0),
+            x: 300.0,
+            z: 16.0,
+        }],
+    })
+    .unwrap();
+    assert_eq!(doc.objects()[0].position, [300.0, 40.0, 16.0]);
+    assert!(subjects(&doc.check(&vfs), FindingKind::ObjectUnderWater).is_empty());
+}
+
 #[test]
 fn a_building_on_a_steep_tile_is_a_warning() {
     let on_land = |x: f32, z: f32| [x, ground(x, z), z];

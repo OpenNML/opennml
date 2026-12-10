@@ -138,7 +138,7 @@ fn a_new_level_is_saved_only_under_a_name_and_then_is_an_own_level() {
     .unwrap();
     assert!(doc.is_modified());
 
-    assert_eq!(doc.save(&vfs), Err(SaveError::NameRequired));
+    assert_eq!(doc.save(&vfs), Err(SaveError::NewLevelNeedsName));
     assert!(doc.is_modified());
     assert_eq!(doc.origin(), &Origin::New);
 

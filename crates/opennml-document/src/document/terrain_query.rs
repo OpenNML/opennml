@@ -25,9 +25,9 @@ impl Document {
                 depth: p.depth(),
             }
         })?;
-        let p = &self.terrain.params;
-        let gx = ((x / p.size_x).round() as usize).min(self.terrain.dim_x());
-        let gz = ((z / p.size_z).round() as usize).min(self.terrain.dim_z());
+        let [gx, gz] = self
+            .grid_point_at(x, z)
+            .expect("a position on a tile is on the map");
         Ok(TerrainPoint {
             height: self.terrain.height_at(x, z),
             tile: [tx as u32, tz as u32],
@@ -91,6 +91,18 @@ impl Document {
         let inside = |t: f32, dim: usize| t >= 0.0 && t < dim as f32;
         (inside(tx, self.terrain.dim_x()) && inside(tz, self.terrain.dim_z()))
             .then_some([tx as usize, tz as usize])
+    }
+
+    /// The grid point `[x, z]` nearest to the world position `(x, z)`; `None` off the map (`0 <= x <= width`,
+    /// `0 <= z <= depth`: the grid points on the far edges belong to it).
+    pub(super) fn grid_point_at(&self, x: f32, z: f32) -> Option<[usize; 2]> {
+        let p = &self.terrain.params;
+        ((0.0..=p.width()).contains(&x) && (0.0..=p.depth()).contains(&z)).then(|| {
+            [
+                ((x / p.size_x).round() as usize).min(self.terrain.dim_x()),
+                ((z / p.size_z).round() as usize).min(self.terrain.dim_z()),
+            ]
+        })
     }
 
     /// The water values of the level (`[TERRAIN] WATER_*`), all set, as [`crate::Command::SetWater`] takes them.

@@ -29,6 +29,8 @@ pub mod ids {
 
 /// Edge of a preview image in the palette (points).
 const PREVIEW_SIZE: f32 = 40.0;
+/// Width of a group of one texture in the palette, with its heading and the spacing (points).
+const GROUP_CELL: f32 = 60.0;
 /// Edge of the image a preview is scaled to (pixels).
 const PREVIEW_PIXELS: u32 = 64;
 
@@ -82,35 +84,62 @@ impl TexturePalette {
             .map_or_else(|| "-".to_string(), |texture| texture.name.clone());
         ui.label(t.fill(ids::CHOSEN, &[&name]));
         let mut changed = false;
-        // One flow sorted by group; each group starts with its number (most groups hold one texture).
-        ui.horizontal_wrapped(|ui| {
-            for group in groups(textures) {
-                let label = t.fill(ids::GROUP, &[&group.group.to_string()]);
-                ui.label(egui::RichText::new(group.group.to_string()).small().weak())
-                    .on_hover_text(&label);
-                for (guid, name) in &group.textures {
-                    let selected = *chosen == Some(*guid);
-                    let preview = textures
-                        .get(guid)
-                        .and_then(|texture| self.preview(ui.ctx(), vfs, &texture.file));
-                    let button = match preview {
-                        Some(handle) => egui::Button::image(
-                            egui::Image::new(&handle)
-                                .fit_to_exact_size(egui::vec2(PREVIEW_SIZE, PREVIEW_SIZE)),
-                        ),
-                        None => egui::Button::new(name.as_str()),
-                    };
-                    let response = ui
-                        .add(button.selected(selected))
-                        .on_hover_text(format!("{name} ({guid}), {label}"));
-                    if response.clicked() && !selected {
-                        *chosen = Some(*guid);
-                        changed = true;
+        // The groups in their order, each under its heading, in a grid as wide as the panel (most groups hold one
+        // texture). The project file does not mark which textures are no ground textures (grids, water surfaces),
+        // so all show.
+        let columns = ((ui.available_width() / GROUP_CELL).floor() as usize).max(1);
+        egui::Grid::new("ground_texture_palette")
+            .spacing([4.0, 6.0])
+            .show(ui, |ui| {
+                for (n, group) in groups(textures).into_iter().enumerate() {
+                    let label = t.fill(ids::GROUP, &[&group.group.to_string()]);
+                    ui.vertical(|ui| {
+                        ui.add(
+                            egui::Label::new(egui::RichText::new(&label).small().strong())
+                                .wrap_mode(egui::TextWrapMode::Extend),
+                        );
+                        ui.horizontal(|ui| {
+                            for (guid, name) in &group.textures {
+                                changed |= self.button(ui, vfs, textures, (*guid, name), chosen);
+                            }
+                        });
+                    });
+                    if (n + 1) % columns == 0 {
+                        ui.end_row();
                     }
                 }
-            }
-        });
+            });
         changed
+    }
+
+    /// The button of texture `(guid, name)` with its preview; a click chooses it into `chosen`. Returns whether the
+    /// choice changed.
+    fn button(
+        &mut self,
+        ui: &mut egui::Ui,
+        vfs: &Vfs,
+        textures: &BTreeMap<u32, ProjectTexture>,
+        (guid, name): (u32, &str),
+        chosen: &mut Option<u32>,
+    ) -> bool {
+        let selected = *chosen == Some(guid);
+        let preview = textures
+            .get(&guid)
+            .and_then(|texture| self.preview(ui.ctx(), vfs, &texture.file));
+        let button = match preview {
+            Some(handle) => egui::Button::image(
+                egui::Image::new(&handle).fit_to_exact_size(egui::vec2(PREVIEW_SIZE, PREVIEW_SIZE)),
+            ),
+            None => egui::Button::new(name),
+        };
+        let response = ui
+            .add(button.selected(selected))
+            .on_hover_text(format!("{name} ({guid})"));
+        if response.clicked() && !selected {
+            *chosen = Some(guid);
+            return true;
+        }
+        false
     }
 
     /// The preview of the texture file `file`, loaded and scaled down at the first call.

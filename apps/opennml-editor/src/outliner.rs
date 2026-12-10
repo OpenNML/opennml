@@ -851,14 +851,7 @@ mod tests {
     /// Every text of the outliner exists in both languages.
     #[test]
     fn every_outliner_text_exists_in_both_languages() {
-        for version in [GameVersion::German, GameVersion::English] {
-            for id in ids::OUTLINER..=ids::CLEAR_SEARCH {
-                assert!(
-                    opennml_ui::own_texts::text(id, version).is_some(),
-                    "{id} {version:?}"
-                );
-            }
-        }
+        crate::texts::assert_texts_exist(ids::OUTLINER..=ids::CLEAR_SEARCH);
         let english = Texts {
             version: GameVersion::English,
         };

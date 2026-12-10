@@ -2948,6 +2948,18 @@ impl MapView {
             .set_world_decals(device, queue, vfs, &self.scene.terrain, decals);
     }
 
+    /// Tile overlay of the level editor on the terrain of the map: one RGBA color per tile in file order (alpha 0 =
+    /// none), empty = no overlay. Kept until set again and follows terrain changes ([`MapView::terrain_changed`]).
+    pub fn set_tile_overlay(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        colors: &[[u8; 4]],
+    ) {
+        self.renderer
+            .set_tile_overlay(device, queue, &self.scene.terrain, colors);
+    }
+
     /// Number of decals without an object of the last [`MapView::set_world_decals`].
     pub fn world_decal_count(&self) -> usize {
         self.renderer.world_decal_count()

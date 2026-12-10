@@ -19,7 +19,8 @@
 //! - The amounts the game gives at the start of a random map match with the setting "resources" at its first stage
 //!   ("from the map", W-6), from `resourcenconfig.ini`: deposits get their amount as an object property, the level
 //!   its starting resources. A saved level has no setting of its own, so this keeps the amounts of the random map.
-//! - Season and time of day: winter for the landscape `WINTER`, night for the time of day `NIGHT`.
+//! - Season and time of day: always "Sommer Tag", whatever the landscape and the time of day, as on the game's random
+//!   maps (they have no `.lvl`, so the game's level season stays at its first value).
 
 use std::collections::BTreeMap;
 
@@ -175,15 +176,6 @@ pub(super) fn generate(
         .read(RESOURCE_CONFIG_PATH)
         .map(|bytes| parse_resource_config(&decode_cp1252(&bytes)))
         .map_err(|e| NewLevelError::Load(format!("{RESOURCE_CONFIG_PATH}: {e}")))?;
-    let word = |list: &[String], index: usize| list[index].trim().to_ascii_uppercase();
-    let winter = word(&types.landscape_types, level.landscape) == "WINTER";
-    let night = word(&types.daytime_types, level.daytime) == "NIGHT";
-    let season = match (winter, night) {
-        (false, false) => Season::SummerDay,
-        (false, true) => Season::SummerNight,
-        (true, false) => Season::WinterDay,
-        (true, true) => Season::WinterNight,
-    };
     let values = LevelValues {
         terrain: map.terrain.clone(),
         heights: map.heights.clone(),
@@ -196,7 +188,7 @@ pub(super) fn generate(
             end: None,
         },
         resources: start_resources(&config),
-        season,
+        season: Season::SummerDay,
     };
     let version = own_texts::language(vfs);
     let names = (1..=level.players)

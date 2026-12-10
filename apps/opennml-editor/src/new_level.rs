@@ -1,8 +1,8 @@
-//! The dialog "New level" (menu File) and making a new level without a file: an empty level of a size, a base
-//! texture, a start height and a water level, or a level from the game's random map generator of a seed text, size,
-//! map type, landscape, time of day and player count ([`opennml_document::new_level`]). Unsaved changes of the open
-//! level are asked about first, as when opening a level. The new level has no name until it is saved: the first save opens
-//! "Save level as".
+//! The dialog "New level" (menu File) and making a new level without a file: an empty level of a size, a base texture,
+//! a start height and a water level, or a level from the game's random map generator of a seed text, size, map type,
+//! landscape, time of day and player count ([`opennml_document::new_level`]). Unsaved changes of the open level are
+//! asked about first, as when opening a level. The new level has no name until it is saved: the first save opens "Save
+//! level as".
 //!
 //! The dialog state is a choice of the way ([`NewLevelKind`]) and the values of each way, so another way (a level
 //! from a random map) adds a variant and its values.
@@ -619,19 +619,10 @@ mod tests {
 
     #[test]
     fn every_new_level_text_exists_in_both_languages() {
-        for version in [
-            opennml_rda::GameVersion::German,
-            opennml_rda::GameVersion::English,
-        ] {
-            for id in (ids::NEW_LEVEL_MENU..=ids::EMPTY_LEVEL_HINT)
+        crate::texts::assert_texts_exist(
+            (ids::NEW_LEVEL_MENU..=ids::EMPTY_LEVEL_HINT)
                 .chain([99_998])
-                .chain(ids::RANDOM_MAP..=ids::MAX_PLAYERS)
-            {
-                assert!(
-                    opennml_ui::own_texts::text(id, version).is_some(),
-                    "{id} {version:?}"
-                );
-            }
-        }
+                .chain(ids::RANDOM_MAP..=ids::MAX_PLAYERS),
+        );
     }
 }

@@ -24,6 +24,7 @@ use crate::new_level::LevelModels;
 use crate::palette::Palette;
 
 mod history;
+mod paint;
 mod placing;
 mod players;
 mod preview;
@@ -97,10 +98,12 @@ pub struct PlayerInfo {
 /// Why a document could not be saved.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum SaveError {
-    /// An original level is saved only under a new name, a new level only under a first one
-    /// ([`Document::save_as`]).
-    #[error("an original or new level needs a name")]
+    /// An original level is saved only under a new name ([`Document::save_as`]).
+    #[error("an original level needs a new name")]
     NameRequired,
+    /// A new level is saved only under a first name ([`Document::save_as`]).
+    #[error("a new level needs a name")]
+    NewLevelNeedsName,
     #[error(transparent)]
     Name(#[from] NameError),
     /// The VFS has no user levels folder mounted.
@@ -321,12 +324,18 @@ impl Document {
         self.types.class(first)
     }
 
-    /// Type `guid` stands on the water in the project file (`OBJ_ONWATER`, as [`Document::ground_height`] uses it).
-    pub(crate) fn on_water_in_project(&self, guid: u32) -> bool {
+    /// Does type `guid` stand on the water, at least at the water level? Either the project file says so
+    /// (`OBJ_ONWATER`: the original editor saved such objects at the water level) or the game keeps it there (stand
+    /// flag `ONWATER` of its class, which `SnapHeightToTerrain` uses: also PAT_Patriot and Samuel Sanders, whose
+    /// project types lack `OBJ_ONWATER`). Placing, terrain and water changes and the check all use this.
+    pub fn stands_on_water(&self, guid: u32) -> bool {
         self.project
             .objects
             .get(&guid)
             .is_some_and(|kind| kind.on_water)
+            || self
+                .type_class(guid)
+                .is_some_and(|class| class.stands_on_water())
     }
 
     /// Width and depth of the map in world units.
@@ -394,10 +403,14 @@ impl Document {
         Ok(())
     }
 
-    /// Saves an own level under its name into the user levels folder of `vfs`; an original level needs
+    /// Saves an own level under its name into the user levels folder of `vfs`; an original or a new level needs
     /// [`Document::save_as`]. Returns the folder of the level.
     pub fn save(&mut self, vfs: &Vfs) -> Result<PathBuf, SaveError> {
-        let name = self.own_name().ok_or(SaveError::NameRequired)?.to_string();
+        let name = match &self.origin {
+            Origin::Own(name) => name.clone(),
+            Origin::Original(_) => return Err(SaveError::NameRequired),
+            Origin::New => return Err(SaveError::NewLevelNeedsName),
+        };
         self.write(vfs, &name)
     }
 

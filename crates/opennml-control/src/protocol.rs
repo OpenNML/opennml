@@ -819,12 +819,11 @@ pub enum Command {
         #[serde(default)]
         discard: bool,
     },
-    /// Level editor only: make a new level without a file, from `level`, an object with the field `kind`: `empty`
-    /// (`size` 64/128/256 tiles, `base_texture` TEX_GUID, `height`, `water_level`) or `random_map` (`seed`, `size`,
-    /// `terrain`, `landscape`, `daytime`, `players`); read by the editor (`docs/viewer-control.md`). It has no name until it is saved with a name. With unsaved changes the editor
-    /// refuses unless `discard` is set.
+    /// Level editor only: make a new level without a file, from `level` ([`crate::NewLevelSpec`]: `empty` or
+    /// `random_map`). It has no name until it is saved with a name. With unsaved changes the editor refuses unless
+    /// `discard` is set.
     EditorNewLevel {
-        level: serde_json::Value,
+        level: crate::NewLevelSpec,
         #[serde(default)]
         discard: bool,
     },

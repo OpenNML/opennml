@@ -201,7 +201,7 @@ parentheses):
 | `[SHADOW]` | `SHADOW_LIGHT_POSITION` | `400.000000 1300.000000 -400.000000` | 1 (directions vary, the most frequent one 6 times) |
 | | `SHADOW_INTENSITY` | `128` | 23 (most frequent) |
 | `[FOG]` | `FOG_COLOR`, `FOG_START`, `FOG_END` | `0 0 0`, `2000.000000`, `2500.000000` | 36, 32, 33 |
-| `[CAMERA]` | - | none | 21 levels have none, all 20 multiplayer maps among them |
+| `[CAMERA]` | - | none (deliberate: like the 20 multiplayer maps; named cameras serve campaign scripts only) | 21 levels have none, all 20 multiplayer maps among them |
 
 The `.lvl` of a new level (`LvlFile::new`) names `Data\Projects\nml-wiese.prj` and has the level `[RESOURCES]` wood,
 food and gold 1000 and `Sommer Tag` (as `[2players]-battlebeach`), no players.
@@ -211,8 +211,8 @@ map script without `ObjectLight` or `ShadowLight`, D-345). `[TERRAIN]` is the on
 of the time of day, `Water` of the landscape, `PathNormal`, the layout the generator sets), `[LIGHT]` and `[SHADOW]`
 come from `ObjectLight` and `ShadowLight` of the time of day, and `[FOG]` holds only `FOG_COLOR 0 0 0`: random maps
 have no `[FOG]`, and without `FOG_START`/`FOG_END` the camera uses its own range as without the block. Its `.lvl` has
-the starting resources of the first stage of `resourcenconfig.ini` (2000 each in the shipped file) and the season of
-landscape and time of day (`Winter` for `WINTER`, `Nacht` for `NIGHT`).
+the starting resources of the first stage of `resourcenconfig.ini` (2000 each in the shipped file) and always
+`Sommer Tag`, as the game's random maps, which have no `.lvl`, whatever the landscape and the time of day.
 
 ## Validation
 

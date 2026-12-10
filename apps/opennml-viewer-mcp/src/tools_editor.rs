@@ -115,28 +115,25 @@ pub struct EditorQueryParams {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct EditorCommandParams {
-    /// Document command, one step of the history like a change in the surface (undo there with Ctrl+Z):
-    /// {"op": "move_objects", "objects": [{"id": 3, "x": 192.0, "z": 64.0}]} (ground position; the height follows
-    /// the terrain), {"op": "rotate_objects", "objects": [{"id": 3, "rotation_y": 1.57}]} (radians about the
-    /// vertical axis; an optional "position": [x, z] moves the object along), {"op": "delete_objects",
-    /// "objects": [3, 4]}, {"op": "duplicate_objects", "objects": [3, 4], "dx": 48.0, "dz": 48.0} (copies on the
-    /// ground, without script names; no start positions; changed names the copies after the originals),
-    /// {"op": "place_object", "guid": 3636, "x": ..,
-    /// "z": .., "rotation_y": 0.0, "owner": 8}, {"op": "set_start_position", "slot": 0, "x": .., "z": ..},
-    /// {"op": "set_object_property", "objects": [3], "property": 14, "value": "500"}, reset_object_property,
-    /// set_owner, add_player, remove_player, set_player, set_start_resource, set_level_resource, set_season,
-    /// {"op": "set_water", "level": -10.0} (any of level, max_depth, min_alpha, max_alpha, use_texture,
-    /// base_texture, refraction_texture, texture_tiling; ships on the water go along with the level),
-    /// {"op": "set_steepness_limit", "limit": 0.7},
-    /// {"op": "set_height_rect", "rect": [x0, z0, x1, z1], "height": 120.0} (grid points, inclusive; objects on the
-    /// terrain follow it), {"op": "set_texture_rect", "rect": [x0, z0, x1, z1], "guid": 12} (tiles, inclusive;
-    /// guid from editor_query ground_textures), {"op": "set_tint_rect", "rect": [x0, z0, x1, z1], "color": 21}
-    /// (grid points, inclusive; color from editor_query tint_colors, null removes the tint), {"op": "brush_stroke",
-    /// "tool": {"kind": "raise"}, "brush": {"radius": 3.0, "strength": 0.5, "falloff": 0.5}, "points": [[x, z],
-    /// ...]} (tool kinds raise, lower, smooth, flatten with "height", texture with "guid": paints every tile whose
-    /// center the brush covers, tint with "color" (or null): tints every grid point the brush covers; radius in tiles;
-    /// stamped every quarter radius along the points) (docs/viewer-control.md). An unknown op is an error that names all commands the editor
-    /// knows.
+    /// Document command, one step of the history like a change in the surface (undo there with Ctrl+Z): {"op":
+    /// "move_objects", "objects": [{"id": 3, "x": 192.0, "z": 64.0}]} (ground position; the height follows the
+    /// terrain), {"op": "rotate_objects", "objects": [{"id": 3, "rotation_y": 1.57}]} (radians about the vertical axis;
+    /// an optional "position": [x, z] moves the object along), {"op": "delete_objects", "objects": [3, 4]}, {"op":
+    /// "duplicate_objects", "objects": [3, 4], "dx": 48.0, "dz": 48.0} (copies on the ground, without script names; no
+    /// start positions; changed names the copies after the originals), {"op": "place_object", "guid": 3636, "x": ..,
+    /// "z": .., "rotation_y": 0.0, "owner": 8}, {"op": "set_start_position", "slot": 0, "x": .., "z": ..}, {"op":
+    /// "set_object_property", "objects": [3], "property": 14, "value": "500"}, reset_object_property, set_owner,
+    /// add_player, remove_player, set_player, set_start_resource, set_level_resource, set_season, {"op": "set_water",
+    /// "level": -10.0} (any of level, max_depth, min_alpha, max_alpha, use_texture, base_texture, refraction_texture,
+    /// texture_tiling; ships on the water go along with the level), {"op": "set_steepness_limit", "limit": 0.7}, {"op":
+    /// "set_height_rect", "rect": [x0, z0, x1, z1], "height": 120.0} (grid points, inclusive; objects on the terrain
+    /// follow it), {"op": "set_texture_rect", "rect": [x0, z0, x1, z1], "guid": 12} (tiles, inclusive; guid from
+    /// editor_query ground_textures), {"op": "set_tint_rect", "rect": [x0, z0, x1, z1], "color": 21} (grid points,
+    /// inclusive; color from editor_query tint_colors, null removes the tint), {"op": "brush_stroke", "tool": {"kind":
+    /// "raise"}, "brush": {"radius": 3.0, "strength": 0.5, "falloff": 0.5}, "points": [[x, z], ...]} (tool kinds raise,
+    /// lower, smooth, flatten with "height", texture with "guid": paints every tile whose center the brush covers, tint
+    /// with "color" (or null): tints every grid point the brush covers; radius in tiles; stamped every quarter radius
+    /// along the points) (docs/viewer-control.md). An unknown op is an error that names all commands the editor knows.
     pub command: Value,
 }
 
@@ -240,12 +237,13 @@ pub fn open_command(p: &EditorOpenParams) -> Command {
     }
 }
 
-/// The control command of `editor_new_level`.
-pub fn new_level_command(p: &EditorNewLevelParams) -> Command {
-    Command::EditorNewLevel {
-        level: p.level.clone(),
+/// The control command of `editor_new_level`; an error if `level` is no new level of the protocol.
+pub fn new_level_command(p: &EditorNewLevelParams) -> Result<Command, String> {
+    let level = serde_json::from_value(p.level.clone()).map_err(|e| format!("level: {e}"))?;
+    Ok(Command::EditorNewLevel {
+        level,
         discard: p.discard,
-    }
+    })
 }
 
 /// The control command of `editor_query`; the kinds `objects` and `palette` get [`OBJECTS_LIMIT`] if they have no
@@ -353,11 +351,19 @@ mod tests {
             serde_json::from_value(json!({"level": level.clone()})).unwrap();
         assert_eq!(
             new_level_command(&new),
-            Command::EditorNewLevel {
-                level,
+            Ok(Command::EditorNewLevel {
+                level: opennml_control::NewLevelSpec::Empty {
+                    size: 64,
+                    base_texture: 5,
+                    height: 0.0,
+                    water_level: 0.0
+                },
                 discard: false
-            }
+            })
         );
+        let unknown: EditorNewLevelParams =
+            serde_json::from_value(json!({"level": {"kind": "flat", "size": 64}})).unwrap();
+        assert!(new_level_command(&unknown).unwrap_err().contains("flat"));
         // Objects get a limit unless the agent gives one; other kinds pass through unchanged.
         let objects: EditorQueryParams =
             serde_json::from_value(json!({"query": {"kind": "objects", "guid": 4200}})).unwrap();

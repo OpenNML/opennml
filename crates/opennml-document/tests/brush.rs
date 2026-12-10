@@ -171,10 +171,10 @@ fn smoothing_evens_a_grid_point_out_with_its_neighbours() {
 fn flattening_brings_the_fully_hit_grid_points_to_the_target_height() {
     let dir = tempfile::tempdir().unwrap();
     let (vfs, mut doc) = open_terrain(dir.path());
-    // Without falloff every hit grid point is hit fully.
+    // Without falloff every hit grid point is hit fully: at full strength it lands on the target.
     doc.execute(stroke(
         BrushTool::Flatten { height: 500.0 },
-        brush(1.5, 0.25, 0.0),
+        brush(1.5, 1.0, 0.0),
         &[[256.0, 256.0]],
     ))
     .unwrap();
@@ -209,6 +209,25 @@ fn flattening_brings_the_fully_hit_grid_points_to_the_target_height() {
 }
 
 #[test]
+fn flattening_pulls_towards_the_target_by_the_strength() {
+    let dir = tempfile::tempdir().unwrap();
+    let (vfs, mut doc) = open_terrain(dir.path());
+    // One stamp at a quarter strength without falloff: a quarter of the way to the target.
+    doc.execute(stroke(
+        BrushTool::Flatten { height: 500.0 },
+        brush(1.5, 0.25, 0.0),
+        &[[256.0, 256.0]],
+    ))
+    .unwrap();
+    let scene = doc.scene(&vfs).unwrap();
+    // (2, 2) is at 220, (1, 1) at 110, (3, 3) at 330.
+    assert_eq!(height(&scene, 2, 2), 290.0);
+    assert_eq!(height(&scene, 1, 1), 207.5);
+    assert_eq!(height(&scene, 3, 3), 372.5);
+    assert_eq!(height(&scene, 0, 2), original(0, 2));
+}
+
+#[test]
 fn the_same_line_with_another_density_of_points_gives_the_same_result() {
     let line = |points: &[[f32; 2]]| {
         let dir = tempfile::tempdir().unwrap();
@@ -229,6 +248,28 @@ fn the_same_line_with_another_density_of_points_gives_the_same_result() {
         [448.0, 256.0],
     ];
     assert_eq!(line(&uneven), two, "uneven segments and a repeated point");
+    // A diagonal whose points are no binary fractions: extra points on the line change nothing either.
+    let (start, end) = ([37.3f32, 51.7f32], [455.9f32, 389.1f32]);
+    let on_line = |t: f32| {
+        [
+            start[0] + (end[0] - start[0]) * t,
+            start[1] + (end[1] - start[1]) * t,
+        ]
+    };
+    let diagonal = |points: &[[f32; 2]]| {
+        let dir = tempfile::tempdir().unwrap();
+        let (_vfs, mut doc) = open_terrain(dir.path());
+        doc.execute(stroke(BrushTool::Raise, brush(1.3, 0.7, 0.6), points))
+            .unwrap();
+        files(&doc)
+    };
+    let two = diagonal(&[start, end]);
+    for count in [3, 7, 13, 29] {
+        let dense: Vec<[f32; 2]> = (0..=count)
+            .map(|i| on_line(i as f32 / count as f32))
+            .collect();
+        assert_eq!(diagonal(&dense), two, "{count} segments on the diagonal");
+    }
     // Stamps follow the line, not only its points.
     assert_ne!(
         line(&[[64.0, 256.0], [448.0, 256.0]]),

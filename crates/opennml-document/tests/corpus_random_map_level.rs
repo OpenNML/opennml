@@ -7,7 +7,7 @@ use std::path::PathBuf;
 
 use opennml_document::new_level::{NewLevel, NewLevelError, RandomMapLevel, random_map_choices};
 use opennml_document::{
-    CommandError, Document, NamedFile, Origin, START_POSITION_GUID, Severity, TestPlayKind,
+    CommandError, Document, NamedFile, Origin, START_POSITION_GUID, Season, Severity, TestPlayKind,
 };
 use opennml_formats::hlm::HlmFile;
 use opennml_formats::tlm::parse_tlm;
@@ -98,6 +98,14 @@ fn a_level_from_a_random_map_holds_the_generated_map_and_plays() {
             assert_eq!(heights, map.heights, "{what}");
             let tlm = parse_tlm(file(&files, ".tlm"), dim, dim).unwrap();
             assert_eq!(tlm.guids, map.tiles, "{what}");
+
+            // Always "Sommer Tag", as the game's random maps (they have no `.lvl`), whatever the landscape and the
+            // time of day.
+            assert_eq!(
+                doc.level_defaults().season,
+                Some(Season::SummerDay),
+                "{what}"
+            );
 
             // One player per slot up to the player count, with the defaults of "add player".
             let players = doc.players();

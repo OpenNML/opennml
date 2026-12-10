@@ -3,7 +3,8 @@
 //! surface, so a change by an agent is one step of the same history and shows in the window. `hello`, `screenshot`
 //! and `quit` need the window and are answered by the host (`app.rs`).
 
-use opennml_control::{Command, EditorAnswer};
+use opennml_control::{Command, EditorAnswer, NewLevelSpec};
+use opennml_document::new_level::{EmptyLevel, NewLevel, RandomMapLevel};
 use opennml_document::{Document, Origin};
 use serde_json::{Value, json};
 
@@ -89,8 +90,7 @@ pub fn execute(editor: &mut Editor, command: Command) -> Result<Reply, String> {
             summary(editor, vec![Action::Reload])
         }
         Command::EditorNewLevel { level, discard } => {
-            let level: opennml_document::new_level::NewLevel = serde_json::from_value(level)
-                .map_err(|e| format!("new level not readable: {e}"))?;
+            let level = document_level(level);
             if editor.doc.as_ref().is_some_and(Document::is_modified) && !discard {
                 return Err(
                     "the open level has unsaved changes: save first (editor_save) or create with discard: true"
@@ -182,6 +182,38 @@ pub fn execute(editor: &mut Editor, command: Command) -> Result<Reply, String> {
 }
 
 /// Reply with the document summary.
+/// The document's new level of the `level` of `editor_new_level`.
+fn document_level(level: NewLevelSpec) -> NewLevel {
+    match level {
+        NewLevelSpec::Empty {
+            size,
+            base_texture,
+            height,
+            water_level,
+        } => NewLevel::Empty(EmptyLevel {
+            size,
+            base_texture,
+            height,
+            water_level,
+        }),
+        NewLevelSpec::RandomMap {
+            seed,
+            size,
+            terrain,
+            landscape,
+            daytime,
+            players,
+        } => NewLevel::RandomMap(RandomMapLevel {
+            seed,
+            size,
+            terrain,
+            landscape,
+            daytime,
+            players,
+        }),
+    }
+}
+
 fn summary(editor: &Editor, actions: Vec<Action>) -> Result<Reply, String> {
     let doc = editor.doc.as_ref().ok_or(NO_LEVEL)?;
     Ok(Reply::new(document_summary(editor, doc), actions))
@@ -303,7 +335,7 @@ mod tests {
 
         // An original level needs a name; saved under a new one it becomes an own level.
         let unnamed = err(&mut editor, json!({"id": 11, "cmd": "editor_save"}));
-        assert!(unnamed.contains("needs a name"), "{unnamed}");
+        assert!(unnamed.contains("needs a new name"), "{unnamed}");
         let saved = ok(
             &mut editor,
             json!({"id": 12, "cmd": "editor_save", "name": "Agent_River"}),

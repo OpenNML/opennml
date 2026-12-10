@@ -60,10 +60,8 @@ pub(super) enum Undo {
     Terrain(super::terrain::TerrainUndo),
     /// Water and steepness limit ([`super::water`]).
     Water(super::water::WaterUndo),
-    /// Ground textures of tiles ([`super::texture`]).
-    Textures(super::texture::TextureUndo),
-    /// Tints of grid points ([`super::tint`]).
-    Tints(super::tint::TintUndo),
+    /// Ground textures of tiles and tints of grid points ([`super::paint`]).
+    Paint(super::paint::PaintUndo),
 }
 
 impl Undo {
@@ -76,8 +74,7 @@ impl Undo {
             | Self::Players(_)
             | Self::Terrain(_)
             | Self::Water(_)
-            | Self::Textures(_)
-            | Self::Tints(_) => Vec::new(),
+            | Self::Paint(_) => Vec::new(),
         }
     }
 }
@@ -212,8 +209,8 @@ impl Document {
     }
 
     /// Height of an object of type `guid` standing at `(x, z)`: the terrain height there (linear on the triangles of
-    /// the tile); types standing on the water (`OBJ_ONWATER`: surf, fish, ships, start positions ...) at least the
-    /// water level. All objects of the original levels but 2 per edition stand at this height.
+    /// the tile); types standing on the water ([`Document::stands_on_water`]: surf, fish, ships, start positions ...)
+    /// at least the water level. All objects of the original levels but 2 per edition stand at this height.
     pub fn ground_height(&self, guid: u32, x: f32, z: f32) -> f32 {
         self.ground_height_on(&self.terrain, guid, x, z)
     }
@@ -226,13 +223,8 @@ impl Document {
         x: f32,
         z: f32,
     ) -> f32 {
-        let on_water = self
-            .project
-            .objects
-            .get(&guid)
-            .is_some_and(|kind| kind.on_water);
         let height = terrain.height_at(x, z);
-        if on_water {
+        if self.stands_on_water(guid) {
             height.max(terrain.params.water_level)
         } else {
             height
@@ -300,12 +292,6 @@ impl Document {
             return self.apply_placing(command, created.first().copied());
         }
         if let Some(result) = self.apply_players(command) {
-            return result;
-        }
-        if let Some(result) = self.apply_textures(command) {
-            return result;
-        }
-        if let Some(result) = self.apply_tints(command) {
             return result;
         }
         if let Some(result) = self.apply_terrain(command) {
@@ -412,8 +398,7 @@ impl Document {
             Undo::Players(undo) => self.revert_players(undo),
             Undo::Terrain(undo) => self.revert_terrain(undo),
             Undo::Water(undo) => self.revert_water(undo),
-            Undo::Textures(undo) => self.revert_textures(undo),
-            Undo::Tints(undo) => self.revert_tints(undo),
+            Undo::Paint(undo) => self.revert_paint(undo),
         }
     }
 }

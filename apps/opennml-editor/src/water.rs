@@ -29,8 +29,6 @@ pub mod ids {
     pub const SET_STEEPNESS_LIMIT_COMMAND: i32 = 99_883;
     /// `%s`: field, value, allowed range.
     pub const INVALID_TERRAIN_VALUE: i32 = 99_884;
-    /// `%s`: the texture GUID.
-    pub const UNKNOWN_TEXTURE: i32 = 99_885;
 }
 
 /// A number field of the water and the steepness limit.
@@ -73,32 +71,20 @@ impl WaterField {
     /// The command that sets the field to `value`.
     pub fn command(self, value: f64) -> Command {
         let int = Some(value.round() as i32);
-        let water = |values: WaterValues| Command::SetWater(values);
+        let mut values = WaterValues::default();
         match self {
-            Self::Level => water(WaterValues {
-                level: Some(value as f32),
-                ..WaterValues::default()
-            }),
-            Self::MaxDepth => water(WaterValues {
-                max_depth: int,
-                ..WaterValues::default()
-            }),
-            Self::MinAlpha => water(WaterValues {
-                min_alpha: int,
-                ..WaterValues::default()
-            }),
-            Self::MaxAlpha => water(WaterValues {
-                max_alpha: int,
-                ..WaterValues::default()
-            }),
-            Self::TextureTiling => water(WaterValues {
-                texture_tiling: int,
-                ..WaterValues::default()
-            }),
-            Self::SteepnessLimit => Command::SetSteepnessLimit {
-                limit: value as f32,
-            },
+            Self::Level => values.level = Some(value as f32),
+            Self::MaxDepth => values.max_depth = int,
+            Self::MinAlpha => values.min_alpha = int,
+            Self::MaxAlpha => values.max_alpha = int,
+            Self::TextureTiling => values.texture_tiling = int,
+            Self::SteepnessLimit => {
+                return Command::SetSteepnessLimit {
+                    limit: value as f32,
+                };
+            }
         }
+        Command::SetWater(values)
     }
 }
 
@@ -434,16 +420,6 @@ mod tests {
 
     #[test]
     fn every_water_text_exists_in_both_languages() {
-        for version in [
-            opennml_rda::GameVersion::German,
-            opennml_rda::GameVersion::English,
-        ] {
-            for id in ids::WATER..=ids::UNKNOWN_TEXTURE {
-                assert!(
-                    opennml_ui::own_texts::text(id, version).is_some(),
-                    "{id} {version:?}"
-                );
-            }
-        }
+        crate::texts::assert_texts_exist(ids::WATER..=ids::INVALID_TERRAIN_VALUE);
     }
 }
