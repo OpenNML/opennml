@@ -269,3 +269,6 @@
 99827=unknown player type %s
 99840=set terrain height
 99841=the rectangle %s is not within the map (0-%s x 0-%s, x0 <= x1, z0 <= z1)
+99850=brush stroke
+99851=the brush needs a radius of more than 0 and at most %s tiles, a strength of more than 0 and at most 1 and a falloff of 0 to 1
+99852=the stroke needs more than %s stamps: draw it shorter or with a larger brush

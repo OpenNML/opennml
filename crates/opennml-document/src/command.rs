@@ -5,6 +5,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::brush::{Brush, BrushTool};
+
 /// Identity of an object of the open document. Objects get the ids `0, 1, ...` in file order when the document is
 /// opened; an id stays with its object through edits, undo and redo, and is never given to another object of the
 /// same document. Reopening a level numbers its objects afresh.
@@ -111,6 +113,15 @@ pub enum Command {
     /// grid points around them; every other record keeps its bytes. A rect whose grid points have this height
     /// already changes nothing ([`CommandError::NothingToChange`]).
     SetHeightRect { rect: [u32; 4], height: f32 },
+    /// A stroke of a height brush through `points` (world positions `[x, z]`), stamped at a fixed spacing along
+    /// them ([`crate::brush`]): the result depends on the line, not on how densely its points lie. Objects on the
+    /// terrain follow it and the `.hlm` gets its normals as with [`Command::SetHeightRect`]. A stroke that hits no
+    /// grid point or changes no height changes nothing ([`CommandError::NothingToChange`]).
+    BrushStroke {
+        tool: BrushTool,
+        brush: Brush,
+        points: Vec<[f32; 2]>,
+    },
 }
 
 /// Nations of `PLAYER_PLAYER` in the order of the game (`dropdown.ini`, list 0).
@@ -284,7 +295,8 @@ impl Command {
             | Self::SetStartResource { .. }
             | Self::SetLevelResource { .. }
             | Self::SetSeason { .. }
-            | Self::SetHeightRect { .. } => Vec::new(),
+            | Self::SetHeightRect { .. }
+            | Self::BrushStroke { .. } => Vec::new(),
             Self::SetObjectProperty { objects, .. }
             | Self::ResetObjectProperty { objects, .. }
             | Self::SetOwner { objects, .. } => objects.clone(),
@@ -386,6 +398,15 @@ pub enum CommandError {
         max_x: u32,
         max_z: u32,
     },
+    /// A brush with a value outside its range ([`Brush`]).
+    #[error(
+        "the brush needs a radius of more than 0 and at most {} tiles, a strength of more than 0 and at most 1 and a falloff of 0 to 1",
+        crate::brush::MAX_RADIUS
+    )]
+    InvalidBrush,
+    /// A brush stroke that needs more than `max` stamps (too long for its radius).
+    #[error("the stroke needs more than {max} stamps: shorter, or with a larger brush")]
+    TooManyStamps { max: u32 },
     /// The file does not have the layout the command needs (e.g. no `[RESOURCES]` block).
     #[error("{0}")]
     File(String),
