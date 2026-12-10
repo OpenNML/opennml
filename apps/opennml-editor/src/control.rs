@@ -26,6 +26,7 @@ pub const AVAILABLE: &[&str] = &[
     "editor_close",
     "editor_dialog",
     "editor_mode",
+    "editor_overlay",
     "editor_test_start",
     "editor_test_step",
     "editor_test_report",
@@ -171,6 +172,10 @@ pub fn execute(editor: &mut Editor, command: Command) -> Result<Reply, String> {
         Command::EditorMode { mode } => {
             let actions = editor.set_mode(mode)?;
             Ok(Reply::new(query::editor_state(editor), actions))
+        }
+        Command::EditorOverlay { walkability } => {
+            editor.show_walkability(walkability);
+            Ok(Reply::new(query::editor_state(editor), Vec::new()))
         }
         other => Err(unavailable(&other)),
     }

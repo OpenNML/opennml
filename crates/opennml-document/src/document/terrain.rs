@@ -80,7 +80,7 @@ impl Document {
     }
 
     /// The grid points of `rect` (`[x0, z0, x1, z1]`, inclusive) if it is a rectangle within the grid.
-    fn grid_rect(&self, rect: [u32; 4]) -> Result<GridRect, CommandError> {
+    pub(super) fn grid_rect(&self, rect: [u32; 4]) -> Result<GridRect, CommandError> {
         let (max_x, max_z) = (self.terrain.dim_x(), self.terrain.dim_z());
         let [x0, z0, x1, z1] = rect.map(|v| v as usize);
         if x0 > x1 || z0 > z1 || x1 > max_x || z1 > max_z {

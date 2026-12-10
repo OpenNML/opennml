@@ -27,7 +27,9 @@ mod test_play;
 #[cfg(test)]
 mod testkit;
 mod texts;
+mod tint;
 mod view;
+mod walkability;
 mod water;
 
 use std::net::SocketAddr;

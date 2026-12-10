@@ -49,51 +49,61 @@ fn max_corner(t: &Terrain, x: usize, z: usize) -> f32 {
 /// Class of each tile (z outer, x inner); `texture_bits` supplies `TEX_BITS` for the texture GUID of the tile
 /// (unknown -> 0). `Y` = `TERRAIN_SIZE_X` (`g_nWorldCellSizeY`).
 pub fn classify_tiles(terrain: &Terrain, texture_bits: impl Fn(Option<u32>) -> u32) -> Vec<u8> {
+    let (dim_x, dim_z) = (terrain.dim_x(), terrain.dim_z());
+    let mut out = Vec::with_capacity(dim_x * dim_z);
+    for z in 0..dim_z {
+        for x in 0..dim_x {
+            out.push(classify_tile(terrain, x, z, &texture_bits));
+        }
+    }
+    out
+}
+
+/// Class of tile `(x, z)` (inside the map), as [`classify_tiles`] gives it.
+pub fn classify_tile(
+    terrain: &Terrain,
+    x: usize,
+    z: usize,
+    texture_bits: impl Fn(Option<u32>) -> u32,
+) -> u8 {
     let p = &terrain.params;
     let w = p.water_level;
     let y = p.size_x as i32 as f32;
     let steep_limit = w + STEEP_LIMIT * y;
     let deep_limit = w + DEEP_LIMIT * y;
-    let (dim_x, dim_z) = (terrain.dim_x(), terrain.dim_z());
-    let mut out = Vec::with_capacity(dim_x * dim_z);
-    for z in 0..dim_z {
-        for x in 0..dim_x {
-            let h = max_corner(terrain, x, z);
-            let mut c = 0;
-            if h > w {
-                c |= class::ABOVE_WATER;
-            }
-            if steep_limit < h {
-                c |= class::STEEP_CHECKED;
-                let v = |dx: usize, dz: usize| -> Vec3 { terrain.vertex(x + dx, z + dz).position };
-                let (a, b) = tile_face_normals(v(0, 0), v(0, 1), v(1, 0), v(1, 1));
-                let avg_y = (a.y + b.y) * 0.5;
-                let dot = -avg_y;
-                // `≤` including NaN (the x87 comparison jumps along on "unordered").
-                if dot.is_nan() || dot <= p.path_normal {
-                    c |= class::STEEP;
-                }
-                if dot.is_nan() || dot <= FLAT {
-                    c |= class::NOT_FLAT;
-                }
-            }
-            if deep_limit > h {
-                c |= class::DEEP;
-            }
-            if h < w {
-                c |= class::UNDER_WATER;
-            }
-            let bits = texture_bits(terrain.tile(x, z));
-            if bits & 2 != 0 {
-                c |= class::IMPASSABLE;
-            }
-            if bits & 4 != 0 {
-                c |= class::NO_BUILD;
-            }
-            out.push(c);
+    let h = max_corner(terrain, x, z);
+    let mut c = 0;
+    if h > w {
+        c |= class::ABOVE_WATER;
+    }
+    if steep_limit < h {
+        c |= class::STEEP_CHECKED;
+        let v = |dx: usize, dz: usize| -> Vec3 { terrain.vertex(x + dx, z + dz).position };
+        let (a, b) = tile_face_normals(v(0, 0), v(0, 1), v(1, 0), v(1, 1));
+        let avg_y = (a.y + b.y) * 0.5;
+        let dot = -avg_y;
+        // `≤` including NaN (the x87 comparison jumps along on "unordered").
+        if dot.is_nan() || dot <= p.path_normal {
+            c |= class::STEEP;
+        }
+        if dot.is_nan() || dot <= FLAT {
+            c |= class::NOT_FLAT;
         }
     }
-    out
+    if deep_limit > h {
+        c |= class::DEEP;
+    }
+    if h < w {
+        c |= class::UNDER_WATER;
+    }
+    let bits = texture_bits(terrain.tile(x, z));
+    if bits & 2 != 0 {
+        c |= class::IMPASSABLE;
+    }
+    if bits & 4 != 0 {
+        c |= class::NO_BUILD;
+    }
+    c
 }
 
 /// The write accesses of a tile in the order of the original: (layer mask, blocked).

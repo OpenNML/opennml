@@ -29,7 +29,9 @@ mod players;
 mod preview;
 mod properties;
 mod terrain;
+mod terrain_query;
 mod texture;
+mod tint;
 mod water;
 
 use history::History;

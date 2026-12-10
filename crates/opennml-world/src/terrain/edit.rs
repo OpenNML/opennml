@@ -78,12 +78,19 @@ pub struct TerrainChange {
     /// Tiles whose ground texture changed; `None` if none. Base textures, alpha maps and tile lists of the blocks
     /// that blend these tiles follow ([`Terrain::chunks_with_tiles`]); the vertices stay.
     pub tiles: Option<GridRect>,
+    /// Grid points whose tint (project color, [`super::TerrainVertex::color`]) changed; `None` if none. Their lit
+    /// color follows; heights and normals stay.
+    pub tints: Option<GridRect>,
 }
 
 impl TerrainChange {
     /// Nothing changed.
     pub fn is_empty(&self) -> bool {
-        self.heights.is_none() && !self.water_params && !self.steepness && self.tiles.is_none()
+        self.heights.is_none()
+            && !self.water_params
+            && !self.steepness
+            && self.tiles.is_none()
+            && self.tints.is_none()
     }
 
     /// Adds `other` (a later change of the same terrain).
@@ -92,18 +99,23 @@ impl TerrainChange {
         self.water_params |= other.water_params;
         self.steepness |= other.steepness;
         self.tiles = union(self.tiles, other.tiles);
+        self.tints = union(self.tints, other.tints);
     }
 
     /// Grid points whose vertex values (position, normal, lit color, water alpha) may differ: the edited heights and
-    /// the ring of grid points around them (their normals follow the adjoining triangles). `None` if none.
+    /// the ring of grid points around them (their normals follow the adjoining triangles), and the tinted grid
+    /// points (their lit color). `None` if none.
     pub fn vertices(&self, terrain: &Terrain) -> Option<GridRect> {
-        self.heights
-            .map(|rect| rect.grow(1, terrain.dim_x(), terrain.dim_z()))
+        let heights = self
+            .heights
+            .map(|rect| rect.grow(1, terrain.dim_x(), terrain.dim_z()));
+        union(heights, self.tints)
     }
 
-    /// Must the water be drawn anew? Its tiles and their alpha follow the heights and the water values.
+    /// Must the water be drawn anew? Its tiles and their alpha follow the heights and the water values, its colors
+    /// the lit colors of the grid points (tints).
     pub fn water(&self) -> bool {
-        self.heights.is_some() || self.water_params
+        self.heights.is_some() || self.water_params || self.tints.is_some()
     }
 }
 
@@ -167,6 +179,33 @@ impl Terrain {
         }
     }
 
+    /// Sets the tint of grid points `(x, z, color)` (`COLOR_DIFFUSE` of the project color as RGB, `None`: no tint or
+    /// a GUID the project file does not know, as [`Terrain::new`] stores it) and recomputes their lit color. A tint
+    /// that stays is no change. Panics on a point outside the grid.
+    pub fn set_tints(
+        &mut self,
+        tints: impl IntoIterator<Item = (usize, usize, Option<[u8; 3]>)>,
+    ) -> TerrainChange {
+        let mut changed = None;
+        for (x, z, color) in tints {
+            assert!(
+                x < self.verts_x && z < self.verts_z,
+                "grid point ({x}, {z}) outside the terrain"
+            );
+            let vertex = &mut self.vertices[z * self.verts_x + x];
+            if vertex.color != color {
+                vertex.color = color;
+                changed = union(changed, Some(GridRect::point(x, z)));
+            }
+        }
+        let change = TerrainChange {
+            tints: changed,
+            ..TerrainChange::default()
+        };
+        self.recompute(&change);
+        change
+    }
+
     /// Takes the edited values of `change` over from `source`, the same level's terrain after that change (e.g. the
     /// editor document's), and recomputes the derived values with the own light and parameters. Both terrains must
     /// have the same grid.
@@ -192,6 +231,12 @@ impl Terrain {
             let dim_x = self.dim_x();
             for (x, z) in rect.points() {
                 self.tiles[z * dim_x + x] = source.tiles[z * dim_x + x];
+            }
+        }
+        if let Some(rect) = change.tints {
+            for (x, z) in rect.points() {
+                let index = z * self.verts_x + x;
+                self.vertices[index].color = source.vertices[index].color;
             }
         }
         self.recompute(change);

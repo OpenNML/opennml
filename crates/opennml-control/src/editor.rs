@@ -1,8 +1,8 @@
 //! Commands of the level editor `opennml-editor` (`editor_*`, `docs/viewer-control.md`, section "Editor
-//! (`editor_*`)"): open a level, query, run a document command, undo, redo, save, close, switch the editor mode, and
-//! the test play of the working state (`editor_test_*`: start, steps, report, settings, end). Document commands and
-//! queries travel as JSON objects and are read only by the editor, so new document commands and query kinds need no
-//! change of the protocol.
+//! (`editor_*`)"): open a level, query, run a document command, undo, redo, save, close, switch the editor mode and
+//! its overlay, and the test play of the working state (`editor_test_*`: start, steps, report, settings, end).
+//! Document commands and queries travel as JSON objects and are read only by the editor, so new document commands and
+//! query kinds need no change of the protocol.
 
 use serde::{Deserialize, Serialize};
 
@@ -220,6 +220,32 @@ mod tests {
                 query: json!({"kind": "ground_textures"}),
             },
         );
+        for color in [json!(21), json!(null)] {
+            round_trip(
+                json!({"id": 7, "cmd": "editor_command",
+                       "command": {"op": "set_tint_rect", "rect": [0, 0, 16, 8], "color": color}}),
+                Command::EditorCommand {
+                    command: json!({"op": "set_tint_rect", "rect": [0, 0, 16, 8], "color": color}),
+                },
+            );
+            round_trip(
+                json!({"id": 7, "cmd": "editor_command",
+                       "command": {"op": "brush_stroke", "tool": {"kind": "tint", "color": color},
+                                   "brush": {"radius": 2.0, "strength": 1.0, "falloff": 0.0},
+                                   "points": [[100.0, 200.0]]}}),
+                Command::EditorCommand {
+                    command: json!({"op": "brush_stroke", "tool": {"kind": "tint", "color": color},
+                                    "brush": {"radius": 2.0, "strength": 1.0, "falloff": 0.0},
+                                    "points": [[100.0, 200.0]]}),
+                },
+            );
+        }
+        round_trip(
+            json!({"id": 7, "cmd": "editor_query", "query": {"kind": "tint_colors"}}),
+            Command::EditorQuery {
+                query: json!({"kind": "tint_colors"}),
+            },
+        );
         for (name, mode) in [
             ("objects", EditorMode::Objects),
             ("terrain", EditorMode::Terrain),
@@ -241,6 +267,23 @@ mod tests {
                 discard: true,
             },
         );
+        for walkability in [true, false] {
+            round_trip(
+                json!({"id": 7, "cmd": "editor_overlay", "walkability": walkability}),
+                Command::EditorOverlay { walkability },
+            );
+        }
+        for query in [
+            json!({"kind": "terrain_at", "x": 1000.5, "z": 640.0}),
+            json!({"kind": "terrain_raster", "rect": [0, 0, 63, 63]}),
+            json!({"kind": "walkability", "rect": [10, 20, 30, 40]}),
+            json!({"kind": "water"}),
+        ] {
+            round_trip(
+                json!({"id": 7, "cmd": "editor_query", "query": query.clone()}),
+                Command::EditorQuery { query },
+            );
+        }
         round_trip(json!({"id": 7, "cmd": "editor_undo"}), Command::EditorUndo);
         round_trip(json!({"id": 7, "cmd": "editor_redo"}), Command::EditorRedo);
         round_trip(
