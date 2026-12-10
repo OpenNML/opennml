@@ -220,6 +220,8 @@ impl Texts {
             Command::SetSeason { .. } => SET_SEASON_COMMAND,
             Command::SetHeightRect { .. } => SET_HEIGHT_RECT_COMMAND,
             Command::BrushStroke { .. } => BRUSH_STROKE_COMMAND,
+            Command::SetWater(_) => crate::water::ids::SET_WATER_COMMAND,
+            Command::SetSteepnessLimit { .. } => crate::water::ids::SET_STEEPNESS_LIMIT_COMMAND,
         })
     }
 
@@ -302,6 +304,17 @@ impl Texts {
                 &[&opennml_document::brush::MAX_RADIUS.to_string()],
             ),
             CommandError::TooManyStamps { max } => self.fill(TOO_MANY_STAMPS, &[&max.to_string()]),
+            CommandError::InvalidTerrainValue {
+                field,
+                value,
+                allowed,
+            } => self.fill(
+                crate::water::ids::INVALID_TERRAIN_VALUE,
+                &[field, value, allowed],
+            ),
+            CommandError::UnknownTexture(guid) => {
+                self.fill(crate::water::ids::UNKNOWN_TEXTURE, &[&guid.to_string()])
+            }
             // A file without the layout a command needs: the cause names the file and the block.
             CommandError::File(cause) => cause.clone(),
         }

@@ -7,6 +7,8 @@
 
 use glam::Vec3;
 
+use opennml_formats::wld::TerrainParams;
+
 use super::{Terrain, lit_color, tile_face_normals, vertex_normal, water_alpha};
 
 /// Inclusive rectangle of grid points or tiles: `x0..=x1`, `z0..=z1`.
@@ -68,17 +70,24 @@ impl GridRect {
 pub struct TerrainChange {
     /// Grid points whose height changed; `None` if no height changed.
     pub heights: Option<GridRect>,
+    /// The water values of `params` changed (`WATER_*`: level, depth, alpha, textures, tiling): the water alpha of
+    /// all grid points follows, the water is drawn anew.
+    pub water_params: bool,
+    /// The steepness limit `params.path_normal` (`PATH_NORMAL`) changed.
+    pub steepness: bool,
 }
 
 impl TerrainChange {
     /// Nothing changed.
     pub fn is_empty(&self) -> bool {
-        self.heights.is_none()
+        self.heights.is_none() && !self.water_params && !self.steepness
     }
 
     /// Adds `other` (a later change of the same terrain).
     pub fn merge(&mut self, other: &Self) {
         self.heights = union(self.heights, other.heights);
+        self.water_params |= other.water_params;
+        self.steepness |= other.steepness;
     }
 
     /// Grid points whose vertex values (position, normal, lit color, water alpha) may differ: the edited heights and
@@ -88,9 +97,9 @@ impl TerrainChange {
             .map(|rect| rect.grow(1, terrain.dim_x(), terrain.dim_z()))
     }
 
-    /// Must the water be drawn anew? Its tiles and their alpha follow the heights.
+    /// Must the water be drawn anew? Its tiles and their alpha follow the heights and the water values.
     pub fn water(&self) -> bool {
-        self.heights.is_some()
+        self.heights.is_some() || self.water_params
     }
 }
 
@@ -121,7 +130,10 @@ impl Terrain {
                 changed = union(changed, Some(GridRect::point(x, z)));
             }
         }
-        let change = TerrainChange { heights: changed };
+        let change = TerrainChange {
+            heights: changed,
+            ..TerrainChange::default()
+        };
         self.recompute(&change);
         change
     }
@@ -141,12 +153,40 @@ impl Terrain {
                 self.vertices[index].position.y = source.vertices[index].position.y;
             }
         }
+        if change.water_params {
+            copy_water(&mut self.params, &source.params);
+        }
+        if change.steepness {
+            self.params.path_normal = source.params.path_normal;
+        }
         self.recompute(change);
+    }
+
+    /// Sets the water values (`WATER_*`) and the steepness limit (`PATH_NORMAL`) of `params`; grid size, light and
+    /// texture sizes stay. The water alpha of all grid points follows the water values. Values that stay (floats
+    /// with the same bits) are no change.
+    pub fn set_water_and_steepness(&mut self, params: &TerrainParams) -> TerrainChange {
+        let mut water = self.params.clone();
+        copy_water(&mut water, params);
+        let change = TerrainChange {
+            water_params: water_key(&water) != water_key(&self.params),
+            steepness: self.params.path_normal.to_bits() != params.path_normal.to_bits(),
+            ..TerrainChange::default()
+        };
+        self.params = water;
+        self.params.path_normal = params.path_normal;
+        self.recompute(&change);
+        change
     }
 
     /// Normal, lit color and water alpha of the grid points of [`TerrainChange::vertices`], as [`Terrain::new`]
     /// computes them.
     fn recompute(&mut self, change: &TerrainChange) {
+        if change.water_params {
+            for vertex in &mut self.vertices {
+                vertex.water_alpha = water_alpha(vertex.position.y, &self.params);
+            }
+        }
         let Some(points) = change.vertices(self) else {
             return;
         };
@@ -174,4 +214,30 @@ impl Terrain {
             vertex.water_alpha = water_alpha(vertex.position.y, &self.params);
         }
     }
+}
+
+/// Copies the water values (`WATER_*`) of `from`.
+fn copy_water(to: &mut TerrainParams, from: &TerrainParams) {
+    to.water_level = from.water_level;
+    to.water_use_texture = from.water_use_texture;
+    to.water_base_texture = from.water_base_texture;
+    to.water_refraction_texture = from.water_refraction_texture;
+    to.water_texture_tiling = from.water_texture_tiling;
+    to.water_max_depth = from.water_max_depth;
+    to.water_min_alpha = from.water_min_alpha;
+    to.water_max_alpha = from.water_max_alpha;
+}
+
+/// The water values for comparing (the level by its bits).
+fn water_key(p: &TerrainParams) -> (u32, bool, u32, u32, i32, i32, i32, i32) {
+    (
+        p.water_level.to_bits(),
+        p.water_use_texture,
+        p.water_base_texture,
+        p.water_refraction_texture,
+        p.water_texture_tiling,
+        p.water_max_depth,
+        p.water_min_alpha,
+        p.water_max_alpha,
+    )
 }

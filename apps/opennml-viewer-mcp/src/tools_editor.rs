@@ -91,6 +91,9 @@ pub struct EditorCommandParams {
     /// "z": .., "rotation_y": 0.0, "owner": 8}, {"op": "set_start_position", "slot": 0, "x": .., "z": ..},
     /// {"op": "set_object_property", "objects": [3], "property": 14, "value": "500"}, reset_object_property,
     /// set_owner, add_player, remove_player, set_player, set_start_resource, set_level_resource, set_season,
+    /// {"op": "set_water", "level": -10.0} (any of level, max_depth, min_alpha, max_alpha, use_texture,
+    /// base_texture, refraction_texture, texture_tiling; ships on the water go along with the level),
+    /// {"op": "set_steepness_limit", "limit": 0.7},
     /// {"op": "set_height_rect", "rect": [x0, z0, x1, z1], "height": 120.0} (grid points, inclusive; objects on the
     /// terrain follow it), {"op": "brush_stroke", "tool": {"kind": "raise"}, "brush": {"radius": 3.0, "strength":
     /// 0.5, "falloff": 0.5}, "points": [[x, z], ...]} (tool kinds raise, lower, smooth, flatten with "height";

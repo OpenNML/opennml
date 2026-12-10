@@ -223,6 +223,7 @@ fn the_document_reports_terrain_changes_of_commands_undo_and_redo() {
     assert!(doc.take_terrain_change().is_empty());
     let changed = TerrainChange {
         heights: Some(GridRect::new(1, 0, 2, 3)),
+        ..TerrainChange::default()
     };
     doc.execute(Command::SetHeightRect {
         rect: [1, 0, 2, 3],

@@ -80,7 +80,8 @@ use crate::keys::check_key;
 /// close, dialog answer) and its test play `editor_test_*` (start, steps, report, settings, end).
 /// 53 = editor surface: document command `duplicate_objects`, `rotate_objects` with an optional `position` per
 /// object (turn about a center in one step), and the editor `state` with `active_owner` and `placing`.
-/// 54 = editor terrain: document commands `set_height_rect` and `brush_stroke`.
+/// 54 = editor terrain: document commands `set_height_rect`, `brush_stroke`, `set_water` and
+/// `set_steepness_limit`.
 pub const PROTOCOL_VERSION: u32 = 54;
 
 /// Error message of the control channel when the viewer no longer accepts commands (event loop
@@ -3014,7 +3015,8 @@ mod tests {
         // 46 = network savegames; 47 = replays; 48 = 3D pointer;
         // 49 = sound driver; 50 = host migration; 51 = game data check; 52 = level editor (`editor_*`);
         // 53 = editor surface (`duplicate_objects`, `rotate_objects` with `position`, editor state);
-        // 54 = editor terrain (`set_height_rect`, `brush_stroke`).
+        // 54 = editor terrain (`set_height_rect`, `brush_stroke`, `set_water`,
+        // `set_steepness_limit`).
         assert_eq!(PROTOCOL_VERSION, 54);
     }
 
