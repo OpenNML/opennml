@@ -466,9 +466,9 @@ impl MapPane {
     }
 
     /// The mouse in the editor mode terrain (`cursor` and `press` in pixels, `press` only over the map, `free`: the
-    /// pointer is over the map): the brush circle follows the ground point under the pointer; a press starts a stroke there (`lower`: Shift held),
-    /// dragging adds the ground points under the pointer, releasing ends the stroke with one command. Objects are
-    /// neither hovered nor selected.
+    /// pointer is over the map): the brush circle follows the ground point under the pointer; a press starts a stroke
+    /// there (`lower`: Shift held), dragging adds the ground points under the pointer, releasing ends the stroke with
+    /// one command. Objects are neither hovered nor selected.
     #[allow(clippy::too_many_arguments)]
     fn stroke_pointer(
         &mut self,
@@ -711,8 +711,9 @@ impl MapPane {
         }
     }
 
-    /// The brush on the terrain under the mouse pointer in the editor mode terrain: a circle of its radius and, thinner,
-    /// the inner part the falloff leaves at full effect; over water on the water surface. Only within `map_area`.
+    /// The brush on the terrain under the mouse pointer in the editor mode terrain: a circle of its radius and,
+    /// thinner, the inner part the falloff leaves at full effect; over water on the water surface. Only within
+    /// `map_area`.
     pub fn draw_brush(
         &self,
         ctx: &egui::Context,

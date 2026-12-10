@@ -602,9 +602,9 @@ impl SceneRenderer {
 
     /// After a change of the level's terrain (level editor; `terrain` is the changed terrain of the scene): rewrites
     /// the vertex buffers of the affected blocks and the edge skirts ([`TerrainGpu::terrain_changed`]) and, if
-    /// [`TerrainChange::water`], builds the water anew (the set of water tiles may have changed). If ground textures
-    /// of tiles changed ([`TerrainChange::tiles`]), base textures, alpha maps and tile lists of the blocks that blend
-    /// them are built anew with the ground textures of `project` loaded so far ([`SceneRenderer::load_ground_textures`]).
+    /// [`TerrainChange::water`], builds the water anew (the set of water tiles may have changed). If ground textures of
+    /// tiles changed ([`TerrainChange::tiles`]), base textures, alpha maps and tile lists of the blocks that blend them
+    /// are built anew with the ground textures of `project` loaded so far ([`SceneRenderer::load_ground_textures`]).
     /// Without terrain (model browser) nothing happens.
     pub fn update_terrain(
         &mut self,

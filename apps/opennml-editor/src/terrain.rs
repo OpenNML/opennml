@@ -1,12 +1,12 @@
 //! The editor mode terrain: the switch between the editor modes at the start of the toolbar, the tools and the
 //! brush in the left panel, and the brush stroke dragged on the map.
 //!
-//! Pressing on the map starts a stroke, dragging adds points, releasing executes exactly one
-//! [`Command::BrushStroke`]; Escape or a right-click while dragging discards it, and the document stays unchanged.
-//! While dragging, the map view shows the stroke ([`Action::PreviewStroke`]) computed by the same
-//! [`HeightStroke`] (or [`PaintStroke`] for the texture and the tint brush) the document runs for the command, so the result after
-//! releasing equals the preview. A tool that paints a value has a pipette: a press then takes the value under the
-//! pointer and switches back to the brush ([`Editor::pick`]).
+//! Pressing on the map starts a stroke, dragging adds points, releasing executes exactly one [`Command::BrushStroke`];
+//! Escape or a right-click while dragging discards it, and the document stays unchanged. While dragging, the map view
+//! shows the stroke ([`Action::PreviewStroke`]) computed by the same [`HeightStroke`] (or [`PaintStroke`] for the
+//! texture and the tint brush) the document runs for the command, so the result after releasing equals the preview. A
+//! tool that paints a value has a pipette: a press then takes the value under the pointer and switches back to the
+//! brush ([`Editor::pick`]).
 //!
 //! The state lives in the [`Editor`] without egui (mode, [`TerrainTools`], the running [`Stroke`]); the map view only
 //! turns mouse positions into ground points and shows the previews.
@@ -235,8 +235,9 @@ impl Editor {
 
     /// Pressing on the ground point `at` (world `[x, z]`) in the editor mode terrain starts a stroke with the chosen
     /// tool and brush: raising becomes lowering with `lower` (Shift held), flattening takes the height of the terrain
-    /// at `at`, the texture brush paints the chosen ground texture, the tint brush the chosen tint. The first point stamps at once. A stroke still
-    /// running is discarded first. With the pipette the press takes the value under `at` instead ([`Editor::pick`]).
+    /// at `at`, the texture brush paints the chosen ground texture, the tint brush the chosen tint. The first point
+    /// stamps at once. A stroke still running is discarded first. With the pipette the press takes the value under `at`
+    /// instead ([`Editor::pick`]).
     pub fn press_stroke(&mut self, at: [f32; 2], lower: bool) -> Vec<Action> {
         if self.mode != EditorMode::Terrain {
             return Vec::new();
@@ -374,8 +375,8 @@ impl Editor {
         }
     }
 
-    /// Releasing ends the running stroke with exactly one [`Command::BrushStroke`] of its points; a stroke that
-    /// changes no height (no tile, no tint) gives no command. If the document refuses the command, the map shows the document
+    /// Releasing ends the running stroke with exactly one [`Command::BrushStroke`] of its points; a stroke that changes
+    /// no height (no tile, no tint) gives no command. If the document refuses the command, the map shows the document
     /// again.
     pub fn release_stroke(&mut self) -> Vec<Action> {
         let (Some(stroke), Some(doc)) = (self.stroke.take(), &self.doc) else {
