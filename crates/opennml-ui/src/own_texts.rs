@@ -228,6 +228,7 @@ mod tests {
         assert_eq!(in_range(99_930..99_960), 7, "editor: overlay walkability");
         assert_eq!(in_range(99_960..99_980), 9, "editor: tints");
         assert_eq!(in_range(99_980..100_000), 14, "editor: new level");
+        assert_eq!(in_range(100_020..100_050), 16, "editor: random map level");
         assert_eq!(en.len(), de.len());
         for (&(id, de), &(en_id, en)) in de.iter().zip(en) {
             assert_eq!(id, en_id, "same order");

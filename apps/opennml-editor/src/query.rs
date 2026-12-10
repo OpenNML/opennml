@@ -76,6 +76,9 @@ pub enum Query {
     /// The colors of the project file (for `set_tint_rect` and the tint brush) in the order of the palette (by
     /// `COLOR_GUID`), with their `COLOR_DIFFUSE` as RGB.
     TintColors,
+    /// What `editor_new_level` with `random_map` takes on this installation: the names of the map types, landscapes
+    /// and times of day in index order, and the sizes with their highest player count. Needs no open level.
+    RandomMapChoices,
 }
 
 /// An object as the queries give it: the document's view plus the name of its type.
@@ -225,6 +228,18 @@ pub fn answer(editor: &Editor, query: Value) -> Result<Value, String> {
                 .map(|c| json!({"guid": c.guid, "name": c.name, "rgb": c.rgb()}))
                 .collect();
             json!({"colors": rows})
+        }
+        Query::RandomMapChoices => {
+            let choices = opennml_document::new_level::random_map_choices(&editor.vfs)
+                .map_err(|e| e.to_string())?;
+            let mut value = to_value(choices)?;
+            value["sizes"] = opennml_document::new_level::SIZES
+                .iter()
+                .map(|&size| {
+                    json!({"size": size, "max_players": opennml_document::new_level::max_players(size)})
+                })
+                .collect();
+            value
         }
     };
     Ok(value)

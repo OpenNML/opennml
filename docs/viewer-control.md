@@ -2561,6 +2561,25 @@ steepness limit, `[LIGHT]`, `[SHADOW]`, `[FOG]`, no `[CAMERA]`; in the `.lvl` th
 (`origin` `{"new": true}`, `name` `new`, `lvl_path` `userlevels:/new/new.lvl` in the memory layer) and no unsaved
 changes until its first command; `editor_save` needs a `name`, after that it is an own level like any other.
 
+`{"kind": "random_map", "seed": "Islands", "size": 128, "terrain": 3, "landscape": 4, "daytime": 0, "players": 4}`
+makes the map of the game's random map generator a new level ("From random map" in the dialog): `seed` is the seed
+text of the game's menu (1 to 30 characters; the same text gives the same map), `size` 64, 128 or 256 tiles,
+`terrain` (map type), `landscape` and `daytime` are indexes into the lists of `randommaptypes.ini`, which the query
+`random_map_choices` names (shipped: continental, flatland, Highland, Islands, Lakes, Rivers; Caribbean, prairie,
+desert, winter, meadow; day, night), `players` 2 to the size's highest count (2, 4, 8 for 64, 128, 256 tiles; the
+game type of the generator is "normal"). The file set holds the heights and ground textures of the generator (a
+tile whose texture the project file lacks keeps the texture number the generator leaves there, as the game does),
+`[TERRAIN]` of the map script (light of the time of day, water of the landscape, steepness limit), `[LIGHT]` and
+`[SHADOW]` of the time of day from the map script, `[FOG]` black without a range (random maps have no fog), every
+generated object in placement order on the ground (as `place_object` puts it), one player per slot 0 to
+`players - 1` with the defaults of "add player" (named "Player n", nation `WID`, human, empty `[CONFIGDATA]` and
+`[UPGRADES]`, so the defaults apply as on a random map) and its start position where the generator put the start
+object of the slot (the center of its player area if that failed). Deposits get the amount and the level the starting
+resources of the first stage of `resourcenconfig.ini` (the amounts of a random map with the setting "resources" at
+"from the map"); the season is winter for the landscape winter and night for the time of day night. Wrong values are
+an error that names the value (`seed`, `size`, `players`, `terrain`, `landscape`, `daytime`); the same values on
+the same installation give the same file set, byte for byte.
+
 **Test play.** The file set of the working state goes into the memory layer of a copy of the VFS under the path of the
 level, and the match starts from there the same way as a match from a file (level loader, rules, setup, match): the
 document is not saved and not changed. A map (no level script, or one without victory or defeat) plays in free play
@@ -2603,6 +2622,7 @@ in the VFS), `modified`, `undo` and `redo` (the next command in its JSON form or
 | `water` | - | the water values in the fields of `set_water` (`level`, `max_depth`, `min_alpha`, `max_alpha`, `use_texture`, `base_texture`, `refraction_texture`, `texture_tiling`) and `steepness_limit` (as `set_steepness_limit`) |
 | `ground_textures` | - | the ground textures of the project file for `set_texture_rect` and the texture brush, in the order of the palette of the editor (by group, in a group by name): `textures` with `guid` (`TEX_GUID`), `name`, `group` (`TEX_GROUP_ID`: the textures of a group blend into each other, 0 = none) and `bits` (`TEX_BITS`, e.g. 4 = not buildable) (protocol 54) |
 | `tint_colors` | - | the colors of the project file for `set_tint_rect` and the tint brush, in the order of the palette of the editor (by GUID): `colors` with `guid` (`COLOR_GUID`), `name` and `rgb` (`COLOR_DIFFUSE` as `[r, g, b]`; the lit color of a tinted grid point is multiplied by it) (protocol 54) |
+| `random_map_choices` | - | what `editor_new_level` with `random_map` takes on this installation, without an open level (protocol 54): `terrains` (names of the map types, the file stems of their map scripts), `landscapes` and `daytimes` (the words of `randommaptypes.ini`, e.g. `MEADOW`, `NIGHT`), each in index order, and `sizes` (`[{"size", "max_players"}]`) |
 
 **Check.** Errors are what the game would reject: the file set goes through the memory layer into the level loader,
 the rules and the start of the match a test play starts (`level_rejected`, `match_rejected`, with the cause), a level
@@ -2683,7 +2703,7 @@ stdio server; manages at most one viewer. It finds the repo root through `NML_RE
 | `editor_start` | `level` or `own`, `args` (list, e.g. `--settings <file>`, `--language en`), `profile` | starts `target/<profile>/opennml-editor` `--control 127.0.0.1:0 --mute [--level <path> \| --own <name>] --window-mode windowed <args>` (no `--paused`: the editor has no clock) and connects; does not build (message with `cargo build --release -p opennml-editor`). End it with `viewer_stop`, its log with `viewer_log`; `viewer_state` answers with `editor_query` `editor` |
 | `editor_attach` | `port` | connects to a running editor (`--control`) |
 | `editor_open` | `level` or `own`, `discard` | `editor_open`; result: the document |
-| `editor_new_level` | `level` (object with `kind`), `discard` | `editor_new_level`, `level` passed through unchanged; result: the document |
+| `editor_new_level` | `level` (object with `kind`: `empty` or `random_map`), `discard` | `editor_new_level`, `level` passed through unchanged; result: the document |
 | `editor_query` | `query` (object with `kind`) | `editor_query`; the kinds `objects` and `palette` get `limit: 200` unless the agent gives a limit; other kinds pass through unchanged |
 | `editor_command` | `command` (object with `op`) | `editor_command`, passed through unchanged |
 | `editor_undo` / `editor_redo` | - | `editor_undo` / `editor_redo` |

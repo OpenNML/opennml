@@ -5,7 +5,7 @@
 
 use std::path::PathBuf;
 
-use opennml_document::new_level::{NewLevel, NewLevelError, RandomMapLevel};
+use opennml_document::new_level::{NewLevel, NewLevelError, RandomMapLevel, random_map_choices};
 use opennml_document::{
     CommandError, Document, NamedFile, Origin, START_POSITION_GUID, Severity, TestPlayKind,
 };
@@ -239,5 +239,34 @@ fn a_map_type_landscape_or_time_of_day_the_installation_lacks_makes_no_level() {
             })) => assert_eq!((f.as_str(), a.as_str()), (field, allowed)),
             other => panic!("{field}: {:?}", other.map(|_| ())),
         }
+    }
+}
+
+#[test]
+fn the_choices_of_a_random_map_name_its_map_types_landscapes_and_times_of_day() {
+    let dirs = installations();
+    if dirs.is_empty() {
+        eprintln!("Original installation not found - corpus test skipped");
+        return;
+    }
+    for dir in dirs {
+        let vfs = Vfs::open_game_dir(&dir).unwrap();
+        let choices = random_map_choices(&vfs).unwrap();
+        assert_eq!(
+            choices.terrains,
+            [
+                "continental",
+                "flatland",
+                "Highland",
+                "Islands",
+                "Lakes",
+                "Rivers"
+            ]
+        );
+        assert_eq!(
+            choices.landscapes,
+            ["CARIBBEAN", "PRAIRIE", "DESERT", "WINTER", "MEADOW"]
+        );
+        assert_eq!(choices.daytimes, ["DAY", "NIGHT"]);
     }
 }

@@ -66,7 +66,12 @@ pub struct EditorNewLevelParams {
     /// "height": 100.0, "water_level": 0.0} (size 64, 128 or 256 tiles; base_texture = TEX_GUID from editor_query
     /// ground_textures on any level, the project of every level is the same; every grid point at height, the water
     /// at water_level). Light, fog, shadow and the other values of [TERRAIN] come from a typical original level; no
-    /// players, no objects (editor_query check names what is missing for playing).
+    /// players, no objects (editor_query check names what is missing for playing). Or the map of the game's random
+    /// map generator: {"kind": "random_map", "seed": "Islands", "size": 128, "terrain": 3, "landscape": 4, "daytime":
+    /// 0, "players": 4} (seed text 1-30 characters, the same values give the same level; terrain, landscape and
+    /// daytime = index into the names of editor_query random_map_choices; players 2 to 2/4/8 for 64/128/256 tiles)
+    /// with heights, ground textures, objects, one player and start position per slot, light and shadow of the time
+    /// of day.
     pub level: Value,
     /// Create even if the open level has unsaved changes (they are lost); default false = refuse
     #[serde(default)]
@@ -101,7 +106,9 @@ pub struct EditorQueryParams {
     /// water, = deep water, x not buildable, counts per class), {"kind": "water"} (the set_water fields and
     /// steepness_limit),
     /// {"kind": "ground_textures"} (the ground textures of the project: guid, name, group, bits, by group and name),
-    /// {"kind": "tint_colors"} (the colors of the project for tints: guid, name, rgb, by guid).
+    /// {"kind": "tint_colors"} (the colors of the project for tints: guid, name, rgb, by guid),
+    /// {"kind": "random_map_choices"} (no level needed: terrains, landscapes, daytimes = names in index order for
+    /// editor_new_level random_map, sizes = [{size, max_players}]).
     /// An unknown kind is an error that names all kinds the editor knows.
     pub query: Value,
 }

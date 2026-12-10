@@ -27,7 +27,9 @@ use crate::document::Document;
 
 mod random_map;
 
-pub use random_map::{RandomMapLevel, max_players};
+pub use random_map::{
+    MAX_SEED_LENGTH, RandomMapChoices, RandomMapLevel, max_players, random_map_choices,
+};
 
 /// Edge lengths of a new map in tiles (square maps, as every shipped map).
 pub const SIZES: [u32; 3] = [64, 128, 256];

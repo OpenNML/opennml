@@ -325,3 +325,33 @@ impl Content {
         Ok(())
     }
 }
+
+/// What a random map can be made of on an installation, from `randommaptypes.ini`: the names of the map types (file
+/// stem of the map script, `Islands`), the landscape words (`CARIBBEAN`) and the time-of-day words (`DAY`), each list
+/// in file order, so the index of a name is its value in [`RandomMapLevel`].
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct RandomMapChoices {
+    pub terrains: Vec<String>,
+    pub landscapes: Vec<String>,
+    pub daytimes: Vec<String>,
+}
+
+/// The [`RandomMapChoices`] of the installation `vfs`.
+pub fn random_map_choices(vfs: &Vfs) -> Result<RandomMapChoices, NewLevelError> {
+    let types = load_types(vfs).map_err(|e| NewLevelError::Load(format!("{e:#}")))?;
+    let words = |list: &[String]| list.iter().map(|w| w.trim().to_string()).collect();
+    Ok(RandomMapChoices {
+        terrains: types
+            .map_scripts
+            .iter()
+            .map(|path| {
+                let file = path.trim().rsplit(['/', '\\']).next().unwrap_or_default();
+                file.rsplit_once('.')
+                    .map_or(file, |(stem, _)| stem)
+                    .to_string()
+            })
+            .collect(),
+        landscapes: words(&types.landscape_types),
+        daytimes: words(&types.daytime_types),
+    })
+}
