@@ -29,6 +29,7 @@ mod preview;
 mod properties;
 mod terrain;
 mod terrain_query;
+mod texture;
 mod water;
 
 use history::History;

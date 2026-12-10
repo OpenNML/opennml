@@ -8,6 +8,7 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use glam::{Affine3A, Mat4, Vec3};
+use image::RgbaImage;
 use opennml_effects::output::{DrawCommand, EffectFrame, ModelDraw};
 use opennml_formats::prj::Project;
 use opennml_formats::wld::ObjectLight;
@@ -29,7 +30,7 @@ use crate::objects::{Cut, Instance, InstanceLook, MeshFilter, ModelLibrary, Obje
 use crate::pick::{PickDistances, PickFlags, PickPart, PickRay, has_hitbox, pick_object};
 use crate::shadows::{EntryShadow, MemoryDecal, ShadowGpu, ShadowStats};
 use crate::shared::{DEPTH_FORMAT, FrameUniforms, Shared};
-use crate::terrain::TerrainGpu;
+use crate::terrain::{GroundTextures, TerrainGpu};
 use crate::texture::{GpuTexture, upload_rgba, white};
 use crate::water::{WaterGpu, water_phases};
 use crate::weather::{RAIN_TEXTURE, SNOW_TEXTURE, WeatherGpu};
@@ -418,6 +419,9 @@ pub struct SceneRenderer {
     /// The ground textures of the level by `TEX_GUID` (bind groups refer to their views; the water takes its
     /// textures from here when it is built anew).
     ground: HashMap<u32, GpuTexture>,
+    /// The same ground textures on the CPU: the base textures of the terrain blocks sample them when the editor
+    /// paints ground textures ([`SceneRenderer::update_terrain`]).
+    ground_images: HashMap<u32, RgbaImage>,
     /// Placeholder texture and target format, to build the water anew ([`SceneRenderer::update_terrain`]).
     white: Arc<GpuTexture>,
     color_format: wgpu::TextureFormat,
@@ -453,10 +457,12 @@ impl SceneRenderer {
             &shared,
             color_format,
             &scene.terrain,
-            &scene.project,
-            &images,
-            &ground,
-            &white,
+            &GroundTextures {
+                project: &scene.project,
+                images: &images,
+                ground: &ground,
+                white: &white,
+            },
         );
         let params = &scene.world.terrain;
         let water = WaterGpu::new(
@@ -513,6 +519,7 @@ impl SceneRenderer {
             water_use_texture: params.water_use_texture,
             background: [0.0; 3],
             ground,
+            ground_images: images,
             white,
             color_format,
         };
@@ -569,6 +576,7 @@ impl SceneRenderer {
             water_use_texture: false,
             background,
             ground: HashMap::new(),
+            ground_images: HashMap::new(),
             white,
             color_format,
         }
@@ -589,19 +597,31 @@ impl SceneRenderer {
 
     /// After a change of the level's terrain (level editor; `terrain` is the changed terrain of the scene): rewrites
     /// the vertex buffers of the affected blocks and the edge skirts ([`TerrainGpu::terrain_changed`]) and, if
-    /// [`TerrainChange::water`], builds the water anew (the set of water tiles may have changed). Base textures,
-    /// alpha maps and tile lists of the blocks stay. Without terrain (model browser) nothing happens.
+    /// [`TerrainChange::water`], builds the water anew (the set of water tiles may have changed). If ground textures
+    /// of tiles changed ([`TerrainChange::tiles`]), base textures, alpha maps and tile lists of the blocks that blend
+    /// them are built anew with the ground textures of `project` loaded so far ([`SceneRenderer::load_ground_textures`]).
+    /// Without terrain (model browser) nothing happens.
     pub fn update_terrain(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         terrain: &Terrain,
+        project: &Project,
         change: &TerrainChange,
     ) {
-        let Some(gpu) = &self.terrain else {
+        let Some(gpu) = &mut self.terrain else {
             return;
         };
         gpu.terrain_changed(queue, terrain, change);
+        if let Some(tiles) = change.tiles {
+            let textures = GroundTextures {
+                project,
+                images: &self.ground_images,
+                ground: &self.ground,
+                white: &self.white,
+            };
+            gpu.rebuild_textures(device, queue, &self.shared, terrain, &textures, tiles);
+        }
         if change.water() {
             let fog = gpu.fog();
             let params = &terrain.params;
@@ -643,6 +663,7 @@ impl SceneRenderer {
                 Ok(image) => {
                     let gpu = upload_rgba(device, queue, &image, true, "Ground texture");
                     self.ground.insert(*guid, gpu);
+                    self.ground_images.insert(*guid, image);
                 }
                 Err(e) => log::warn!("Ground texture {guid}: {e:#}"),
             }

@@ -2,11 +2,13 @@
 //! shallow water, deep water or not buildable ([`Walkability`], the simulation's classification of the tiles).
 //!
 //! The state lives in the [`Editor`] without egui: whether the overlay is shown, and the walkability of the
-//! document's tiles, computed anew after every change of the document (command, undo, redo, opening). The map view
+//! document's tiles, computed anew after every change of the document's terrain ([`classifies_anew`]: command, undo,
+//! redo) and on opening a level. The map view
 //! draws it in the editor mode terrain; while it previews a brush stroke or a water value it classifies the terrain
 //! it shows instead (`MapPane::draw_walkability`).
 
 use opennml_document::terrain_query::{Walkability, WalkabilityMap};
+use opennml_world::terrain::TerrainChange;
 
 use crate::editor::Editor;
 use crate::texts::Texts;
@@ -46,6 +48,12 @@ impl Editor {
             _ => None,
         };
     }
+}
+
+/// A change of the terrain changes the classification of its tiles: heights, ground textures (their texture bits
+/// mark tiles not buildable), water values or the steepness limit.
+pub fn classifies_anew(change: &TerrainChange) -> bool {
+    change.heights.is_some() || change.tiles.is_some() || change.water_params || change.steepness
 }
 
 /// Name of a class in the legend.
@@ -169,6 +177,39 @@ mod tests {
         assert_ne!(editor.walkability.map, plateau);
         run(&mut editor, json!({"id": 3, "cmd": "editor_undo"})).unwrap();
         assert_eq!(editor.walkability.map, plateau);
+
+        // A ground texture whose bits forbid building marks the tile not buildable, also after undo and redo.
+        let doc = editor.doc.as_ref().unwrap();
+        let no_build = doc
+            .project_textures()
+            .values()
+            .find(|t| t.bits & 4 != 0)
+            .map(|t| t.guid)
+            .expect("a texture not to build on");
+        let map = editor.walkability.map.clone().unwrap();
+        let [x, z] = (0..map.dim_z)
+            .flat_map(|z| (0..map.dim_x).map(move |x| [x, z]))
+            .find(|&[x, z]| map.get(x, z) == Walkability::Walkable)
+            .unwrap();
+        let rect = [x as u32, z as u32, x as u32, z as u32];
+        assert!(
+            !editor
+                .execute(Command::SetTextureRect {
+                    rect,
+                    guid: no_build
+                })
+                .is_empty()
+        );
+        let painted = editor.walkability.map.clone().unwrap();
+        assert_eq!(painted.get(x, z), Walkability::NotBuildable);
+        assert_eq!(Some(painted.clone()), current(&editor));
+        editor.undo();
+        assert_eq!(
+            editor.walkability.map.as_ref().unwrap().get(x, z),
+            Walkability::Walkable
+        );
+        editor.redo();
+        assert_eq!(editor.walkability.map, Some(painted));
 
         editor.set_mode(EditorMode::Terrain).unwrap();
         editor.set_mode(EditorMode::Objects).unwrap();

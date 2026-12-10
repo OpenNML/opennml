@@ -121,10 +121,16 @@ pub enum Command {
     /// grid points around them; every other record keeps its bytes. A rect whose grid points have this height
     /// already changes nothing ([`CommandError::NothingToChange`]).
     SetHeightRect { rect: [u32; 4], height: f32 },
-    /// A stroke of a height brush through `points` (world positions `[x, z]`), stamped at a fixed spacing along
-    /// them ([`crate::brush`]): the result depends on the line, not on how densely its points lie. Objects on the
-    /// terrain follow it and the `.hlm` gets its normals as with [`Command::SetHeightRect`]. A stroke that hits no
-    /// grid point or changes no height changes nothing ([`CommandError::NothingToChange`]).
+    /// Sets the ground texture of all tiles in `rect` (`[x0, z0, x1, z1]`, inclusive, tiles `0..DIM_X` x `0..DIM_Z`)
+    /// to `guid` (`TEX_GUID` of the project file, else [`CommandError::UnknownTexture`]) in the `.tlm`. A rect whose
+    /// tiles have this texture already changes nothing ([`CommandError::NothingToChange`]).
+    SetTextureRect { rect: [u32; 4], guid: u32 },
+    /// A stroke of a brush through `points` (world positions `[x, z]`), stamped at a fixed spacing along them
+    /// ([`crate::brush`]): the result depends on the line, not on how densely its points lie. A height tool changes
+    /// the heights of the grid points it hits; objects on the terrain follow them and the `.hlm` gets its normals as
+    /// with [`Command::SetHeightRect`]. [`BrushTool::Texture`] gives every tile whose center a stamp hits its texture
+    /// (as [`Command::SetTextureRect`]). A stroke that hits nothing or changes nothing changes nothing
+    /// ([`CommandError::NothingToChange`]).
     BrushStroke {
         tool: BrushTool,
         brush: Brush,
@@ -334,6 +340,7 @@ impl Command {
             | Self::SetWater(_)
             | Self::SetSteepnessLimit { .. }
             | Self::SetHeightRect { .. }
+            | Self::SetTextureRect { .. }
             | Self::BrushStroke { .. } => Vec::new(),
             Self::SetObjectProperty { objects, .. }
             | Self::ResetObjectProperty { objects, .. }

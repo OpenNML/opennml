@@ -219,6 +219,7 @@ impl Texts {
             Command::SetLevelResource { .. } => SET_LEVEL_RESOURCE_COMMAND,
             Command::SetSeason { .. } => SET_SEASON_COMMAND,
             Command::SetHeightRect { .. } => SET_HEIGHT_RECT_COMMAND,
+            Command::SetTextureRect { .. } => crate::ground_texture::ids::SET_TEXTURE_RECT_COMMAND,
             Command::BrushStroke { .. } => BRUSH_STROKE_COMMAND,
             Command::SetWater(_) => crate::water::ids::SET_WATER_COMMAND,
             Command::SetSteepnessLimit { .. } => crate::water::ids::SET_STEEPNESS_LIMIT_COMMAND,

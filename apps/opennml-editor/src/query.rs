@@ -70,6 +70,9 @@ pub enum Query {
     Walkability { rect: [u32; 4] },
     /// Water values (the fields of `set_water`) and steepness limit of the level.
     Water,
+    /// The ground textures of the project file (for `set_texture_rect` and the texture brush) in the order of the
+    /// palette: by group (`TEX_GROUP_ID`), in a group by name; with `TEX_BITS`.
+    GroundTextures,
 }
 
 /// An object as the queries give it: the document's view plus the name of its type.
@@ -202,6 +205,16 @@ pub fn answer(editor: &Editor, query: Value) -> Result<Value, String> {
             value["steepness_limit"] = json!(doc.steepness_limit());
             value
         }
+        Query::GroundTextures => {
+            let textures = doc()?.project_textures();
+            let rows: Vec<Value> = crate::ground_texture::groups(textures)
+                .into_iter()
+                .flat_map(|group| group.textures)
+                .filter_map(|(guid, _)| textures.get(&guid))
+                .map(|t| json!({"guid": t.guid, "name": t.name, "group": t.group, "bits": t.bits}))
+                .collect();
+            json!({"textures": rows})
+        }
     };
     Ok(value)
 }
@@ -292,6 +305,8 @@ pub fn editor_state(editor: &Editor) -> Value {
         "mode": editor.mode,
         "tool": editor.terrain_tools.tool,
         "brush": editor.terrain_tools.brush,
+        "texture": editor.terrain_tools.texture,
+        "pipette": editor.terrain_tools.pipette,
         "stroke": editor.stroke.as_ref().map(|s| json!({
             "tool": s.tool(),
             "points": s.points().len(),

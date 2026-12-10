@@ -174,6 +174,16 @@ impl MapPane {
             let textures = [params.water_base_texture, params.water_refraction_texture];
             self.map.load_ground_textures(device, queue, vfs, &textures);
         }
+        if let Some(tiles) = change.tiles {
+            // A painted texture may be new to the level.
+            let mut textures: Vec<u32> = tiles
+                .points()
+                .filter_map(|(x, z)| source.tile(x, z))
+                .collect();
+            textures.sort_unstable();
+            textures.dedup();
+            self.map.load_ground_textures(device, queue, vfs, &textures);
+        }
         self.map.apply_terrain_change(device, queue, source, change);
         self.terrain_previewed = false;
         self.preview_walkability = None;
@@ -182,17 +192,36 @@ impl MapPane {
     /// Shows a brush stroke being dragged (or the document's heights again where a discarded stroke changed the
     /// view): the heights of the terrain, rebuilt through the same path as a command's change
     /// ([`MapView::terrain_changed`]), and the objects on the terrain of `doc` at the heights the command will give
-    /// them ([`Document::objects_following`]; the models only, shadows follow after the command).
+    /// them ([`Document::objects_following`]; the models only, shadows follow after the command). A texture stroke
+    /// shows the ground textures of its tiles (blocks rebuilt the same way); a texture new to the level is loaded
+    /// from `vfs` first.
     pub fn preview_stroke(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
+        vfs: &Vfs,
         doc: &Document,
         preview: &StrokePreview,
     ) {
         let change = match preview {
             StrokePreview::Heights(heights) => {
                 self.map.scene.terrain.set_heights(heights.iter().copied())
+            }
+            StrokePreview::Tiles(tiles) => {
+                // The painted texture may be new to the level.
+                let mut textures: Vec<u32> = tiles.iter().filter_map(|&(_, _, t)| t).collect();
+                textures.sort_unstable();
+                textures.dedup();
+                self.map.load_ground_textures(device, queue, vfs, &textures);
+                let change = self.map.scene.terrain.set_tiles(tiles.iter().copied());
+                // The objects stay where they are.
+                self.map.terrain_changed(device, queue, &change);
+                if !change.is_empty() {
+                    // Texture bits mark tiles not buildable.
+                    self.terrain_previewed = true;
+                    self.preview_walkability = None;
+                }
+                return;
             }
         };
         if !change.is_empty() {
@@ -685,6 +714,9 @@ impl MapPane {
         let (EditorMode::Terrain, Some(center)) = (editor.mode, self.brush_at) else {
             return;
         };
+        if editor.terrain_tools.pipette {
+            return;
+        }
         let params = self.params(size);
         let view_projection = params.projection * params.view;
         let ppp = ctx.pixels_per_point();

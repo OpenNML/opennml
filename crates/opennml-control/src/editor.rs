@@ -189,6 +189,30 @@ mod tests {
                                 "points": [[100.0, 200.0], [356.0, 200.0]]}),
             },
         );
+        round_trip(
+            json!({"id": 7, "cmd": "editor_command",
+                   "command": {"op": "set_texture_rect", "rect": [0, 0, 15, 7], "guid": 12}}),
+            Command::EditorCommand {
+                command: json!({"op": "set_texture_rect", "rect": [0, 0, 15, 7], "guid": 12}),
+            },
+        );
+        round_trip(
+            json!({"id": 7, "cmd": "editor_command",
+                   "command": {"op": "brush_stroke", "tool": {"kind": "texture", "guid": 12},
+                               "brush": {"radius": 2.0, "strength": 1.0, "falloff": 0.0},
+                               "points": [[100.0, 200.0]]}}),
+            Command::EditorCommand {
+                command: json!({"op": "brush_stroke", "tool": {"kind": "texture", "guid": 12},
+                                "brush": {"radius": 2.0, "strength": 1.0, "falloff": 0.0},
+                                "points": [[100.0, 200.0]]}),
+            },
+        );
+        round_trip(
+            json!({"id": 7, "cmd": "editor_query", "query": {"kind": "ground_textures"}}),
+            Command::EditorQuery {
+                query: json!({"kind": "ground_textures"}),
+            },
+        );
         for (name, mode) in [
             ("objects", EditorMode::Objects),
             ("terrain", EditorMode::Terrain),

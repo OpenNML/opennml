@@ -65,9 +65,10 @@ pub struct EditorQueryParams {
     /// Object with the field kind and the parameters of the kind: {"kind": "editor"} (title, open dialog, status
     /// line, selection, free_camera, camera_target = point the game camera looks at, active_owner = owner of placed
     /// objects 0-7 or 8 neutral, placing = {guid, name, rotation} of the type waiting to be placed or null, mode =
-    /// editor mode objects/terrain, tool = raise_lower/smooth/flatten, brush = {radius, strength, falloff}, stroke =
-    /// {tool, points} of a brush stroke being dragged or null, walkability_overlay = the overlay is on, level_size =
-    /// {tiles, world}),
+    /// editor mode objects/terrain, tool = raise_lower/smooth/flatten/texture, brush = {radius, strength, falloff},
+    /// texture = TEX_GUID chosen for the texture brush or null, pipette = true while a click takes a tile's texture,
+    /// stroke = {tool, points} of a brush stroke being dragged or null, walkability_overlay = the overlay is on,
+    /// level_size = {tiles, world}),
     /// {"kind": "document"} (origin,
     /// name, modified, next undo and redo, counts, files),
     /// {"kind": "objects", "ids": [..], "guid": 4200, "area": [x0, z0, x1, z1], "limit": 200} (objects in file order
@@ -84,7 +85,9 @@ pub struct EditorQueryParams {
     /// and tints of the grid points x0..=x1+1, z0..=z1+1; rows along z), {"kind": "walkability", "rect": [x0, z0, x1,
     /// z1]} (tiles inclusive, at most 16384: rows of one letter per tile, legend . walkable, ^ steep, ~ shallow
     /// water, = deep water, x not buildable, counts per class), {"kind": "water"} (the set_water fields and
-    /// steepness_limit). An unknown kind is an error that names all kinds the editor knows.
+    /// steepness_limit),
+    /// {"kind": "ground_textures"} (the ground textures of the project: guid, name, group, bits, by group and name).
+    /// An unknown kind is an error that names all kinds the editor knows.
     pub query: Value,
 }
 
@@ -104,9 +107,11 @@ pub struct EditorCommandParams {
     /// base_texture, refraction_texture, texture_tiling; ships on the water go along with the level),
     /// {"op": "set_steepness_limit", "limit": 0.7},
     /// {"op": "set_height_rect", "rect": [x0, z0, x1, z1], "height": 120.0} (grid points, inclusive; objects on the
-    /// terrain follow it), {"op": "brush_stroke", "tool": {"kind": "raise"}, "brush": {"radius": 3.0, "strength":
-    /// 0.5, "falloff": 0.5}, "points": [[x, z], ...]} (tool kinds raise, lower, smooth, flatten with "height";
-    /// radius in tiles; stamped every quarter radius along the points) (docs/viewer-control.md). An unknown op is an error that names all commands the editor
+    /// terrain follow it), {"op": "set_texture_rect", "rect": [x0, z0, x1, z1], "guid": 12} (tiles, inclusive;
+    /// guid from editor_query ground_textures), {"op": "brush_stroke", "tool": {"kind": "raise"}, "brush":
+    /// {"radius": 3.0, "strength": 0.5, "falloff": 0.5}, "points": [[x, z], ...]} (tool kinds raise, lower, smooth,
+    /// flatten with "height", texture with "guid": paints every tile whose center the brush covers; radius in tiles;
+    /// stamped every quarter radius along the points) (docs/viewer-control.md). An unknown op is an error that names all commands the editor
     /// knows.
     pub command: Value,
 }

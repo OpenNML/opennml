@@ -125,8 +125,8 @@ fn the_walkability_of_a_rect_names_the_five_classes() {
     assert!(!doc.steep_at(-1.0, 200.0), "outside the map");
 }
 
-/// Raising the steepness limit makes more tiles steep, raising the water level puts more under water: the
-/// walkability follows every command, undo and redo.
+/// Raising the steepness limit makes more tiles steep, raising the water level puts more under water, a ground texture
+/// can forbid building: the walkability follows every command, undo and redo.
 #[test]
 fn the_walkability_follows_commands_undo_and_redo() {
     let dir = tempfile::tempdir().unwrap();
@@ -153,6 +153,15 @@ fn the_walkability_follows_commands_undo_and_redo() {
     assert_eq!(letters(&doc.walkability([0, 0, 3, 3]).unwrap()), before);
     doc.redo();
     assert_eq!(letters(&doc.walkability([0, 0, 3, 3]).unwrap())[0], "=~^.");
+    // A ground texture whose bits forbid building.
+    doc.execute(Command::SetTextureRect {
+        rect: [3, 3, 3, 3],
+        guid: 6,
+    })
+    .unwrap();
+    assert_eq!(letters(&doc.walkability([0, 3, 3, 3]).unwrap()), ["^^.x"]);
+    doc.undo();
+    assert_eq!(letters(&doc.walkability([0, 3, 3, 3]).unwrap()), ["^^.."]);
 }
 
 /// The terrain at a place: the height of the terrain there, the tile with its ground texture and walkability, the

@@ -9,6 +9,7 @@ mod details;
 mod editor;
 mod frame;
 mod gizmo;
+mod ground_texture;
 mod hiding;
 mod level_view;
 mod outliner;

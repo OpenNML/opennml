@@ -303,6 +303,16 @@
 99883=set steepness limit
 99884=%s does not take the value %s (allowed: %s)
 99885=texture %s is not in the project file
+99900=Ground texture
+99901=Paints the chosen ground texture on every tile whose center lies in the brush circle.
+99902=Eyedropper
+99903=Click a tile on the map to take its ground texture; then the brush is back.
+99904=Group %s
+99905=Chosen: %s
+99906=Choose a ground texture in the palette first.
+99907=This tile has no ground texture of the project file.
+99908=set ground texture
+99909=A tile takes the ground texture whole: strength and falloff do not matter.
 99930=Walkability
 99931=Colors the tiles by what units can do there: walk, but not on steep slopes; wade through shallow water, only swim in deep water; not build where the ground texture forbids it.
 99932=walkable
