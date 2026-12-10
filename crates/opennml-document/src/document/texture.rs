@@ -56,17 +56,8 @@ impl Document {
     /// The ground texture of the tile under the world position `[x, z]`: `TEX_GUID` of the project file, `None`
     /// outside the map or for a GUID the project file does not know. The pipette of the editor takes it.
     pub fn texture_at(&self, x: f32, z: f32) -> Option<u32> {
-        let (tx, tz) = self.tile_at(x, z)?;
+        let [tx, tz] = self.tile_at(x, z)?;
         self.terrain.tile(tx, tz)
-    }
-
-    /// The tile under the world position `[x, z]`, `None` outside the map.
-    fn tile_at(&self, x: f32, z: f32) -> Option<(usize, usize)> {
-        let params = &self.terrain.params;
-        let (tx, tz) = ((x / params.size_x).floor(), (z / params.size_z).floor());
-        let inside = |t: f32, dim: usize| t >= 0.0 && t < dim as f32;
-        (inside(tx, self.terrain.dim_x()) && inside(tz, self.terrain.dim_z()))
-            .then_some((tx as usize, tz as usize))
     }
 
     /// `Some(guid)` if the project file knows the texture (as the terrain holds it).

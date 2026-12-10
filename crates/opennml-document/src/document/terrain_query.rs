@@ -13,7 +13,8 @@ use super::Document;
 
 impl Document {
     /// Height, ground texture, walkability and tint at the world position `(x, z)`: the tile it lies on and the grid
-    /// point nearest to it. [`QueryError::OutsideMap`] off the map (the far edges belong to it).
+    /// point nearest to it. [`QueryError::OutsideMap`] off the map (`0 <= x < width`, `0 <= z < depth`, as the check
+    /// counts objects outside the map).
     pub fn terrain_at(&self, x: f32, z: f32) -> Result<TerrainPoint, QueryError> {
         let [tx, tz] = self.tile_at(x, z).ok_or_else(|| {
             let p = &self.terrain.params;
@@ -83,16 +84,13 @@ impl Document {
             .is_some_and(|[tx, tz]| self.steep_tile(tx, tz))
     }
 
-    /// The tile `[x, z]` under the world position `(x, z)`; a position on the far edge lies on the last tile.
-    /// `None` off the map.
+    /// The tile `[x, z]` under the world position `(x, z)`; `None` off the map (`0 <= x < width`, `0 <= z < depth`).
     pub fn tile_at(&self, x: f32, z: f32) -> Option<[usize; 2]> {
         let p = &self.terrain.params;
-        if !((0.0..=p.width()).contains(&x) && (0.0..=p.depth()).contains(&z)) {
-            return None;
-        }
-        let tx = ((x / p.size_x) as usize).min(self.terrain.dim_x() - 1);
-        let tz = ((z / p.size_z) as usize).min(self.terrain.dim_z() - 1);
-        Some([tx, tz])
+        let (tx, tz) = ((x / p.size_x).floor(), (z / p.size_z).floor());
+        let inside = |t: f32, dim: usize| t >= 0.0 && t < dim as f32;
+        (inside(tx, self.terrain.dim_x()) && inside(tz, self.terrain.dim_z()))
+            .then_some([tx as usize, tz as usize])
     }
 
     /// The water values of the level (`[TERRAIN] WATER_*`), all set, as [`crate::Command::SetWater`] takes them.

@@ -139,7 +139,7 @@ pub(crate) fn tile_class(
 pub struct TerrainPoint {
     /// Height of the terrain at the place (linear on the triangles of the tile).
     pub height: f32,
-    /// The tile `[x, z]` the place lies on (the last tile for a place on the far edge).
+    /// The tile `[x, z]` the place lies on.
     pub tile: [u32; 2],
     /// `TEX_GUID` of the tile (`.tlm`).
     pub texture: u32,
@@ -169,7 +169,7 @@ pub struct TerrainRaster {
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
 pub enum QueryError {
     /// The place is not on the map.
-    #[error("({x}, {z}) is outside the map: x 0 to {width}, z 0 to {depth}")]
+    #[error("({x}, {z}) is outside the map: 0 <= x < {width}, 0 <= z < {depth}")]
     OutsideMap {
         x: f32,
         z: f32,

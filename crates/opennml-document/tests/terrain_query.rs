@@ -177,12 +177,12 @@ fn the_terrain_at_a_place_gives_height_texture_tint_and_walkability() {
     assert_eq!(at.walkability, Walkability::NotBuildable);
     assert_eq!(at.grid_point, [2, 2]);
     assert_eq!(at.tint, Some(16));
-    // Halfway down the slope of tile (2, 0) and on the far edge of the map.
+    // Halfway down the slope of tile (2, 0) and just before the far edge of the map.
     let at = doc.terrain_at(256.0, 64.0).unwrap();
     assert_eq!((at.height, at.texture, at.tint), (-20.0, 6, None));
-    let at = doc.terrain_at(512.0, 512.0).unwrap();
+    let at = doc.terrain_at(511.9, 511.9).unwrap();
     assert_eq!((at.tile, at.grid_point), ([3, 3], [4, 4]));
-    for (x, z) in [(-0.5, 10.0), (10.0, 512.5), (f32::NAN, 0.0)] {
+    for (x, z) in [(-0.5, 10.0), (10.0, 512.0), (512.0, 10.0), (f32::NAN, 0.0)] {
         assert!(
             matches!(doc.terrain_at(x, z), Err(QueryError::OutsideMap { .. })),
             "({x}, {z})"
