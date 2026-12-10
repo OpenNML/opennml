@@ -135,3 +135,53 @@ fn check_add(path: &str, file: &WldFile, world: &World) {
     edited.remove_object(index);
     assert_eq!(edited.to_bytes(), file.to_bytes(), "{path}: add undone");
 }
+
+/// A new world file ([`WldFile::new`]) written from the values of a shipped level without areas and cameras equals
+/// the head of that level's file before its first object byte for byte, wherever that level keeps the layout of the
+/// original editor (`BUILD_AREA_NORMAL 0.000000`, every key once, blank lines between the groups).
+#[test]
+fn a_new_world_file_writes_the_head_of_a_shipped_level() {
+    let dirs = installations();
+    if dirs.is_empty() {
+        eprintln!("Original installation not found - corpus test skipped");
+        return;
+    }
+    for dir in dirs {
+        let vfs = Vfs::open_game_dir(&dir).unwrap();
+        let mut equal = Vec::new();
+        for path in level_world_paths(&vfs) {
+            let bytes = vfs.read(&path).unwrap();
+            let world = WldFile::parse(&bytes).runtime().unwrap();
+            if !world.areas.is_empty() || !world.cameras.is_empty() {
+                continue;
+            }
+            let (Some(light), Some(shadow), Some(fog)) = (&world.light, &world.shadow, &world.fog)
+            else {
+                continue;
+            };
+            let new = WldFile::new(&world.terrain, light, shadow, fog).to_bytes();
+            let head = bytes.len().min(new.len());
+            if bytes[..head] == new[..] && bytes[head..].starts_with(b"[OBJECT]") {
+                equal.push(path);
+            }
+        }
+        assert!(
+            equal
+                .iter()
+                .any(|p| p.ends_with("[2players]-battlebeach.wld")),
+            "{}: {equal:?}",
+            dir.display()
+        );
+        // 15 levels in the German edition, all of them multiplayer maps.
+        assert!(equal.len() >= 15, "{}: {equal:?}", dir.display());
+    }
+}
+
+/// The `.wld` of every level (`.lvl`) of the installation.
+fn level_world_paths(vfs: &Vfs) -> Vec<String> {
+    vfs.files()
+        .map(|(_, e)| normalize_path(&e.path))
+        .filter(|p| p.starts_with("data/levels/") && p.ends_with(".lvl"))
+        .map(|p| format!("{}.wld", p.trim_end_matches(".lvl")))
+        .collect()
+}

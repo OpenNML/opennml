@@ -329,3 +329,17 @@
 99966=set tint
 99967=color %s is not in the project file
 99968=A grid point takes the tint whole: strength and falloff do not matter.
+99980=New level...
+99981=New level
+99982=Empty level
+99983=Size
+99984=%s x %s tiles
+99985=Base texture
+99986=Start height
+99987=Create
+99988=New level, not saved yet: the first save asks for a name.
+99989=Choose a base texture.
+99990=The level could not be created: %s
+99991=A new level is saved as an own level under a name.
+99992=An empty level: one ground texture, one height, no players and objects. Light, fog and shadow as in a typical original level.
+99998=The level has no players: add one under Players.

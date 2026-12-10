@@ -2531,12 +2531,13 @@ panels and dialogs, after two frames so that the panels show the last change; `o
 | Command | Parameters | Result |
 |---|---|---|
 | `editor_open` | `level` (game path of an original `.lvl`) or `own` (base name of an own level), `discard` (default `false`) | the document (below); with unsaved changes an error unless `discard` is `true`. Closes the dialogs of the surface |
+| `editor_new_level` | `level`: object with `kind` (below), `discard` (default `false`) | makes a new level without a file (protocol 54) and shows it; the document (below, `origin` `{"new": true}`); with unsaved changes an error unless `discard` is `true`. Closes the dialogs of the surface |
 | `editor_query` | `query`: object with `kind` and the parameters of the kind (below) | the answer of the kind |
 | `editor_command` | `command`: a document command in its JSON form (below) | the document plus `changed`: the objects the command names and the object it created, as `objects` gives them (deleted ones are missing) |
 | `editor_undo` / `editor_redo` | - | the document; the error `nothing to undo` / `nothing to redo` |
-| `editor_save` | `name` (optional) | with `name` saved as own level `name` into the user levels folder, without it an own level under its name (an original level: error, it needs a name); the document plus `folder` |
+| `editor_save` | `name` (optional) | with `name` saved as own level `name` into the user levels folder, without it an own level under its name (an original or a new level: error, it needs a name); the document plus `folder` |
 | `editor_close` | - | like the close button of the window: without unsaved changes the editor quits, otherwise it shows the warning about unsaved changes. `{"quit", ...}` plus the fields of `editor_query` `editor` |
-| `editor_dialog` | `answer`: `save`/`discard`/`cancel` | answers the warning: `save` saves (an original level opens "Save level as") and quits, `discard` quits without saving, `cancel` closes the warning; `cancel` also closes the dialogs "Open level" and "Save level as". Result like `editor_close`; error if no warning is open |
+| `editor_dialog` | `answer`: `save`/`discard`/`cancel` | answers the warning: `save` saves (an original level opens "Save level as") and quits, `discard` quits without saving, `cancel` closes the warning; `cancel` also closes the dialogs "Open level", "New level" and "Save level as". Result like `editor_close`; error if no warning is open |
 | `editor_mode` | `mode`: `objects`/`terrain`/`scenario` | switches the editor mode like the switch at the start of the toolbar (protocol 54): `objects` places, selects and moves objects; in `terrain` the mouse drags brush strokes (raise/lower, smooth, flatten, ground texture, tint with the brush of the left panel; one `brush_stroke` per stroke) and clicks hit no objects; `scenario` is locked (error). Ends placing, setting a start position and a stroke being dragged (without a command); the selection stays. Document commands work in every mode. Result: the fields of `editor_query` `editor` |
 | `editor_overlay` | `walkability`: `true`/`false` | switches the overlay "walkability" of the editor mode terrain like its switch in the left panel (protocol 54): the map colors every tile half transparent as walkable, steep, shallow water, deep water or not buildable (`editor_query` `walkability`), kept up to date after every command, undo and redo and, while a brush stroke or a water value is previewed, for the previewed terrain; drawn in the editor mode terrain, it stays switched on over a change of the mode or the level. Result: the fields of `editor_query` `editor` |
 | `editor_test_start` | `slot` (optional, 0-7), `paused` (default `false`) | starts a test play of the working state (below); `slot` is the player's slot, without it the first human player of the level. The window runs the match in real time; with `paused` it waits at step 0, so that `editor_test_step` counts from there. Result: the report. Error if one runs already, the check of the level reports errors (`check` below) or the match cannot start |
@@ -2547,6 +2548,19 @@ panels and dialogs, after two frames so that the panels show the last change; `o
 
 Errors name the cause; commands that need a level answer `no level open (editor_open first)` without one.
 
+**New level** (`editor_new_level`, field `kind` of `level`; the same as the dialog "New level" in the menu File):
+`{"kind": "empty", "size": 128, "base_texture": 5, "height": 100.0, "water_level": 0.0}` makes a square map of `size`
+tiles (64, 128 or 256; tiles of 128 units) with the ground texture `base_texture` (`TEX_GUID` of the project file
+`Data\Projects\nml-wiese.prj`, the project of every shipped level; `ground_textures` lists them) on every tile, every
+grid point at `height` and the water at `water_level`. It has no players and no objects; the check names what is
+missing for playing (`no_players`). Everything else comes from a typical original level, `[2players]-battlebeach`
+(`docs/formats/wld.md`, "Defaults of a new level"): `[TERRAIN]` light, water textures, depth, alpha, tiling and
+steepness limit, `[LIGHT]`, `[SHADOW]`, `[FOG]`, no `[CAMERA]`; in the `.lvl` the project file, starting resources of
+1000 each and summer by day. Wrong values are an error that names the value (`size does not take the value 100
+(allowed: 64, 128, 256)`, `texture 99 is not in the project file`, not a finite number). The new level has no name
+(`origin` `{"new": true}`, `name` `new`, `lvl_path` `userlevels:/new/new.lvl` in the memory layer) and no unsaved
+changes until its first command; `editor_save` needs a `name`, after that it is an own level like any other.
+
 **Test play.** The file set of the working state goes into the memory layer of a copy of the VFS under the path of the
 level, and the match starts from there the same way as a match from a file (level loader, rules, setup, match): the
 document is not saved and not changed. A map (no level script, or one without victory or defeat) plays in free play
@@ -2555,7 +2569,7 @@ is human, AI opponents of the level (`kind` 1) are computers, every other slot i
 scenario (level script with victory or defeat) plays like a campaign level (game type -1) with its level script and the
 AI; the player's slot is human, the others keep the type of the `.lvl`. Seed 0, game speed 10 at the start. The match
 runs embedded in the editor window with the game UI (bar, minimap, info windows); `screenshot` shows it. While a test
-play runs, `editor_open`, `editor_command`, `editor_undo` and `editor_redo` are refused (`a test play is running: end
+play runs, `editor_open`, `editor_new_level`, `editor_command`, `editor_undo` and `editor_redo` are refused (`a test play is running: end
 it first (editor_test_end)`).
 
 The report: `level`, `kind` (`map`/`scenario`), `slot`, `paused`, `speed`, `fog_off`, `steps`, `checksum` (16 hex
@@ -2565,7 +2579,8 @@ digits, the checksum of the last step), `script` (`{"level", "dialog"}`: level s
 "paused"}` or `null`).
 
 **Document** (result of `editor_open`, `editor_command`, `editor_undo`, `editor_redo`, `editor_save` and of
-`editor_query` `document`): `name` (base name), `origin` (`{"original": <path>}` or `{"own": <name>}`), `lvl_path` (path
+`editor_query` `document`): `name` (base name), `origin` (`{"original": <path>}`, `{"own": <name>}` or `{"new": true}`
+for a new level not saved yet), `lvl_path` (path
 in the VFS), `modified`, `undo` and `redo` (the next command in its JSON form or `null`), `objects` and `players`
 (counts), `files` (`{"name", "size"}` per file of the file set), `user_levels_dir`.
 
@@ -2573,7 +2588,7 @@ in the VFS), `modified`, `undo` and `redo` (the next command in its JSON form or
 
 | `kind` | Parameters | Answer |
 |---|---|---|
-| `editor` | - | `title`, `level` (base name or `null`), `dialog` (`open`, `save_as`, `unsaved` or `null`), `status` (status line), `selection` (object ids), `free_camera`, `camera_target` (`[x, y, z]`, the point the game camera looks at, world coordinates; `null` without a map), `test_play` (`{"slot", "steps", "paused"}` of a running test play or `null`), `active_owner` (owner of the objects placed from the toolbar: slot 0-7 of a player or 8 neutral; `null` without a level), `placing` (`{"guid", "name", "rotation"}` while a type chosen in the place menu waits for its click on the map, rotation in degrees; `null` otherwise), `mode` (editor mode `objects` or `terrain`), `tool` (tool of the editor mode terrain: `raise_lower`, `smooth`, `flatten`, `texture` or `tint`), `brush` (`{"radius", "strength", "falloff"}` of the left panel, as in `brush_stroke`), `texture` (`TEX_GUID` of the ground texture chosen for the texture brush in the palette or with the pipette; `null` before one is chosen), `tint` (`COLOR_GUID` of the tint chosen for the tint brush in the palette or with the pipette; `null` = no tint, the tint brush then removes tints; `null` at the start), `pipette` (`true` while a click on the map takes the ground texture of a tile or the tint of the nearest grid point instead of painting), `stroke` (`{"tool", "points"}` of a brush stroke being dragged on the map: its `brush_stroke` tool and number of points; `null` otherwise), `walkability_overlay` (the overlay "walkability" is switched on, `editor_overlay`), `level_size` (`{"tiles": [x, z], "world": [x, z]}`: tiles of the map and its size in world units; `null` without a level) |
+| `editor` | - | `title`, `level` (base name or `null`), `dialog` (`open`, `new_level`, `save_as`, `unsaved` or `null`), `status` (status line), `selection` (object ids), `free_camera`, `camera_target` (`[x, y, z]`, the point the game camera looks at, world coordinates; `null` without a map), `test_play` (`{"slot", "steps", "paused"}` of a running test play or `null`), `active_owner` (owner of the objects placed from the toolbar: slot 0-7 of a player or 8 neutral; `null` without a level), `placing` (`{"guid", "name", "rotation"}` while a type chosen in the place menu waits for its click on the map, rotation in degrees; `null` otherwise), `mode` (editor mode `objects` or `terrain`), `tool` (tool of the editor mode terrain: `raise_lower`, `smooth`, `flatten`, `texture` or `tint`), `brush` (`{"radius", "strength", "falloff"}` of the left panel, as in `brush_stroke`), `texture` (`TEX_GUID` of the ground texture chosen for the texture brush in the palette or with the pipette; `null` before one is chosen), `tint` (`COLOR_GUID` of the tint chosen for the tint brush in the palette or with the pipette; `null` = no tint, the tint brush then removes tints; `null` at the start), `pipette` (`true` while a click on the map takes the ground texture of a tile or the tint of the nearest grid point instead of painting), `stroke` (`{"tool", "points"}` of a brush stroke being dragged on the map: its `brush_stroke` tool and number of points; `null` otherwise), `walkability_overlay` (the overlay "walkability" is switched on, `editor_overlay`), `level_size` (`{"tiles": [x, z], "world": [x, z]}`: tiles of the map and its size in world units; `null` without a level) |
 | `document` | - | the document (above) |
 | `objects` | `ids`, `guid`, `area` (`[x0, z0, x1, z1]`, world coordinates, inclusive), `limit` - all optional | `{"total", "objects"}`: the objects found in file order (`total` before `limit`), per object `id`, `guid`, `type_name`, `position` `[x, y, z]`, `rotation_y` (radians), `owner` (slot 0-7, 8 neutral, `null`), `script_name` |
 | `players` | - | the players of the level in file order: `slot`, `name` (as stored, a text ID is not resolved), `nation`, `kind` (0 human, 1 AI, 2 passive AI), `resources` (`{"wood", "food", "gold"}`, `null` = no own entry), `start_position` (`[x, y, z]` or `null`) |
@@ -2590,8 +2605,8 @@ in the VFS), `modified`, `undo` and `redo` (the next command in its JSON form or
 | `tint_colors` | - | the colors of the project file for `set_tint_rect` and the tint brush, in the order of the palette of the editor (by GUID): `colors` with `guid` (`COLOR_GUID`), `name` and `rgb` (`COLOR_DIFFUSE` as `[r, g, b]`; the lit color of a tinted grid point is multiplied by it) (protocol 54) |
 
 **Check.** Errors are what the game would reject: the file set goes through the memory layer into the level loader,
-the rules and the start of the match a test play starts (`level_rejected`, `match_rejected`, with the cause), a slot
-taken by several players (`duplicate_slot`) and a slot without start position (`no_start_position`; a level with a
+the rules and the start of the match a test play starts (`level_rejected`, `match_rejected`, with the cause), a level
+without any player (`no_players`, as a new level starts), a slot taken by several players (`duplicate_slot`) and a slot without start position (`no_start_position`; a level with a
 level script and no start position at all needs none: it starts its players through placed objects and the script,
 as the campaign missions do). Warnings: an object outside the map (`outside_map`, the game does not create it), a type
 the game does not create (`unknown_type`, no entry in `property.ini`), the name of a deleted object that a script of
@@ -2668,6 +2683,7 @@ stdio server; manages at most one viewer. It finds the repo root through `NML_RE
 | `editor_start` | `level` or `own`, `args` (list, e.g. `--settings <file>`, `--language en`), `profile` | starts `target/<profile>/opennml-editor` `--control 127.0.0.1:0 --mute [--level <path> \| --own <name>] --window-mode windowed <args>` (no `--paused`: the editor has no clock) and connects; does not build (message with `cargo build --release -p opennml-editor`). End it with `viewer_stop`, its log with `viewer_log`; `viewer_state` answers with `editor_query` `editor` |
 | `editor_attach` | `port` | connects to a running editor (`--control`) |
 | `editor_open` | `level` or `own`, `discard` | `editor_open`; result: the document |
+| `editor_new_level` | `level` (object with `kind`), `discard` | `editor_new_level`, `level` passed through unchanged; result: the document |
 | `editor_query` | `query` (object with `kind`) | `editor_query`; the kinds `objects` and `palette` get `limit: 200` unless the agent gives a limit; other kinds pass through unchanged |
 | `editor_command` | `command` (object with `op`) | `editor_command`, passed through unchanged |
 | `editor_undo` / `editor_redo` | - | `editor_undo` / `editor_redo` |

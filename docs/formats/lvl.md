@@ -159,6 +159,12 @@ notation of their surroundings, which matters because the game reads values at f
   layout of the shipped files with the level `[RESOURCES]` as starting resources and empty configuration sections.
 - Removing a player removes the lines of its block.
 
+`LvlFile::new` writes a file without players for a new level in the layout of the shipped files: `LEVELFILE V1.08e`,
+`PROJECT_FILE`, the level `[RESOURCES]` with the given entries (`CONFIG_LABEL`, `CONFIG_ENABLE`, `CONFIG_VALUE`, tab
+after the key), and `[NEUTRAL]` with an empty `[CONFIGDATA]` (the neutral types then use the values of `default.dat`,
+as an empty entry would); CRLF, blank lines after `LEVELFILE`, `PROJECT_FILE` and `[RESOURCES]` as in the shipped
+files. Players are added as above.
+
 ## Validation
 
 A check script parses every `.lvl` and checks the schema including the order, that `PLAYER_COLOR` is 0...7 and

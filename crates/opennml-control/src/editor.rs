@@ -85,6 +85,13 @@ pub(crate) fn validate(command: &Command) -> Result<(), String> {
                 "query must be an object with the field kind, e.g. {\"kind\": \"document\"}".into(),
             ),
         },
+        Command::EditorNewLevel { level, .. } => match level.get("kind") {
+            Some(serde_json::Value::String(_)) => Ok(()),
+            _ => Err(
+                "level must be an object with the field kind, e.g. {\"kind\": \"empty\", \"size\": 128, ...}"
+                    .into(),
+            ),
+        },
         Command::EditorCommand { command } => match command.get("op") {
             Some(serde_json::Value::String(_)) => Ok(()),
             _ => Err("command must be an object with the field op, e.g. {\"op\": \"move_objects\", \
@@ -249,6 +256,17 @@ mod tests {
                 Command::EditorMode { mode },
             );
         }
+        round_trip(
+            json!({"id": 7, "cmd": "editor_new_level",
+                   "level": {"kind": "empty", "size": 128, "base_texture": 6, "height": 100.0,
+                             "water_level": -10.0},
+                   "discard": true}),
+            Command::EditorNewLevel {
+                level: json!({"kind": "empty", "size": 128, "base_texture": 6, "height": 100.0,
+                              "water_level": -10.0}),
+                discard: true,
+            },
+        );
         for walkability in [true, false] {
             round_trip(
                 json!({"id": 7, "cmd": "editor_overlay", "walkability": walkability}),
@@ -429,6 +447,10 @@ mod tests {
                 command: json!({"op": "delete_objects", "objects": [1]}),
             },
             Command::EditorSave { name: None },
+            Command::EditorNewLevel {
+                level: json!({"kind": "empty"}),
+                discard: false,
+            },
             Command::EditorUndo,
             Command::EditorClose,
         ];
@@ -459,6 +481,13 @@ mod tests {
                 discard: false
             })
             .contains("empty")
+        );
+        assert!(
+            error(Command::EditorNewLevel {
+                level: json!({"size": 128}),
+                discard: false
+            })
+            .contains("field kind")
         );
         assert!(
             error(Command::EditorQuery {

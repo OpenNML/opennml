@@ -329,3 +329,17 @@
 99966=Tönung setzen
 99967=Farbe %s steht nicht in der Projektdatei
 99968=Ein Gitterpunkt nimmt die Tönung ganz an: Stärke und Abfall wirken nicht.
+99980=Neues Level...
+99981=Neues Level
+99982=Leeres Level
+99983=Größe
+99984=%s × %s Kacheln
+99985=Grundtextur
+99986=Anfangshöhe
+99987=Anlegen
+99988=Neues Level, noch nicht gespeichert: Das erste Speichern fragt nach einem Namen.
+99989=Wähle eine Grundtextur.
+99990=Das Level konnte nicht angelegt werden: %s
+99991=Ein neues Level wird unter einem Namen als eigenes Level gespeichert.
+99992=Ein leeres Level: eine Bodentextur, eine Höhe, keine Spieler und Objekte. Licht, Nebel und Schatten wie in einem typischen Originallevel.
+99998=Das Level hat keine Spieler: Füge unter Spieler einen hinzu.
