@@ -17,6 +17,7 @@ pub const AVAILABLE: &[&str] = &[
     "screenshot",
     "quit",
     "editor_open",
+    "editor_new_level",
     "editor_query",
     "editor_command",
     "editor_undo",
@@ -86,6 +87,22 @@ pub fn execute(editor: &mut Editor, command: Command) -> Result<Reply, String> {
             editor.unsaved = None;
             summary(editor, vec![Action::Reload])
         }
+        Command::EditorNewLevel { level, discard } => {
+            let level: opennml_document::new_level::NewLevel = serde_json::from_value(level)
+                .map_err(|e| format!("new level not readable: {e}"))?;
+            if editor.doc.as_ref().is_some_and(Document::is_modified) && !discard {
+                return Err(
+                    "the open level has unsaved changes: save first (editor_save) or create with discard: true"
+                        .into(),
+                );
+            }
+            editor.new_level(&level)?;
+            editor.open_dialog = None;
+            editor.new_level_dialog = None;
+            editor.save_as = None;
+            editor.unsaved = None;
+            summary(editor, vec![Action::Reload])
+        }
         Command::EditorCommand { command } => {
             let command: opennml_document::Command = serde_json::from_value(command)
                 .map_err(|e| format!("document command not readable: {e}"))?;
@@ -142,10 +159,9 @@ pub fn execute(editor: &mut Editor, command: Command) -> Result<Reply, String> {
                 return Ok(closing(editor, actions));
             }
             match answer {
-                EditorAnswer::Cancel
-                    if editor.open_dialog.is_some() || editor.save_as.is_some() =>
-                {
+                EditorAnswer::Cancel if editor.dialog_open() => {
                     editor.open_dialog = None;
+                    editor.new_level_dialog = None;
                     editor.save_as = None;
                     Ok(closing(editor, Vec::new()))
                 }
@@ -282,7 +298,7 @@ mod tests {
 
         // An original level needs a name; saved under a new one it becomes an own level.
         let unnamed = err(&mut editor, json!({"id": 11, "cmd": "editor_save"}));
-        assert!(unnamed.contains("needs a new name"), "{unnamed}");
+        assert!(unnamed.contains("needs a name"), "{unnamed}");
         let saved = ok(
             &mut editor,
             json!({"id": 12, "cmd": "editor_save", "name": "Agent_River"}),

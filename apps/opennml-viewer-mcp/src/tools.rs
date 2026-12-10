@@ -18,9 +18,9 @@ use tokio::sync::Mutex;
 use crate::launch::{Profile, Program};
 use crate::session::Session;
 use crate::tools_editor::{
-    EditorCloseParams, EditorCommandParams, EditorModeParams, EditorOpenParams, EditorQueryParams,
-    EditorSaveParams, EditorScreenshotParams, EditorStartParams, EditorTestSetParams,
-    EditorTestStartParams, EditorTestStepParams,
+    EditorCloseParams, EditorCommandParams, EditorModeParams, EditorNewLevelParams,
+    EditorOpenParams, EditorQueryParams, EditorSaveParams, EditorScreenshotParams,
+    EditorStartParams, EditorTestSetParams, EditorTestStartParams, EditorTestStepParams,
 };
 use crate::tools_ki::{KiParams, SlotParam};
 use crate::tools_script::ScriptParams;
@@ -1143,6 +1143,18 @@ impl ViewerServer {
     }
 
     #[tool(
+        description = "Creates a new level in the editor without a file: level = {\"kind\": \"empty\", \"size\": 64/128/256 tiles, \"base_texture\": TEX_GUID of a ground texture (editor_query ground_textures), \"height\": start height of every grid point, \"water_level\"}. Light, fog, shadow and the other terrain values come from a typical original level; no players and objects (editor_query check names what is missing for playing). It has no name until editor_save with a name; then it is an own level. Refused while the open level has unsaved changes unless discard is true. Result: the document (origin {\"new\": true}) as JSON."
+    )]
+    async fn editor_new_level(
+        &self,
+        Parameters(p): Parameters<EditorNewLevelParams>,
+    ) -> Result<CallToolResult, McpError> {
+        let command = crate::tools_editor::new_level_command(&p);
+        let mut session = self.session.lock().await;
+        Ok(reply(crate::tools_editor::run(&mut session, command).await))
+    }
+
+    #[tool(
         description = "Queries the editor: query = {\"kind\": ...} with editor (surface: title, dialog, status, selection, camera_target = point the game camera looks at, active_owner = owner of placed objects 0-7 or 8 neutral, placing = type waiting to be placed or null), document (origin, modified, undo/redo, counts, files), objects (filters ids, guid, area [x0, z0, x1, z1], limit; default limit 200; total = number found), players (with resources and start_position), level_defaults (resources, season), palette (types to place: filters nation, category, name, entry object/start_position/ambient, limit; default limit 200), catalog (guid: properties of a type with kind, range or options and default), properties (id: properties of an object with default and value), check (the check of the working state: errors and warnings with kind, object or slot and message; errors block the test play) or ground_textures (the ground textures of the project: guid, name, group, bits). Further kinds pass through to the editor; an unknown kind is an error that lists the kinds the editor knows. Result as JSON."
     )]
     async fn editor_query(
@@ -1317,7 +1329,7 @@ impl ServerHandler for ViewerServer {
                 "Controls the opennml-viewer (No Man's Land) through its control channel: viewer_start, \
                  then viewer_time pause and viewer_input with step actions for bit-exact \
                  repeatable checks; viewer_state and viewer_screenshot for reading values. \
-                 The level editor: editor_start (or editor_attach), then editor_open, editor_query, \
+                 The level editor: editor_start (or editor_attach), then editor_open or editor_new_level, editor_query, \
                  editor_command, editor_undo, editor_redo, editor_save, editor_screenshot, editor_mode; test play with \
                  editor_test_start, editor_test_step, editor_test_report, editor_test_set, editor_test_end. \
                  Description: docs/viewer-control.md.",
@@ -2546,6 +2558,7 @@ mod tests {
             "editor_start",
             "editor_attach",
             "editor_open",
+            "editor_new_level",
             "editor_query",
             "editor_command",
             "editor_undo",

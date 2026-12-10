@@ -12,6 +12,7 @@ mod gizmo;
 mod ground_texture;
 mod hiding;
 mod level_view;
+mod new_level;
 mod outliner;
 mod outliner_menu;
 mod performance;

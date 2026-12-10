@@ -63,10 +63,12 @@ pub enum Action {
 }
 
 /// What waits for the answer to the warning about unsaved changes.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Pending {
     Quit,
     Open(Origin),
+    /// Make a new level ([`crate::new_level`]).
+    New(opennml_document::new_level::NewLevel),
 }
 
 /// The dialog "Open level".
@@ -95,6 +97,8 @@ pub struct Editor {
     pub level: Option<LevelView>,
     pub open_dialog: Option<OpenDialog>,
     pub save_as: Option<SaveAsDialog>,
+    /// The dialog "New level".
+    pub new_level_dialog: Option<crate::new_level::NewLevelDialog>,
     /// Warning about unsaved changes, with what follows after it.
     pub unsaved: Option<Pending>,
     /// Last message (saved, error).
@@ -158,6 +162,7 @@ impl Editor {
             level: None,
             open_dialog: None,
             save_as: None,
+            new_level_dialog: None,
             unsaved: None,
             status: None,
             free_camera: false,
@@ -190,19 +195,7 @@ impl Editor {
     pub fn open(&mut self, origin: &Origin) -> Result<(), String> {
         match Document::open(&self.vfs, origin) {
             Ok(doc) => {
-                self.doc = Some(doc);
-                self.prepare_level();
-                self.selection.clear();
-                self.hidden.clear();
-                self.players = PlayersPanel::default();
-                self.water_edit = None;
-                self.placing = None;
-                // The map is built anew.
-                self.stroke = None;
-                self.reset_active_owner();
-                self.test_slot = None;
-                self.status = None;
-                self.check.result = None;
+                self.take_document(doc);
                 Ok(())
             }
             Err(error) => {
@@ -211,6 +204,24 @@ impl Editor {
                 Err(cause)
             }
         }
+    }
+
+    /// Makes `doc` the document (opened or new): selection, hidden objects, panels, placing, stroke, test slot,
+    /// status and check start anew.
+    pub(crate) fn take_document(&mut self, doc: Document) {
+        self.doc = Some(doc);
+        self.prepare_level();
+        self.selection.clear();
+        self.hidden.clear();
+        self.players = PlayersPanel::default();
+        self.water_edit = None;
+        self.placing = None;
+        // The map is built anew.
+        self.stroke = None;
+        self.reset_active_owner();
+        self.test_slot = None;
+        self.status = None;
+        self.check.result = None;
     }
 
     /// Shows the dialog "Open level" with the levels of the installation and the user levels folder.
@@ -251,15 +262,19 @@ impl Editor {
                 Ok(()) => vec![Action::Reload],
                 Err(_) => Vec::new(),
             },
+            Pending::New(level) => match self.new_level(&level) {
+                Ok(()) => vec![Action::Reload],
+                Err(_) => Vec::new(),
+            },
         }
     }
 
-    /// Saves an own level under its name; an original level opens "Save level as".
+    /// Saves an own level under its name; an original or new level opens "Save level as".
     fn save(&mut self, then: Option<Pending>) -> Vec<Action> {
         let Some(doc) = &mut self.doc else {
             return Vec::new();
         };
-        if matches!(doc.origin(), Origin::Original(_)) {
+        if matches!(doc.origin(), Origin::Original(_) | Origin::New) {
             self.show_save_as(then);
             return Vec::new();
         }
@@ -495,16 +510,27 @@ impl Editor {
 
     /// Is a dialog open (the map takes no input then; opening one ends placing)?
     pub fn dialog_open(&self) -> bool {
-        self.open_dialog.is_some() || self.save_as.is_some() || self.unsaved.is_some()
+        self.open_dialog.is_some()
+            || self.save_as.is_some()
+            || self.unsaved.is_some()
+            || self.new_level_dialog.is_some()
     }
 
     /// Window title ([`window_title`]).
     pub fn title(&self) -> String {
+        let name = self.doc.as_ref().map(|doc| self.level_name(doc));
         window_title(
-            self.doc
-                .as_ref()
-                .map(|doc| (doc.base_name(), doc.is_modified())),
+            name.as_deref()
+                .zip(self.doc.as_ref().map(Document::is_modified)),
         )
+    }
+
+    /// Name of the level as the surface shows it: its base name, "New level" before a new level is saved.
+    pub fn level_name(&self, doc: &Document) -> String {
+        match doc.origin() {
+            Origin::New => self.texts.get(crate::new_level::ids::NEW_LEVEL),
+            _ => doc.base_name().to_string(),
+        }
     }
 
     /// Display name of a player: a leading text ID resolved with the texts of the installation.
@@ -541,6 +567,7 @@ impl Editor {
             self.no_level_hint(ui);
         }
         actions.extend(self.open_dialog_ui(ui.ctx()));
+        actions.extend(self.new_level_dialog_ui(ui.ctx()));
         actions.extend(self.save_as_ui(ui.ctx()));
         actions.extend(self.unsaved_ui(ui.ctx()));
         actions
@@ -549,7 +576,7 @@ impl Editor {
     /// Ctrl+O, Ctrl+S, Ctrl+Shift+S, F2, F5 (test play), F7 (check) (not while a dialog is open).
     fn shortcuts(&mut self, ctx: &egui::Context) -> Vec<Action> {
         use egui::{Key, KeyboardShortcut, Modifiers};
-        if self.open_dialog.is_some() || self.save_as.is_some() || self.unsaved.is_some() {
+        if self.dialog_open() {
             return Vec::new();
         }
         let save_as = KeyboardShortcut::new(Modifiers::COMMAND | Modifiers::SHIFT, Key::S);
@@ -665,6 +692,10 @@ impl Editor {
         egui::Panel::top("menu").show(ui, |ui| {
             egui::MenuBar::new().ui(ui, |ui| {
                 ui.menu_button(t.get(texts::FILE), |ui| {
+                    let new_level = t.get(crate::new_level::ids::NEW_LEVEL_MENU);
+                    if ui.button(new_level).clicked() {
+                        self.show_new_level_dialog();
+                    }
                     if ui.button(t.get(texts::OPEN_LEVEL_MENU)).clicked() {
                         self.show_open_dialog();
                     }
@@ -908,7 +939,9 @@ impl Editor {
         let origin = match doc.origin() {
             Origin::Original(path) => t.fill(texts::ORIGINAL_LEVEL, &[path]),
             Origin::Own(_) => t.get(texts::OWN_LEVEL),
+            Origin::New => t.get(crate::new_level::ids::NOT_SAVED_YET),
         };
+        let level_name = self.level_name(doc);
         egui::Panel::left("level")
             .default_size(300.0)
             .show(ui, |ui| {
@@ -916,7 +949,7 @@ impl Editor {
                     ui.heading(t.get(texts::LEVEL));
                     egui::Grid::new("level_info").num_columns(2).show(ui, |ui| {
                         ui.label(t.get(texts::NAME));
-                        ui.strong(doc.base_name());
+                        ui.strong(&level_name);
                         ui.end_row();
                     });
                     ui.label(origin);
@@ -1060,14 +1093,18 @@ impl Editor {
         };
         let t = self.texts;
         let check = doc.check_name(&self.vfs, &dialog.name);
-        let original = matches!(doc.origin(), Origin::Original(_));
+        let hint = match doc.origin() {
+            Origin::Original(_) => Some(texts::ORIGINAL_NEEDS_NAME),
+            Origin::New => Some(crate::new_level::ids::NEW_NEEDS_NAME),
+            Origin::Own(_) => None,
+        };
         let mut save = false;
         let mut close = false;
         let response = egui::Modal::new(egui::Id::new("save_as")).show(ctx, |ui| {
             ui.set_width(420.0);
             ui.heading(t.get(texts::SAVE_LEVEL_AS));
-            if original {
-                ui.label(t.get(texts::ORIGINAL_NEEDS_NAME));
+            if let Some(hint) = hint {
+                ui.label(t.get(hint));
             }
             ui.label(t.get(texts::OWN_LEVEL_NAME));
             let edit = ui.text_edit_singleline(&mut dialog.name);

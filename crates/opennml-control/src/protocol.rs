@@ -83,7 +83,7 @@ use crate::keys::check_key;
 /// 54 = editor terrain: document commands `set_height_rect`, `brush_stroke`, `set_water` and
 /// `set_steepness_limit`, `set_texture_rect` and the texture tool of `brush_stroke`; `editor_mode`, the editor
 /// `state` with `mode`, `tool`, `brush`, `stroke`, `level_size`, `texture` and `pipette`, and the editor query kind
-/// `ground_textures`.
+/// `ground_textures`; `editor_new_level` (an empty level).
 pub const PROTOCOL_VERSION: u32 = 54;
 
 /// Error message of the control channel when the viewer no longer accepts commands (event loop
@@ -817,6 +817,15 @@ pub enum Command {
         #[serde(default)]
         discard: bool,
     },
+    /// Level editor only: make a new level without a file, from `level`, an object with the field `kind`: `empty`
+    /// (`size` 64/128/256 tiles, `base_texture` TEX_GUID, `height`, `water_level`); read by the editor
+    /// (`docs/viewer-control.md`). It has no name until it is saved with a name. With unsaved changes the editor
+    /// refuses unless `discard` is set.
+    EditorNewLevel {
+        level: serde_json::Value,
+        #[serde(default)]
+        discard: bool,
+    },
     /// Level editor only: a query of the editor or its document, an object with the field `kind`
     /// (`{"kind": "objects", "ids": [3]}`); read by the editor, the kinds are in `docs/viewer-control.md`.
     EditorQuery {
@@ -1205,6 +1214,7 @@ impl Command {
             }
             Self::KiState { .. } | Self::KiCommand { .. } => validate_ki(self),
             Self::EditorOpen { .. }
+            | Self::EditorNewLevel { .. }
             | Self::EditorQuery { .. }
             | Self::EditorCommand { .. }
             | Self::EditorSave { .. }
@@ -3023,7 +3033,7 @@ mod tests {
         // 49 = sound driver; 50 = host migration; 51 = game data check; 52 = level editor (`editor_*`);
         // 53 = editor surface (`duplicate_objects`, `rotate_objects` with `position`, editor state);
         // 54 = editor terrain (`set_height_rect`, `brush_stroke`, `set_water`,
-        // `set_steepness_limit`, `set_texture_rect`, `editor_mode`, ground textures).
+        // `set_steepness_limit`, `set_texture_rect`, `editor_mode`, ground textures, `editor_new_level`).
         assert_eq!(PROTOCOL_VERSION, 54);
     }
 
