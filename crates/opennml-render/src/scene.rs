@@ -27,6 +27,7 @@ use crate::effects::{EffectPass, EffectPipelines};
 use crate::markers::{GroundMarker, MarkerGpu, MarkerStats, WorldDecal};
 use crate::marks::{GroundMarkGpu, GroundMarkStats};
 use crate::objects::{Cut, Instance, InstanceLook, MeshFilter, ModelLibrary, ObjectRenderer};
+use crate::overlay::TileOverlayGpu;
 use crate::pick::{PickDistances, PickFlags, PickPart, PickRay, has_hitbox, pick_object};
 use crate::shadows::{EntryShadow, MemoryDecal, ShadowGpu, ShadowStats};
 use crate::shared::{DEPTH_FORMAT, FrameUniforms, Shared};
@@ -399,6 +400,8 @@ pub struct SceneRenderer {
     shadows: ShadowGpu,
     /// Ground markers (selection, target marker, object under the mouse).
     markers: MarkerGpu,
+    /// Tile overlay of the level editor (walkability), drawn after the water.
+    overlay: TileOverlayGpu,
     /// Ground marks of layer 4 (footprints, craters, wheel tracks).
     ground_marks: GroundMarkGpu,
     effect_pipelines: EffectPipelines,
@@ -502,6 +505,7 @@ impl SceneRenderer {
             library: ModelLibrary::new(white.clone()),
             shadows: ShadowGpu::new(device, &shared, color_format),
             markers: MarkerGpu::new(device, &shared, color_format),
+            overlay: TileOverlayGpu::new(device, &shared, color_format),
             ground_marks: GroundMarkGpu::new(device, &shared, color_format),
             shared,
             terrain: Some(terrain),
@@ -559,6 +563,7 @@ impl SceneRenderer {
             library: ModelLibrary::new(white.clone()),
             shadows: ShadowGpu::new(device, &shared, color_format),
             markers: MarkerGpu::new(device, &shared, color_format),
+            overlay: TileOverlayGpu::new(device, &shared, color_format),
             ground_marks: GroundMarkGpu::new(device, &shared, color_format),
             shared,
             terrain: None,
@@ -638,6 +643,9 @@ impl SceneRenderer {
                 water.update_colors(queue, terrain, Some(fog));
             }
             self.water_use_texture = params.water_use_texture;
+        }
+        if change.heights.is_some() || change.water_params {
+            self.overlay.terrain_changed(device, queue, terrain);
         }
     }
 
@@ -848,6 +856,19 @@ impl SceneRenderer {
     ) {
         self.markers
             .prepare_world(device, queue, &self.shared, vfs, terrain, decals);
+    }
+
+    /// Tile overlay of the level editor on `terrain` (the terrain of the map): one RGBA color per tile in file order,
+    /// alpha 0 = no quad; empty = no overlay ([`crate::overlay`]). Kept until set again; follows terrain changes
+    /// ([`SceneRenderer::update_terrain`]). Builds its quads only when the colors change.
+    pub fn set_tile_overlay(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        terrain: &Terrain,
+        colors: &[[u8; 4]],
+    ) {
+        self.overlay.set(device, queue, terrain, colors);
     }
 
     /// Number of decals without an object of the last [`SceneRenderer::set_world_decals`].
@@ -1357,6 +1378,8 @@ impl SceneRenderer {
         if let Some(water) = &self.water {
             water.draw(&mut pass, &self.shared, self.water_detail);
         }
+        // The editor's tile overlay lies on the terrain or the water level: after the water, so it shows over it.
+        self.overlay.draw(&mut pass, &self.shared);
         // Step 12 (`RenderObjects(0x88)`, re/renderer): silhouettes of foreign camouflaged units
         // (bit `0x80`) after the water, before the own effects of the objects and layer 1. In the
         // original, silhouette and effects follow per object; a foreign camouflaged unit has no effects.

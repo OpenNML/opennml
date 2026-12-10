@@ -3,9 +3,9 @@
 //!
 //! The state lives in the [`Editor`] without egui: whether the overlay is shown, and the walkability of the
 //! document's tiles, computed anew after every change of the document's terrain ([`classifies_anew`]: command, undo,
-//! redo) and on opening a level. The map view
-//! draws it in the editor mode terrain; while it previews a brush stroke or a water value it classifies the terrain
-//! it shows instead (`MapPane::draw_walkability`).
+//! redo) and on opening a level. The map view shows it in the editor mode terrain through the renderer, on the
+//! terrain with the depth test (hills and objects in front cover it); while it previews a brush stroke or a water
+//! value it classifies the terrain it shows instead (`MapPane::update_walkability`).
 
 use opennml_document::terrain_query::{Walkability, WalkabilityMap};
 use opennml_world::terrain::TerrainChange;
@@ -67,16 +67,15 @@ fn name(walkability: Walkability) -> i32 {
     }
 }
 
-/// Color of a class on the map (half transparent).
-pub fn color(walkability: Walkability) -> egui::Color32 {
-    let [r, g, b, a] = match walkability {
+/// Color of a class on the map (RGBA, half transparent).
+pub fn color(walkability: Walkability) -> [u8; 4] {
+    match walkability {
         Walkability::Walkable => [70, 200, 70, 60],
         Walkability::Steep => [230, 70, 40, 120],
         Walkability::ShallowWater => [90, 210, 240, 100],
         Walkability::DeepWater => [30, 60, 210, 120],
         Walkability::NotBuildable => [240, 200, 40, 110],
-    };
-    egui::Color32::from_rgba_unmultiplied(r, g, b, a)
+    }
 }
 
 /// The part of the left panel in the editor mode terrain: the switch of the overlay and its legend. `true` if the
@@ -91,8 +90,9 @@ pub(crate) fn section(ui: &mut egui::Ui, t: Texts, shown: &mut bool) -> bool {
             for walkability in Walkability::ALL {
                 let (rect, _) =
                     ui.allocate_exact_size(egui::vec2(12.0, 12.0), egui::Sense::hover());
-                let opaque = color(walkability).to_opaque();
-                ui.painter().rect_filled(rect, 2.0, opaque);
+                let [r, g, b, _] = color(walkability);
+                ui.painter()
+                    .rect_filled(rect, 2.0, egui::Color32::from_rgb(r, g, b));
                 ui.label(t.get(name(walkability)));
             }
         });
