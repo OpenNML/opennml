@@ -27,11 +27,12 @@ pub mod ids {
 }
 
 /// Edge of a preview image in the palette (points).
-const PREVIEW_SIZE: f32 = 40.0;
+const PREVIEW_SIZE: f32 = 32.0;
 /// Edge of the image a preview is scaled to (pixels).
 const PREVIEW_PIXELS: u32 = 64;
-/// Most height of the palette (points, five rows of previews); more previews scroll.
-const PALETTE_HEIGHT: f32 = 230.0;
+/// Most height of the palette (points): the 41 textures of the shipped project fit in a panel 300 points wide; in a
+/// narrower one the previews scroll.
+const PALETTE_HEIGHT: f32 = 260.0;
 
 /// `TEX_MAP_COLOR` (128, 128, 128) of the textures that are no ground textures: the project gives it to the grids
 /// (`raster*.tga`), the grey area (`50grey.tga`) and the two water surfaces of the Caribbean water, which no map
@@ -237,8 +238,8 @@ mod tests {
         assert!(wrong.contains("999999"), "{wrong}");
     }
 
-    /// The palette of the 48 textures of the project stays within a bounded height in a panel 300 points wide (it
-    /// scrolls), so the controls below it stay in sight.
+    /// The palette of the project stays within a bounded height also in a narrow panel (200 points; it scrolls), so
+    /// the controls below it stay in sight.
     #[test]
     fn the_palette_stays_within_a_bounded_height() {
         let dir = tempfile::tempdir().unwrap();
@@ -253,7 +254,7 @@ mod tests {
             let input = egui::RawInput {
                 screen_rect: Some(egui::Rect::from_min_size(
                     egui::Pos2::ZERO,
-                    egui::vec2(300.0, 1000.0),
+                    egui::vec2(200.0, 1000.0),
                 )),
                 ..Default::default()
             };
@@ -267,7 +268,8 @@ mod tests {
             });
             output.textures_delta.clear();
         }
-        assert!(height <= 260.0, "{height}");
+        // The palette and the line "Chosen" above it.
+        assert!(height <= 290.0, "{height}");
     }
 
     /// The palette shows the textures with a color of their own on the minimap, sorted by name; those the project
