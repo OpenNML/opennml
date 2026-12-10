@@ -345,7 +345,8 @@ impl Document {
             | Command::SetSeason { .. }
             | Command::SetWater(_)
             | Command::SetSteepnessLimit { .. }
-            | Command::SetHeightRect { .. } => unreachable!("applied above: {command:?}"),
+            | Command::SetHeightRect { .. }
+            | Command::BrushStroke { .. } => unreachable!("applied above: {command:?}"),
             Command::SetObjectProperty {
                 property, value, ..
             } => Ok(Undo::Blocks(self.set_property(&indices, *property, value)?)),

@@ -269,6 +269,9 @@
 99827=unbekannter Spielertyp %s
 99840=Geländehöhe setzen
 99841=das Rechteck %s liegt nicht in der Karte (0-%s x 0-%s, x0 <= x1, z0 <= z1)
+99850=Pinselstrich
+99851=der Pinsel braucht einen Radius über 0 und höchstens %s Kacheln, eine Stärke über 0 und höchstens 1 und einen Abfall von 0 bis 1
+99852=der Strich braucht mehr als %s Stempel: kürzer oder mit größerem Pinsel ziehen
 99870=Wasser
 99871=Wasserspiegel
 99872=Tiefe

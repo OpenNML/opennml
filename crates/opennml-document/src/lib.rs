@@ -9,6 +9,7 @@
 //! `.ldg` and the level script `.abl`, plus the dialog scripts the level script starts (action 39,
 //! `<folder>/<name>.abl`).
 
+pub mod brush;
 pub mod catalog;
 pub mod check;
 pub mod command;
