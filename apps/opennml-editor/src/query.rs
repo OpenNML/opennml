@@ -73,6 +73,9 @@ pub enum Query {
     /// The ground textures of the project file (for `set_texture_rect` and the texture brush) in the order of the
     /// palette: by group (`TEX_GROUP_ID`), in a group by name; with `TEX_BITS`.
     GroundTextures,
+    /// The colors of the project file (for `set_tint_rect` and the tint brush) in the order of the palette (by
+    /// `COLOR_GUID`), with their `COLOR_DIFFUSE` as RGB.
+    TintColors,
 }
 
 /// An object as the queries give it: the document's view plus the name of its type.
@@ -215,6 +218,14 @@ pub fn answer(editor: &Editor, query: Value) -> Result<Value, String> {
                 .collect();
             json!({"textures": rows})
         }
+        Query::TintColors => {
+            let rows: Vec<Value> = doc()?
+                .project_colors()
+                .values()
+                .map(|c| json!({"guid": c.guid, "name": c.name, "rgb": c.rgb()}))
+                .collect();
+            json!({"colors": rows})
+        }
     };
     Ok(value)
 }
@@ -306,6 +317,7 @@ pub fn editor_state(editor: &Editor) -> Value {
         "tool": editor.terrain_tools.tool,
         "brush": editor.terrain_tools.brush,
         "texture": editor.terrain_tools.texture,
+        "tint": editor.terrain_tools.tint,
         "pipette": editor.terrain_tools.pipette,
         "stroke": editor.stroke.as_ref().map(|s| json!({
             "tool": s.tool(),

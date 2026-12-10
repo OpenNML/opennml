@@ -870,6 +870,43 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn set_tints_gives_the_terrain_of_the_edited_heightmap() {
+        let before = sloped_heightmap();
+        let mut terrain = sloped_terrain(&before);
+        let mut edited = before.clone();
+        // Color 9 of the project is red; (2, 1) loses its tint, (0, 0) gets it, (3, 3) stays untinted.
+        edited.points[5 + 2].color_guid = None;
+        edited.points[0].color_guid = Some(9);
+        let change = terrain.set_tints([(2, 1, None), (0, 0, Some([255, 0, 0])), (3, 3, None)]);
+        let expected = sloped_terrain(&edited);
+        assert_eq!(terrain.vertices, expected.vertices);
+        assert_eq!(
+            change,
+            TerrainChange {
+                tints: Some(GridRect::new(0, 0, 2, 1)),
+                ..TerrainChange::default()
+            }
+        );
+        // Only the lit color of the tinted points changes (no ring); the water takes the lit colors too.
+        assert_eq!(change.vertices(&terrain), Some(GridRect::new(0, 0, 2, 1)));
+        assert!(change.water());
+        assert!(terrain.set_tints([(0, 0, Some([255, 0, 0]))]).is_empty());
+
+        // A view with its own light takes the tints over.
+        let mut view = sloped_terrain(&before);
+        let night = LightBlock {
+            position: [0.0, 1.0, 0.0],
+            color: [82, 90, 93],
+            intensity: 15,
+        };
+        view.set_light(&night);
+        view.apply_change(&terrain, &change);
+        let mut expected = terrain.clone();
+        expected.set_light(&night);
+        assert_eq!(view.vertices, expected.vertices);
+    }
+
+    #[test]
     fn heights_that_stay_are_no_change() {
         let heightmap = sloped_heightmap();
         let mut terrain = sloped_terrain(&heightmap);

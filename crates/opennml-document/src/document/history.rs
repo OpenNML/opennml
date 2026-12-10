@@ -62,6 +62,8 @@ pub(super) enum Undo {
     Water(super::water::WaterUndo),
     /// Ground textures of tiles ([`super::texture`]).
     Textures(super::texture::TextureUndo),
+    /// Tints of grid points ([`super::tint`]).
+    Tints(super::tint::TintUndo),
 }
 
 impl Undo {
@@ -74,7 +76,8 @@ impl Undo {
             | Self::Players(_)
             | Self::Terrain(_)
             | Self::Water(_)
-            | Self::Textures(_) => Vec::new(),
+            | Self::Textures(_)
+            | Self::Tints(_) => Vec::new(),
         }
     }
 }
@@ -296,6 +299,9 @@ impl Document {
         if let Some(result) = self.apply_textures(command) {
             return result;
         }
+        if let Some(result) = self.apply_tints(command) {
+            return result;
+        }
         if let Some(result) = self.apply_terrain(command) {
             return result;
         }
@@ -364,6 +370,7 @@ impl Document {
             | Command::SetSteepnessLimit { .. }
             | Command::SetHeightRect { .. }
             | Command::SetTextureRect { .. }
+            | Command::SetTintRect { .. }
             | Command::BrushStroke { .. } => unreachable!("applied above: {command:?}"),
             Command::SetObjectProperty {
                 property, value, ..
@@ -400,6 +407,7 @@ impl Document {
             Undo::Terrain(undo) => self.revert_terrain(undo),
             Undo::Water(undo) => self.revert_water(undo),
             Undo::Textures(undo) => self.revert_textures(undo),
+            Undo::Tints(undo) => self.revert_tints(undo),
         }
     }
 }

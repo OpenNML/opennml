@@ -113,12 +113,6 @@ impl Document {
         self.terrain.params.path_normal
     }
 
-    /// Tint of grid point `(x, z)`: its `COLOR_GUID`, `None` without one.
-    fn tint(&self, x: usize, z: usize) -> Option<u32> {
-        let guid = self.hlm.record(x, z).color_guid;
-        (guid != u32::MAX).then_some(guid)
-    }
-
     /// `rect` as tile ranges if it lies on the map with `x0 <= x1`, `z0 <= z1` and at most `max` tiles.
     fn check_rect(&self, rect: [u32; 4], max: u32) -> Result<[usize; 4], QueryError> {
         let (dim_x, dim_z) = (self.terrain.dim_x() as u32, self.terrain.dim_z() as u32);
