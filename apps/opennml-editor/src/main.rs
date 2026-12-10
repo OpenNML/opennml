@@ -25,6 +25,7 @@ mod test_play;
 mod testkit;
 mod texts;
 mod view;
+mod water;
 
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};

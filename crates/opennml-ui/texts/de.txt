@@ -269,3 +269,19 @@
 99827=unbekannter Spielertyp %s
 99840=Geländehöhe setzen
 99841=das Rechteck %s liegt nicht in der Karte (0-%s x 0-%s, x0 <= x1, z0 <= z1)
+99870=Wasser
+99871=Wasserspiegel
+99872=Tiefe
+99873=Minimales Alpha
+99874=Maximales Alpha
+99875=Wassertextur
+99876=Textur
+99877=Brechungstextur
+99878=Kachelung der Textur
+99879=Steilheitsgrenze
+99880=Steilheitsgrenze: Eine Kachel, deren Fläche höchstens so weit nach oben zeigt (0 bis 1), ist steil.
+99881=Wasserspiegel: die eine Höhe, bis zu der das Level unter Wasser steht; Objekte, die auf dem Wasser stehen, gehen mit.
+99882=Wasser setzen
+99883=Steilheitsgrenze setzen
+99884=%s nimmt den Wert %s nicht an (erlaubt: %s)
+99885=Textur %s steht nicht in der Projektdatei

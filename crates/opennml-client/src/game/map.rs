@@ -1358,6 +1358,19 @@ impl MapView {
         self.terrain_changed(device, queue, change);
     }
 
+    /// Loads the ground textures `guids` of the level's project that the renderer does not have yet (e.g. water
+    /// textures chosen in the editor, before [`MapView::apply_terrain_change`] or a preview with them).
+    pub fn load_ground_textures(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        vfs: &Vfs,
+        guids: &[u32],
+    ) {
+        self.renderer
+            .load_ground_textures(device, queue, vfs, &self.scene.project, guids);
+    }
+
     /// After `scene.terrain` changed by `change` (e.g. the editor patched it for a preview with
     /// [`Terrain::set_heights`]): the quadtree of the terrain is built anew, the renderer rewrites the affected
     /// blocks and builds the water anew ([`SceneRenderer::update_terrain`]). Camera, light and weather stay; object

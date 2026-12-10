@@ -4,6 +4,9 @@
 //! [`Document::take_terrain_change`]. Undo keeps the `[TERRAIN]` block and the blocks of the objects that went along
 //! with the water, so it is byte-identical.
 
+use std::collections::BTreeMap;
+
+use opennml_formats::prj::ProjectTexture;
 use opennml_formats::wld::{ObjectBlock, TerrainBlock, TerrainParams};
 
 use super::Document;
@@ -27,6 +30,11 @@ pub(in crate::document) struct WaterUndo {
 }
 
 impl Document {
+    /// The textures of the project file of the level by `TEX_GUID` (for the water textures and the ground textures).
+    pub fn project_textures(&self) -> &BTreeMap<u32, ProjectTexture> {
+        &self.project.textures
+    }
+
     /// Carries out a water or steepness limit command; `None` for other commands. Checks everything before changing
     /// anything.
     pub(super) fn apply_water(&mut self, command: &Command) -> Option<Result<Undo, CommandError>> {

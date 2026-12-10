@@ -9,6 +9,7 @@ use anyhow::Result;
 use glam::{Affine3A, Vec2, Vec3};
 use opennml_client::game::options::{AspectSetting, Controls, ViewOptions, WeatherSetting};
 use opennml_document::{Command, Document, ObjectId};
+use opennml_formats::wld::TerrainParams;
 use opennml_rda::Vfs;
 use opennml_render::scene::ViewParams;
 use opennml_view::camera::{
@@ -143,10 +144,31 @@ impl MapPane {
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
+        vfs: &Vfs,
         source: &Terrain,
         change: &TerrainChange,
     ) {
+        if change.water_params {
+            let params = &source.params;
+            let textures = [params.water_base_texture, params.water_refraction_texture];
+            self.map.load_ground_textures(device, queue, vfs, &textures);
+        }
         self.map.apply_terrain_change(device, queue, source, change);
+    }
+
+    /// Shows the water values and the steepness limit of `params` as a preview (a field of the level panel is being
+    /// edited); the next [`MapPane::refresh_terrain`] takes the values of the document again.
+    pub fn preview_water(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        vfs: &Vfs,
+        params: &TerrainParams,
+    ) {
+        let textures = [params.water_base_texture, params.water_refraction_texture];
+        self.map.load_ground_textures(device, queue, vfs, &textures);
+        let change = self.map.scene.terrain.set_water_and_steepness(params);
+        self.map.terrain_changed(device, queue, &change);
     }
 
     fn params(&self, size: (u32, u32)) -> ViewParams {
