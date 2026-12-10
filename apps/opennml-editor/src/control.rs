@@ -318,6 +318,7 @@ mod tests {
             vec![
                 Action::TerrainChanged(TerrainChange {
                     heights: Some(rect),
+                    ..TerrainChange::default()
                 }),
                 Action::ObjectsChanged,
             ]

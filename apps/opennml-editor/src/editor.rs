@@ -7,6 +7,7 @@ use std::collections::BTreeSet;
 use opennml_control::EditorMode;
 use opennml_document::user_levels::own_levels;
 use opennml_document::{Command, Document, ObjectId, Origin};
+use opennml_formats::wld::TerrainParams;
 use opennml_rda::Vfs;
 use opennml_world::level::level_paths;
 use opennml_world::terrain::TerrainChange;
@@ -53,6 +54,10 @@ pub enum Action {
     StartTestPlay(Option<u8>),
     /// Pause, speed, fog, slot or end of the running test play.
     TestPlay(TestAction),
+    /// Show the map with the water values and the steepness limit of these parameters, a preview while a field of
+    /// the level panel is edited ([`crate::water`]); the document stays. A later [`Action::TerrainChanged`] of the
+    /// command takes the values from the document.
+    PreviewWater(TerrainParams),
     /// End the program.
     Quit,
 }
@@ -111,6 +116,8 @@ pub struct Editor {
     pub details_panel: crate::details::DetailsPanel,
     /// Panel of the players, start positions and level defaults.
     pub players: PlayersPanel,
+    /// The number field of the water or the steepness limit being edited ([`crate::water`]).
+    pub water_edit: Option<crate::water::WaterEdit>,
     /// Player names as text IDs resolved (`29081 RED`): the texts of the installation.
     game_texts: Option<opennml_ui::assets::Texts>,
     /// What the editor works on: objects (placing, selecting, moving) or the terrain (brushes).
@@ -159,6 +166,7 @@ impl Editor {
             outliner: Default::default(),
             details_panel: Default::default(),
             players: PlayersPanel::default(),
+            water_edit: None,
             game_texts,
             mode: EditorMode::default(),
             terrain_tools: Default::default(),
@@ -184,6 +192,7 @@ impl Editor {
                 self.selection.clear();
                 self.hidden.clear();
                 self.players = PlayersPanel::default();
+                self.water_edit = None;
                 self.placing = None;
                 // The map is built anew.
                 self.stroke = None;
@@ -885,6 +894,13 @@ impl Editor {
         };
         let t = self.texts;
         let mut player_command = None;
+        let mut water_input = None;
+        let water_edit = self.water_edit;
+        let textures: Vec<(u32, String)> = doc
+            .project_textures()
+            .values()
+            .map(|texture| (texture.guid, texture.name.clone()))
+            .collect();
         let placing_start = self.players.placing_start;
         let origin = match doc.origin() {
             Origin::Original(path) => t.fill(texts::ORIGINAL_LEVEL, &[path]),
@@ -916,6 +932,9 @@ impl Editor {
                         }
                     }
                     ui.separator();
+                    water_input =
+                        crate::water::section(ui, t, &doc.terrain().params, &textures, water_edit);
+                    ui.separator();
                     ui.heading(t.get(texts::FILES));
                     egui::Grid::new("files").striped(true).show(ui, |ui| {
                         for file in level.files() {
@@ -934,10 +953,17 @@ impl Editor {
         if self.players.placing_start.is_some() && self.players.placing_start != placing_start {
             self.cancel_placing();
         }
-        match player_command {
+        let mut actions = match player_command {
             Some(command) => self.execute(command),
             None => Vec::new(),
-        }
+        };
+        actions.extend(match water_input {
+            Some(crate::water::WaterInput::Edit(field, value)) => self.edit_water(field, value),
+            Some(crate::water::WaterInput::Finish) => self.finish_water_edit(),
+            Some(crate::water::WaterInput::Execute(command)) => self.execute(command),
+            None => Vec::new(),
+        });
+        actions
     }
 
     fn no_level_hint(&self, ui: &mut egui::Ui) {

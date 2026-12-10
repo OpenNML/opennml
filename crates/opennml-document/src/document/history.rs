@@ -58,6 +58,8 @@ pub(super) enum Undo {
     Players(super::players::PlayersUndo),
     /// Commands on the terrain ([`super::terrain`]).
     Terrain(super::terrain::TerrainUndo),
+    /// Water and steepness limit ([`super::water`]).
+    Water(super::water::WaterUndo),
 }
 
 impl Undo {
@@ -65,7 +67,11 @@ impl Undo {
     fn created(&self) -> Vec<ObjectId> {
         match self {
             Self::Created(ids) => ids.clone(),
-            Self::Blocks(_) | Self::Removed(_) | Self::Players(_) | Self::Terrain(_) => Vec::new(),
+            Self::Blocks(_)
+            | Self::Removed(_)
+            | Self::Players(_)
+            | Self::Terrain(_)
+            | Self::Water(_) => Vec::new(),
         }
     }
 }
@@ -287,6 +293,9 @@ impl Document {
         if let Some(result) = self.apply_terrain(command) {
             return result;
         }
+        if let Some(result) = self.apply_water(command) {
+            return result;
+        }
         let indices = self.indices(&command.object_ids())?;
         match command {
             Command::MoveObjects { objects } => {
@@ -345,6 +354,8 @@ impl Document {
             | Command::SetStartResource { .. }
             | Command::SetLevelResource { .. }
             | Command::SetSeason { .. }
+            | Command::SetWater(_)
+            | Command::SetSteepnessLimit { .. }
             | Command::SetHeightRect { .. }
             | Command::BrushStroke { .. } => unreachable!("applied above: {command:?}"),
             Command::SetObjectProperty {
@@ -380,6 +391,7 @@ impl Document {
             }
             Undo::Players(undo) => self.revert_players(undo),
             Undo::Terrain(undo) => self.revert_terrain(undo),
+            Undo::Water(undo) => self.revert_water(undo),
         }
     }
 }

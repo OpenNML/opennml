@@ -219,6 +219,11 @@ mod tests {
             20,
             "editor: terrain, brush strokes and the editor mode terrain"
         );
+        assert_eq!(
+            in_range(99_870..99_890),
+            16,
+            "editor: water and steepness limit"
+        );
         assert_eq!(en.len(), de.len());
         for (&(id, de), &(en_id, en)) in de.iter().zip(en) {
             assert_eq!(id, en_id, "same order");

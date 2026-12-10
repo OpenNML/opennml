@@ -9,6 +9,7 @@ use std::sync::Arc;
 
 use glam::{Affine3A, Mat4, Vec3};
 use opennml_effects::output::{DrawCommand, EffectFrame, ModelDraw};
+use opennml_formats::prj::Project;
 use opennml_formats::wld::ObjectLight;
 use opennml_rda::Vfs;
 use opennml_world::anim::{Playback, Pose, idle_animation};
@@ -617,6 +618,34 @@ impl SceneRenderer {
                 water.update_colors(queue, terrain, Some(fog));
             }
             self.water_use_texture = params.water_use_texture;
+        }
+    }
+
+    /// Loads the ground textures `guids` (`TEX_GUID` of `project`) that are not loaded yet, e.g. water textures the
+    /// level editor chose ([`SceneRenderer::update_terrain`] takes the water textures from them). Unknown GUIDs and
+    /// files that cannot be read are skipped (logged).
+    pub fn load_ground_textures(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        vfs: &Vfs,
+        project: &Project,
+        guids: &[u32],
+    ) {
+        for guid in guids {
+            if self.ground.contains_key(guid) {
+                continue;
+            }
+            let Some(texture) = project.textures.get(guid) else {
+                continue;
+            };
+            match load_texture(vfs, &texture.file) {
+                Ok(image) => {
+                    let gpu = upload_rgba(device, queue, &image, true, "Ground texture");
+                    self.ground.insert(*guid, gpu);
+                }
+                Err(e) => log::warn!("Ground texture {guid}: {e:#}"),
+            }
         }
     }
 

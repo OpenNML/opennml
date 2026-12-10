@@ -111,7 +111,13 @@ impl Stage<'_> {
                 }
                 Action::TerrainChanged(change) => {
                     if let (Some(pane), Some(doc)) = (self.pane.as_mut(), editor.doc.as_ref()) {
-                        pane.refresh_terrain(self.device, self.queue, doc.terrain(), &change);
+                        let vfs = &editor.vfs;
+                        pane.refresh_terrain(self.device, self.queue, vfs, doc.terrain(), &change);
+                    }
+                }
+                Action::PreviewWater(params) => {
+                    if let Some(pane) = self.pane.as_mut() {
+                        pane.preview_water(self.device, self.queue, &editor.vfs, &params);
                     }
                 }
                 Action::PreviewStroke(preview) => {

@@ -861,6 +861,7 @@ pub(crate) mod tests {
             change,
             TerrainChange {
                 heights: Some(GridRect::new(1, 1, 2, 2)),
+                ..TerrainChange::default()
             }
         );
         // Normals and light of the ring around the edited points change too; the water follows the heights.
@@ -902,6 +903,81 @@ pub(crate) mod tests {
         let mut expected = source.clone();
         expected.set_light(&night);
         assert_eq!(view.vertices, expected.vertices);
+    }
+
+    #[test]
+    fn water_values_and_the_steepness_limit_give_the_terrain_of_the_edited_params() {
+        let heightmap = sloped_heightmap();
+        let mut terrain = sloped_terrain(&heightmap);
+        let before = terrain.params.clone();
+        let params = TerrainParams {
+            water_level: 40.0,
+            water_max_depth: 200,
+            water_min_alpha: 30,
+            water_max_alpha: 220,
+            water_use_texture: true,
+            water_base_texture: 7,
+            water_refraction_texture: 8,
+            water_texture_tiling: 3,
+            path_normal: 0.6,
+            // Not a water value: stays.
+            light_intensity: 99,
+            ..before.clone()
+        };
+        let change = terrain.set_water_and_steepness(&params);
+        assert_eq!(
+            change,
+            TerrainChange {
+                water_params: true,
+                steepness: true,
+                ..TerrainChange::default()
+            }
+        );
+        assert!(change.water() && !change.is_empty());
+        assert_eq!(change.vertices(&terrain), None, "heights and normals stay");
+        let first = change;
+        let (_, project) = test_terrain(4, |_, _| 1);
+        let tiles = TextureMap {
+            dim_x: 4,
+            dim_z: 4,
+            guids: vec![1; 16],
+        };
+        let expected_params = TerrainParams {
+            light_intensity: before.light_intensity,
+            ..params.clone()
+        };
+        let expected = Terrain::new(&expected_params, &heightmap, &tiles, &project).unwrap();
+        assert_eq!(terrain.params, expected.params);
+        assert_eq!(terrain.vertices, expected.vertices);
+
+        // The same values again: no change. Only the steepness limit: the water stays.
+        assert!(terrain.set_water_and_steepness(&params).is_empty());
+        let steeper = TerrainParams {
+            path_normal: 0.9,
+            ..params.clone()
+        };
+        let change = terrain.set_water_and_steepness(&steeper);
+        assert!(change.steepness && !change.water_params && !change.water());
+
+        // Another terrain of the level takes the values over, with its own light.
+        let mut view = sloped_terrain(&heightmap);
+        view.set_light(&LightBlock {
+            position: [0.0, 1.0, 0.0],
+            color: [82, 90, 93],
+            intensity: 15,
+        });
+        let mut total = first;
+        total.merge(&change);
+        total.merge(&terrain.set_water_and_steepness(&params));
+        view.apply_change(&terrain, &total);
+        assert_eq!(
+            (view.params.water_level, view.params.path_normal),
+            (40.0, 0.6)
+        );
+        assert_eq!(view.params.water_base_texture, 7);
+        assert_eq!(view.params.light_intensity, 15);
+        let alphas = |t: &Terrain| t.vertices.iter().map(|v| v.water_alpha).collect::<Vec<_>>();
+        assert_eq!(alphas(&view), alphas(&expected));
     }
 
     #[test]

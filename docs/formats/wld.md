@@ -162,6 +162,9 @@ addressed by its index in file order (the order of `World::objects`). Edits keep
   sets `CONFIG_ENABLE FALSE`, like the entries the original editor writes for unset properties. Since the switch
   `CONFIG_ENABLE` carries over to the following entries, a following entry that read the old switch gets it written
   out, so every other property reads as before.
+- Setting a value of `[TERRAIN]` (water values, `PATH_NORMAL`) replaces only the arguments of its line, in the
+  format of the table above (`%f` for `WATER_LEVEL` and `PATH_NORMAL`); a missing key is appended before the closing
+  brace of the block, indented like its keys. Undo puts the lines of the block back.
 
 ## Validation
 
