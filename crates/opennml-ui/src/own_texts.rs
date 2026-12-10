@@ -214,7 +214,7 @@ mod tests {
         );
         assert_eq!(in_range(99_800..99_820), 5, "editor: performance display");
         assert_eq!(in_range(99_820..99_840), 8, "editor: causes of commands");
-        assert_eq!(in_range(99_840..99_870), 2, "editor: terrain");
+        assert_eq!(in_range(99_840..99_870), 5, "editor: terrain");
         assert_eq!(
             in_range(99_870..99_890),
             16,
