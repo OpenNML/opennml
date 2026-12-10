@@ -1,6 +1,6 @@
 //! The document of one opened level: files in their file models, the file set, saving.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -8,7 +8,7 @@ use anyhow::{Context, Result, anyhow};
 use opennml_formats::abl;
 use opennml_formats::hlm::HlmFile;
 use opennml_formats::lvl::{LevelFile as LvlRuntime, LvlFile, parse_lvl};
-use opennml_formats::prj::{Project, parse_object_folders, parse_project};
+use opennml_formats::prj::{ObjectFolder, Project, parse_object_folders, parse_project};
 use opennml_formats::text::decode_cp1252;
 use opennml_formats::tlm::{TextureMap, parse_tlm};
 use opennml_formats::wld::WldFile;
@@ -20,6 +20,7 @@ use opennml_world::terrain::{Terrain, TerrainChange};
 use crate::catalog::PropertyCatalog;
 use crate::command::{ObjectId, Resources};
 use crate::name::{NameError, check_available};
+use crate::new_level::LevelModels;
 use crate::palette::Palette;
 
 mod history;
@@ -46,14 +47,23 @@ pub enum Origin {
     Original(String),
     /// An own level in the user levels folder: its base name as on disk.
     Own(String),
+    /// A new level that was never saved ([`Document::new_level`]): it has no name yet and loads from the memory layer
+    /// under the path of an own level named [`NEW_LEVEL_NAME`].
+    New,
 }
 
+/// Base name a new level has until it is saved under a name of its own: its files in the memory layer, the path the
+/// level loader and a test play load it from.
+pub const NEW_LEVEL_NAME: &str = "new";
+
 impl Origin {
-    /// Normalized path of the `.lvl` in the VFS: the original path, or `userlevels:/<name>/<name>.lvl`.
+    /// Normalized path of the `.lvl` in the VFS: the original path, or `userlevels:/<name>/<name>.lvl` (a new level
+    /// under [`NEW_LEVEL_NAME`]).
     pub fn lvl_path(&self) -> String {
         match self {
             Self::Original(path) => normalize_path(path),
             Self::Own(name) => user_level_path(name),
+            Self::New => user_level_path(NEW_LEVEL_NAME),
         }
     }
 }
@@ -87,8 +97,9 @@ pub struct PlayerInfo {
 /// Why a document could not be saved.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum SaveError {
-    /// An original level is saved only under a new name ([`Document::save_as`]).
-    #[error("an original level needs a new name")]
+    /// An original level is saved only under a new name, a new level only under a first one
+    /// ([`Document::save_as`]).
+    #[error("an original or new level needs a name")]
     NameRequired,
     #[error(transparent)]
     Name(#[from] NameError),
@@ -153,17 +164,7 @@ impl Document {
         let level = lvl
             .runtime()
             .with_context(|| format!("parsing {lvl_path}"))?;
-        let project_path = normalize_path(&level.project_file);
-        let project_text = decode_cp1252(&read(&project_path)?);
-        let project =
-            parse_project(&project_text).with_context(|| format!("parsing {project_path}"))?;
-        let types = Arc::new(ObjectTypes::load(vfs));
-        let palette = Palette::new(
-            &project,
-            &parse_object_folders(&project_text)
-                .with_context(|| format!("parsing {project_path}"))?,
-            &types,
-        );
+        let project = load_project(vfs, &level.project_file)?;
         let wld_path = format!("{base}.wld");
         let wld = WldFile::parse(&read(&wld_path)?);
         let world = wld
@@ -176,8 +177,6 @@ impl Document {
         let tlm_path = format!("{base}.tlm");
         let tlm = parse_tlm(&read(&tlm_path)?, dim_x, dim_z)
             .with_context(|| format!("parsing {tlm_path}"))?;
-        let terrain = Terrain::new(&world.terrain, &hlm.runtime(), &tlm, &project)
-            .with_context(|| format!("terrain of {lvl_path}"))?;
         let ldg = optional(&format!("{base}.ldg"))?;
         let level_script = optional(&format!("{base}.abl"))?;
 
@@ -188,19 +187,53 @@ impl Document {
                 dialogs.push((name, bytes));
             }
         }
+        let models = LevelModels {
+            lvl,
+            wld,
+            hlm,
+            tlm,
+            params: world.terrain,
+        };
+        let mut doc = Self::assemble(vfs, origin.clone(), models, project)?;
+        doc.ldg = ldg;
+        doc.level_script = level_script;
+        doc.dialogs = dialogs;
+        doc.opened_script_names = doc.script_names();
+        Ok(doc)
+    }
+
+    /// A document of the file models of a level and its project file, without loading screen and scripts: the
+    /// terrain, the palette and the properties of the project, the type data of the game from `vfs`.
+    pub(crate) fn assemble(
+        vfs: &Vfs,
+        origin: Origin,
+        models: LevelModels,
+        project: ProjectFile,
+    ) -> Result<Self> {
+        let LevelModels {
+            lvl,
+            wld,
+            hlm,
+            tlm,
+            params,
+        } = models;
+        let terrain = Terrain::new(&params, &hlm.runtime(), &tlm, &project.project)
+            .with_context(|| format!("terrain of {}", origin.lvl_path()))?;
+        let types = Arc::new(ObjectTypes::load(vfs));
+        let palette = Palette::new(&project.project, &project.folders, &types);
         let mut doc = Self {
-            origin: origin.clone(),
+            origin,
             lvl,
             hlm,
             tlm,
-            ldg,
-            level_script,
-            dialogs,
-            project,
+            ldg: None,
+            level_script: None,
+            dialogs: Vec::new(),
+            project: project.project,
             terrain,
             terrain_change: TerrainChange::default(),
             palette,
-            catalog: Arc::new(PropertyCatalog::load(vfs, &project_path)),
+            catalog: Arc::new(PropertyCatalog::load(vfs, &project.path)),
             types,
             opened_script_names: BTreeSet::new(),
             ids: (0..wld.object_count() as u32).map(ObjectId).collect(),
@@ -226,6 +259,7 @@ impl Document {
                 file.get(..file.len().saturating_sub(4)).unwrap_or(file)
             }
             Origin::Own(name) => name,
+            Origin::New => NEW_LEVEL_NAME,
         }
     }
 
@@ -339,7 +373,7 @@ impl Document {
     fn own_name(&self) -> Option<&str> {
         match &self.origin {
             Origin::Own(name) => Some(name),
-            Origin::Original(_) => None,
+            Origin::Original(_) | Origin::New => None,
         }
     }
 
@@ -440,6 +474,29 @@ impl Document {
         );
         files
     }
+}
+
+/// The project file of a level, read and parsed.
+pub(crate) struct ProjectFile {
+    pub project: Project,
+    /// Folders of the object types (for the palette).
+    pub folders: BTreeMap<u32, Vec<ObjectFolder>>,
+    /// Normalized VFS path.
+    pub path: String,
+}
+
+/// Reads the project file `project_file` (as `PROJECT_FILE` names it) through `vfs`.
+pub(crate) fn load_project(vfs: &Vfs, project_file: &str) -> Result<ProjectFile> {
+    let path = normalize_path(project_file);
+    let bytes = vfs.read(&path).with_context(|| format!("reading {path}"))?;
+    let text = decode_cp1252(&bytes);
+    let project = parse_project(&text).with_context(|| format!("parsing {path}"))?;
+    let folders = parse_object_folders(&text).with_context(|| format!("parsing {path}"))?;
+    Ok(ProjectFile {
+        project,
+        folders,
+        path,
+    })
 }
 
 /// Names of the dialog scripts that the level script starts (first parameter of every action 39), each once, in

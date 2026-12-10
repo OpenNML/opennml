@@ -61,6 +61,19 @@ pub struct EditorOpenParams {
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
+pub struct EditorNewLevelParams {
+    /// How the level is made, an object with the field kind: {"kind": "empty", "size": 128, "base_texture": 5,
+    /// "height": 100.0, "water_level": 0.0} (size 64, 128 or 256 tiles; base_texture = TEX_GUID from editor_query
+    /// ground_textures on any level, the project of every level is the same; every grid point at height, the water
+    /// at water_level). Light, fog, shadow and the other values of [TERRAIN] come from a typical original level; no
+    /// players, no objects (editor_query check names what is missing for playing).
+    pub level: Value,
+    /// Create even if the open level has unsaved changes (they are lost); default false = refuse
+    #[serde(default)]
+    pub discard: bool,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
 pub struct EditorQueryParams {
     /// Object with the field kind and the parameters of the kind: {"kind": "editor"} (title, open dialog, status
     /// line, selection, free_camera, camera_target = point the game camera looks at, active_owner = owner of placed
@@ -220,6 +233,14 @@ pub fn open_command(p: &EditorOpenParams) -> Command {
     }
 }
 
+/// The control command of `editor_new_level`.
+pub fn new_level_command(p: &EditorNewLevelParams) -> Command {
+    Command::EditorNewLevel {
+        level: p.level.clone(),
+        discard: p.discard,
+    }
+}
+
 /// The control command of `editor_query`; the kinds `objects` and `palette` get [`OBJECTS_LIMIT`] if they have no
 /// limit.
 pub fn query_command(p: &EditorQueryParams) -> Command {
@@ -317,6 +338,16 @@ mod tests {
             Command::EditorOpen {
                 level: None,
                 own: Some("My_Map".into()),
+                discard: false
+            }
+        );
+        let level = json!({"kind": "empty", "size": 64, "base_texture": 5, "height": 0.0, "water_level": 0.0});
+        let new: EditorNewLevelParams =
+            serde_json::from_value(json!({"level": level.clone()})).unwrap();
+        assert_eq!(
+            new_level_command(&new),
+            Command::EditorNewLevel {
+                level,
                 discard: false
             }
         );

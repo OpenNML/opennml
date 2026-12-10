@@ -53,6 +53,8 @@ pub enum FindingKind {
     LevelRejected,
     /// The start of a match rejects the level (setup of the test play, `new_match`). Args: the cause.
     MatchRejected,
+    /// The level has no player (a new level starts so): nobody could play it. Args: none.
+    NoPlayers,
     /// Several players have the same slot. Args: slot, number of players.
     DuplicateSlot,
     /// A player slot has no start position. Args: slot.
@@ -88,6 +90,7 @@ impl FindingKind {
         match self {
             Self::LevelRejected
             | Self::MatchRejected
+            | Self::NoPlayers
             | Self::DuplicateSlot
             | Self::NoStartPosition => Severity::Error,
             Self::MapWithoutStartPositions
@@ -108,6 +111,7 @@ impl FindingKind {
         match self {
             Self::LevelRejected => 99_550,
             Self::MatchRejected => 99_551,
+            Self::NoPlayers => 99_998,
             Self::DuplicateSlot => 99_552,
             Self::NoStartPosition => 99_553,
             Self::MapWithoutStartPositions => 99_558,
@@ -124,9 +128,10 @@ impl FindingKind {
     }
 
     /// Every kind, in the order the check lists them.
-    pub const ALL: [Self; 14] = [
+    pub const ALL: [Self; 15] = [
         Self::LevelRejected,
         Self::MatchRejected,
+        Self::NoPlayers,
         Self::DuplicateSlot,
         Self::NoStartPosition,
         Self::MapWithoutStartPositions,
@@ -253,6 +258,7 @@ impl Document {
             Ok(play) => new_match(&rules, &play.setup(&rules))
                 .err()
                 .and_then(match_rejected),
+            Err(TestPlayError::NoPlayers) => Some(Finding::new(FindingKind::NoPlayers, Vec::new())),
             Err(error) => match_rejected(error.to_string()),
         }
     }

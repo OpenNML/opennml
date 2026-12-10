@@ -83,6 +83,46 @@ pub fn parse_lvl(bytes: &[u8]) -> Result<LvlFile, FormatError> {
 }
 
 impl LvlFile {
+    /// A level file without players, as for a new level: `LEVELFILE V1.08e`, `PROJECT_FILE`, the level
+    /// `[RESOURCES]` with `resources` (each line of an entry only if given) and an empty `[CONFIGDATA]` in
+    /// `[NEUTRAL]` (the neutral types keep the defaults of `default.dat`). CRLF and tabs as in the original files.
+    /// An error if a text cannot be written into the file.
+    pub fn new(project_file: &str, resources: &[ConfigEntry]) -> Result<LvlFile, FormatError> {
+        let mut lines = vec![
+            "LEVELFILE V1.08e".to_string(),
+            String::new(),
+            format!("PROJECT_FILE {}", format_value(project_file, Quote::Str)?),
+            String::new(),
+            "[RESOURCES]".into(),
+            "{".into(),
+        ];
+        for entry in resources {
+            lines.push(format!("\tCONFIG_GUID {}", entry.guid));
+            lines.push("\t{".into());
+            if let Some(label) = &entry.label {
+                lines.push(format!(
+                    "\t\tCONFIG_LABEL\t{}",
+                    format_value(label, Quote::Str)?
+                ));
+            }
+            if let Some(enabled) = entry.enabled {
+                let enabled = if enabled { "TRUE" } else { "FALSE" };
+                lines.push(format!("\t\tCONFIG_ENABLE\t{enabled}"));
+            }
+            if let Some(value) = &entry.value {
+                lines.push(format!(
+                    "\t\tCONFIG_VALUE\t{}",
+                    format_value(value, Quote::Str)?
+                ));
+            }
+            lines.push("\t}".into());
+        }
+        lines.extend(["}", "", "[NEUTRAL]", "{", "[CONFIGDATA]", "{", "}", "}"].map(String::from));
+        let mut text = lines.join("\r\n");
+        text.push_str("\r\n");
+        parse_lvl(&crate::text::encode_cp1252(&text))
+    }
+
     /// Writes the file; byte-identical to the input of [`parse_lvl`] if nothing was changed.
     pub fn to_bytes(&self) -> Vec<u8> {
         self.doc.to_bytes()
@@ -482,6 +522,45 @@ mod tests {
         );
         assert_eq!(runtime.players.len(), 2);
         assert_eq!(runtime.players[0].color, 3);
+    }
+
+    #[test]
+    fn a_new_level_file_has_the_layout_of_the_original_files_and_takes_players() {
+        let entry = |guid: i32, label: &str, value: &str| ConfigEntry {
+            guid,
+            label: Some(label.into()),
+            enabled: Some(true),
+            value: Some(value.into()),
+        };
+        let resources = [
+            entry(0, "Holz", "1000"),
+            entry(2, "Gold", "1000"),
+            entry(40, "Jahres-/ Tageszeit", "Sommer Tag"),
+        ];
+
+        let mut file = LvlFile::new("Data\\Projects\\nml-wiese.prj", &resources).unwrap();
+
+        // The head of `LVL` up to its players, with an empty `[CONFIGDATA]` for the neutral types.
+        let head = &LVL[..LVL.find("[NEUTRAL]").unwrap()];
+        let expected = format!("{head}[NEUTRAL]\r\n{{\r\n[CONFIGDATA]\r\n{{\r\n}}\r\n}}\r\n");
+        assert_eq!(decode_cp1252(&file.to_bytes()), expected);
+        assert_eq!(file.level_resources().unwrap(), resources);
+        assert_eq!(file.neutral().unwrap(), ConfigSections::default());
+        assert!(file.runtime().unwrap().players.is_empty());
+        let index = file
+            .add_player(&NewPlayer {
+                name: "Player 1".into(),
+                nation: "SPA".into(),
+                kind: 0,
+                slot: 0,
+            })
+            .unwrap();
+        assert_eq!(index, 0);
+        assert_eq!(file.players().unwrap()[0].resources, resources);
+        assert!(
+            LvlFile::new("Data\\Projects\\nml-wiese.prj", &[entry(0, "\"", "1")]).is_err(),
+            "a label the file cannot hold"
+        );
     }
 
     #[test]

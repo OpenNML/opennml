@@ -287,6 +287,8 @@ pub fn editor_state(editor: &Editor) -> Value {
         Some("save_as")
     } else if editor.open_dialog.is_some() {
         Some("open")
+    } else if editor.new_level_dialog.is_some() {
+        Some("new_level")
     } else {
         None
     };
@@ -339,6 +341,7 @@ pub fn document_summary(editor: &Editor, doc: &Document) -> Value {
     let origin = match doc.origin() {
         Origin::Original(path) => json!({"original": path}),
         Origin::Own(name) => json!({"own": name}),
+        Origin::New => json!({"new": true}),
     };
     let files: Vec<Value> = doc
         .file_set()

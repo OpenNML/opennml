@@ -785,7 +785,11 @@ pub fn control(
                 json!({"running": false, "steps": steps, "document": doc})
             })
         }
-        C::EditorOpen { .. } | C::EditorCommand { .. } | C::EditorUndo | C::EditorRedo
+        C::EditorOpen { .. }
+        | C::EditorNewLevel { .. }
+        | C::EditorCommand { .. }
+        | C::EditorUndo
+        | C::EditorRedo
             if test.is_some() =>
         {
             Err("a test play is running: end it first (editor_test_end)".into())
