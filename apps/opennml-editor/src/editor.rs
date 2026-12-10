@@ -903,6 +903,9 @@ impl Editor {
                     .size_range(120.0..=(height - 120.0).max(120.0))
                     .show(ui, |ui| {
                         actions.extend(crate::outliner::show(self, ui));
+                        // The panel keeps the size of its content: without rows (an empty level) it would shrink
+                        // to the message and stay that small when rows come.
+                        ui.set_min_height(ui.max_rect().height());
                     });
                 actions.extend(crate::details::show(self, ui));
             });

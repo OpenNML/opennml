@@ -240,6 +240,7 @@
 99669=Kein Objekt passt zur Suche.
 99670=Klick wählt aus, Strg+Klick und Shift+Klick erweitern die Auswahl, ein Doppelklick bringt die Kamera zum Objekt, ein Rechtsklick öffnet ein Menü, das Auge blendet das Objekt in der Kartenansicht aus.
 99671=Suche leeren
+99672=Das Level hat noch keine Objekte.
 99700=Ausblenden
 99701=Einblenden
 99702=Kamera hierhin

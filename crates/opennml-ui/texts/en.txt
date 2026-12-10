@@ -240,6 +240,7 @@
 99669=No object matches the search.
 99670=Click selects, Ctrl+click and Shift+click extend the selection, a double-click moves the camera to the object, a right-click opens a menu, the eye hides the object in the map view.
 99671=Clear the search
+99672=The level has no objects yet.
 99700=Hide
 99701=Show
 99702=Camera here

@@ -201,7 +201,7 @@ mod tests {
         assert_eq!(in_range(99_530..99_600), 18, "editor: check");
         assert_eq!(in_range(99_600..99_620), 2, "editor: duplicate");
         assert_eq!(in_range(99_620..99_660), 40, "editor: details");
-        assert_eq!(in_range(99_660..99_700), 12, "editor: outliner");
+        assert_eq!(in_range(99_660..99_700), 13, "editor: outliner");
         assert_eq!(
             in_range(99_700..99_730),
             6,
