@@ -249,6 +249,23 @@ fn type_files(text: &str, path: &str) -> BTreeMap<u32, String> {
         .collect()
 }
 
+/// Property file of the level defaults (`[RESOURCES]` of the `.lvl`: starting resources, season).
+const LEVEL_RESOURCES_PATH: &str = "data/config/levelresources.cfg";
+
+/// Labels of the level defaults by `CONFIG_GUID`, as the original editor writes them as `CONFIG_LABEL` (empty if the
+/// property file is missing or broken).
+pub(crate) fn level_resource_labels(vfs: &Vfs) -> BTreeMap<i32, String> {
+    let Ok(bytes) = vfs.read(LEVEL_RESOURCES_PATH) else {
+        log::warn!("property catalog: {LEVEL_RESOURCES_PATH} missing");
+        return BTreeMap::new();
+    };
+    let text = decode_cp1252(&bytes);
+    parse_properties(&text, LEVEL_RESOURCES_PATH, &Dropdowns::default())
+        .into_iter()
+        .map(|p| (p.guid as i32, p.label))
+        .collect()
+}
+
 /// First argument of child `key` as text.
 fn text_of<'a>(node: &'a Node, key: &str) -> Option<&'a str> {
     node.child(key).and_then(|c| c.arg(0)).map(|v| v.as_str())
