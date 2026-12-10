@@ -2614,10 +2614,12 @@ the open document (`objects`): numbered in file order when the level is opened, 
 | `set_start_resource` | `slot`, `resource` (`wood`, `food`, `gold`), `amount` | starting resource of the player |
 | `set_level_resource` | `resource`, `amount` | default starting resource of the level |
 | `set_season` | `season` (`summer_day`, `summer_night`, `winter_day`, `winter_night`) | season and time of day |
+| `set_water` | one or more of `level` (water level, `WATER_LEVEL`), `max_depth` (1-100000, `WATER_MAXDEPTH`), `min_alpha`, `max_alpha` (0-255, `WATER_MINALPHA`, `WATER_MAXALPHA`), `use_texture` (`WATER_USETEXTURE`), `base_texture`, `refraction_texture` (`TEX_GUID` of the project file, `WATER_BASE_TEXTUREGUID`, `WATER_REFRACTION_TEXTUREGUID`), `texture_tiling` (1-1000, `WATER_TEXTURETILING`) | sets the given water values of `[TERRAIN]` in one step (protocol 54); objects of types standing on the water that stood on the water (within 0.5 units) go along with the water level, not below the terrain; all other objects stay; `use_texture` needs both textures in the project file (the game draws no water without them); values the level has already change nothing (error); the window rebuilds the water at once |
+| `set_steepness_limit` | `limit` (0-1, `PATH_NORMAL`) | sets the steepness limit: a tile whose mean normal points up by at most `limit` is steep (protocol 54) |
 | `set_height_rect` | `rect` (`[x0, z0, x1, z1]`, grid points, inclusive: x 0 to `TERRAIN_DIM_X`, z 0 to `TERRAIN_DIM_Z`), `height` | sets the height of every grid point of the rectangle (protocol 54); objects that stood on the terrain (within 0.5 units) follow it, types standing on the water not below the water level, all other objects stay; the `.hlm` gets the normals of the game's formula for the changed grid points and their neighbours, every other record keeps its bytes; a rectangle that already has this height changes nothing (error); the window rebuilds the terrain and the water at once |
 
 A command that names several objects is one step of the history. A command that fails (unknown id, an id named twice,
-a value that is not a finite number, a rectangle outside the map) changes nothing.
+a value that is not a finite number or outside its range, a rectangle outside the map) changes nothing.
 
 Example:
 

@@ -148,6 +148,20 @@ mod tests {
         );
         round_trip(
             json!({"id": 7, "cmd": "editor_command",
+                   "command": {"op": "set_water", "level": -12.5, "max_alpha": 200, "use_texture": true}}),
+            Command::EditorCommand {
+                command: json!({"op": "set_water", "level": -12.5, "max_alpha": 200, "use_texture": true}),
+            },
+        );
+        round_trip(
+            json!({"id": 7, "cmd": "editor_command",
+                   "command": {"op": "set_steepness_limit", "limit": 0.7}}),
+            Command::EditorCommand {
+                command: json!({"op": "set_steepness_limit", "limit": 0.7}),
+            },
+        );
+        round_trip(
+            json!({"id": 7, "cmd": "editor_command",
                    "command": {"op": "set_height_rect", "rect": [0, 0, 16, 8], "height": 42.5}}),
             Command::EditorCommand {
                 command: json!({"op": "set_height_rect", "rect": [0, 0, 16, 8], "height": 42.5}),
