@@ -62,6 +62,18 @@ impl Walkability {
         }
     }
 
+    /// The name of the class, as it is serialized: `walkable`, `steep`, `shallow_water`, `deep_water`,
+    /// `not_buildable`.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Walkable => "walkable",
+            Self::Steep => "steep",
+            Self::ShallowWater => "shallow_water",
+            Self::DeepWater => "deep_water",
+            Self::NotBuildable => "not_buildable",
+        }
+    }
+
     /// One letter per class for compact rows: `.` walkable, `^` steep, `~` shallow water, `=` deep water, `x` not
     /// buildable.
     pub fn letter(self) -> char {

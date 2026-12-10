@@ -303,3 +303,10 @@
 99883=Steilheitsgrenze setzen
 99884=%s nimmt den Wert %s nicht an (erlaubt: %s)
 99885=Textur %s steht nicht in der Projektdatei
+99930=Begehbarkeit
+99931=Färbt die Kacheln danach, was Einheiten dort können: laufen, aber nicht an steilen Hängen; flaches Wasser durchwaten, in tiefem nur schwimmen; nicht bauen, wo die Bodentextur es verbietet.
+99932=begehbar
+99933=steil
+99934=flaches Wasser
+99935=tiefes Wasser
+99936=nicht bebaubar

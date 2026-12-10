@@ -224,6 +224,7 @@ mod tests {
             16,
             "editor: water and steepness limit"
         );
+        assert_eq!(in_range(99_930..99_960), 7, "editor: overlay walkability");
         assert_eq!(en.len(), de.len());
         for (&(id, de), &(en_id, en)) in de.iter().zip(en) {
             assert_eq!(id, en_id, "same order");

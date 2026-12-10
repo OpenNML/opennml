@@ -82,7 +82,8 @@ use crate::keys::check_key;
 /// object (turn about a center in one step), and the editor `state` with `active_owner` and `placing`.
 /// 54 = editor terrain: document commands `set_height_rect`, `brush_stroke`, `set_water` and
 /// `set_steepness_limit`; `editor_mode` and the editor `state` with `mode`, `tool`, `brush`, `stroke` and
-/// `level_size`.
+/// `level_size`; editor query kinds `terrain_at`, `terrain_raster`, `walkability` and `water`; `editor_overlay`
+/// and the editor `state` with `walkability_overlay`.
 pub const PROTOCOL_VERSION: u32 = 54;
 
 /// Error message of the control channel when the viewer no longer accepts commands (event loop
@@ -848,6 +849,12 @@ pub enum Command {
     /// is locked); ends placing and a running brush stroke. Response: the editor `state`.
     EditorMode {
         mode: crate::EditorMode,
+    },
+    /// Level editor only: switch the overlay "walkability" of the editor mode terrain on or off, as its switch in
+    /// the left panel does (it colors the tiles as walkable, steep, shallow water, deep water or not buildable).
+    /// Response: the editor `state`.
+    EditorOverlay {
+        walkability: bool,
     },
     /// Level editor only: start a test play of the working state, without saving; `slot` is the player's slot
     /// (default: the first human player of the level); with `paused` the match waits at step 0 (for
@@ -3022,7 +3029,7 @@ mod tests {
         // 49 = sound driver; 50 = host migration; 51 = game data check; 52 = level editor (`editor_*`);
         // 53 = editor surface (`duplicate_objects`, `rotate_objects` with `position`, editor state);
         // 54 = editor terrain (`set_height_rect`, `brush_stroke`, `set_water`,
-        // `set_steepness_limit`, `editor_mode`).
+        // `set_steepness_limit`, `editor_mode`, terrain query kinds, `editor_overlay`).
         assert_eq!(PROTOCOL_VERSION, 54);
     }
 

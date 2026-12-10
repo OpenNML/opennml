@@ -3,7 +3,7 @@
 //! mouse selects objects and drags the selection; the selection is drawn as rings on the map, with the gizmo
 //! ([`opennml_view::gizmo`]) at its center to move it along an axis or freely and to turn it about its center. In the
 //! editor mode terrain the mouse drags brush strokes instead ([`crate::terrain`]); the brush shows as a circle on
-//! the terrain.
+//! the terrain, the overlay walkability ([`crate::walkability`]) colors the tiles.
 
 use std::collections::BTreeMap;
 
@@ -11,6 +11,7 @@ use anyhow::Result;
 use glam::{Affine3A, Vec2, Vec3};
 use opennml_client::game::options::{AspectSetting, Controls, ViewOptions, WeatherSetting};
 use opennml_control::EditorMode;
+use opennml_document::terrain_query::WalkabilityMap;
 use opennml_document::{Command, Document, ObjectId};
 use opennml_formats::wld::TerrainParams;
 use opennml_rda::Vfs;
@@ -72,6 +73,11 @@ pub struct MapPane {
     /// Pointer position (pixels) of the last point added to the stroke being dragged: a pointer held still adds no
     /// points, although the ground under it moves with the preview.
     stroke_cursor: Option<(f64, f64)>,
+    /// The map shows a terrain previewed by a stroke or a water value rather than the document's: the overlay
+    /// walkability classifies the terrain it shows ([`MapPane::draw_walkability`]).
+    terrain_previewed: bool,
+    /// Walkability of the previewed terrain, computed when the overlay draws it; `None` after a new preview.
+    preview_walkability: Option<WalkabilityMap>,
 }
 
 /// Dragging the selection with the left mouse button.
@@ -129,6 +135,8 @@ impl MapPane {
             gizmo_drag: None,
             brush_at: None,
             stroke_cursor: None,
+            terrain_previewed: false,
+            preview_walkability: None,
         })
     }
 
@@ -167,6 +175,8 @@ impl MapPane {
             self.map.load_ground_textures(device, queue, vfs, &textures);
         }
         self.map.apply_terrain_change(device, queue, source, change);
+        self.terrain_previewed = false;
+        self.preview_walkability = None;
     }
 
     /// Shows a brush stroke being dragged (or the document's heights again where a discarded stroke changed the
@@ -187,6 +197,8 @@ impl MapPane {
         };
         if !change.is_empty() {
             self.map.terrain_changed(device, queue, &change);
+            self.terrain_previewed = true;
+            self.preview_walkability = None;
         }
         let transforms: BTreeMap<usize, Affine3A> = doc
             .objects_following(&self.map.scene.terrain)
@@ -217,6 +229,8 @@ impl MapPane {
         self.map.load_ground_textures(device, queue, vfs, &textures);
         let change = self.map.scene.terrain.set_water_and_steepness(params);
         self.map.terrain_changed(device, queue, &change);
+        self.terrain_previewed = true;
+        self.preview_walkability = None;
     }
 
     fn params(&self, size: (u32, u32)) -> ViewParams {
@@ -700,6 +714,75 @@ impl MapPane {
         }
     }
 
+    /// The overlay walkability in the editor mode terrain: every tile filled half transparent in the color of its
+    /// class ([`crate::walkability::color`]), on the terrain or the water surface above it. It shows the editor's
+    /// walkability of the document; while the map previews a stroke or a water value, that of the previewed terrain.
+    /// Only within `map_area`.
+    pub fn draw_walkability(
+        &mut self,
+        ctx: &egui::Context,
+        editor: &Editor,
+        size: (u32, u32),
+        map_area: egui::Rect,
+    ) {
+        let (EditorMode::Terrain, Some(doc), Some(document)) = (
+            editor.mode,
+            editor.doc.as_ref(),
+            editor.walkability.map.as_ref(),
+        ) else {
+            return;
+        };
+        let params = self.params(size);
+        let terrain = &self.map.scene.terrain;
+        let map = if self.terrain_previewed {
+            self.preview_walkability
+                .get_or_insert_with(|| WalkabilityMap::new(terrain, doc.project_textures()))
+        } else {
+            document
+        };
+        if (map.dim_x, map.dim_z) != (terrain.dim_x(), terrain.dim_z()) {
+            return;
+        }
+        let view_projection = params.projection * params.view;
+        let ppp = ctx.pixels_per_point();
+        let water = terrain.params.water_level;
+        let points: Vec<Option<egui::Pos2>> = terrain
+            .vertices
+            .iter()
+            .map(|v| {
+                let p = v.position;
+                project(
+                    view_projection,
+                    Vec3::new(p.x, p.y.max(water), p.z),
+                    size,
+                    ppp,
+                )
+            })
+            .collect();
+        let verts_x = terrain.verts_x;
+        let mut mesh = egui::Mesh::default();
+        for z in 0..map.dim_z {
+            for x in 0..map.dim_x {
+                let corners = [(x, z), (x + 1, z), (x + 1, z + 1), (x, z + 1)]
+                    .map(|(cx, cz)| points[cz * verts_x + cx]);
+                let [Some(a), Some(b), Some(c), Some(d)] = corners else {
+                    continue;
+                };
+                if !map_area.intersects(egui::Rect::from_points(&[a, b, c, d])) {
+                    continue;
+                }
+                let color = crate::walkability::color(map.get(x, z));
+                let first = mesh.vertices.len() as u32;
+                for p in [a, b, c, d] {
+                    mesh.colored_vertex(p, color);
+                }
+                mesh.add_triangle(first, first + 1, first + 2);
+                mesh.add_triangle(first, first + 2, first + 3);
+            }
+        }
+        map_painter(ctx, map_area).add(egui::Shape::mesh(mesh));
+    }
+
     /// The start positions (no objects of the scene): a disc in the color of the slot with its number, on the ground.
     /// Every start position object is drawn, also one of a slot without a player, unless it is hidden. Only within
     /// `map_area`, the part of the window the panels leave.
@@ -925,6 +1008,7 @@ pub fn surface(
         let ctx = ui.ctx();
         input = pane.input(ctx, selected);
         actions.extend(pane.pointer(ctx, editor, size));
+        pane.draw_walkability(ctx, editor, size, map_area);
         pane.draw_selection(ctx, editor, size, map_area);
         pane.draw_brush(ctx, editor, size, map_area);
         pane.draw_start_positions(ctx, editor, size, map_area);

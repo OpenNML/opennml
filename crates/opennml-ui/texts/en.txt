@@ -303,3 +303,10 @@
 99883=set steepness limit
 99884=%s does not take the value %s (allowed: %s)
 99885=texture %s is not in the project file
+99930=Walkability
+99931=Colors the tiles by what units can do there: walk, but not on steep slopes; wade through shallow water, only swim in deep water; not build where the ground texture forbids it.
+99932=walkable
+99933=steep
+99934=shallow water
+99935=deep water
+99936=not buildable

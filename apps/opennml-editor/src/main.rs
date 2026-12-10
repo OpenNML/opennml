@@ -26,6 +26,7 @@ mod test_play;
 mod testkit;
 mod texts;
 mod view;
+mod walkability;
 mod water;
 
 use std::net::SocketAddr;

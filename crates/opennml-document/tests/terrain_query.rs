@@ -94,6 +94,21 @@ fn the_walkability_of_a_rect_names_the_five_classes() {
             Walkability::Walkable,
         ]
     );
+    // Serialized by name; the letters of the rows differ.
+    let names: Vec<_> = Walkability::ALL
+        .iter()
+        .map(|w| (serde_json::to_value(w).unwrap(), w.name(), w.letter()))
+        .collect();
+    assert_eq!(
+        names,
+        [
+            (serde_json::json!("walkable"), "walkable", '.'),
+            (serde_json::json!("steep"), "steep", '^'),
+            (serde_json::json!("shallow_water"), "shallow_water", '~'),
+            (serde_json::json!("deep_water"), "deep_water", '='),
+            (serde_json::json!("not_buildable"), "not_buildable", 'x'),
+        ]
+    );
     // A part of the map: rows from z0, columns from x0.
     assert_eq!(
         letters(&doc.walkability([1, 2, 2, 3]).unwrap()),

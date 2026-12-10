@@ -66,7 +66,8 @@ pub struct EditorQueryParams {
     /// line, selection, free_camera, camera_target = point the game camera looks at, active_owner = owner of placed
     /// objects 0-7 or 8 neutral, placing = {guid, name, rotation} of the type waiting to be placed or null, mode =
     /// editor mode objects/terrain, tool = raise_lower/smooth/flatten, brush = {radius, strength, falloff}, stroke =
-    /// {tool, points} of a brush stroke being dragged or null, level_size = {tiles, world}),
+    /// {tool, points} of a brush stroke being dragged or null, walkability_overlay = the overlay is on, level_size =
+    /// {tiles, world}),
     /// {"kind": "document"} (origin,
     /// name, modified, next undo and redo, counts, files),
     /// {"kind": "objects", "ids": [..], "guid": 4200, "area": [x0, z0, x1, z1], "limit": 200} (objects in file order
@@ -76,8 +77,14 @@ pub struct EditorQueryParams {
     /// {"kind": "palette", "nation": "SPA", "category": "...", "name": "palme", "entry": "object", "limit": 200}
     /// (types to place; without limit at most 200), {"kind": "catalog", "guid": 1001} (properties of a type),
     /// {"kind": "properties", "id": 3} (properties of an object), {"kind": "check"} (the check of the working state:
-    /// errors, warnings, findings with severity, kind, args, object, slot and message; errors block the test play).
-    /// An unknown kind is an error that names all kinds the editor knows.
+    /// errors, warnings, findings with severity, kind, args, object, slot and message; errors block the test play),
+    /// {"kind": "terrain_at", "x": 1000.0, "z": 640.0} (height, tile [x, z] with texture = TEX_GUID, texture_name and
+    /// walkability, the nearest grid_point [x, z] with its tint = COLOR_GUID or null),
+    /// {"kind": "terrain_raster", "rect": [x0, z0, x1, z1]} (tiles inclusive, at most 4096: textures per tile, heights
+    /// and tints of the grid points x0..=x1+1, z0..=z1+1; rows along z), {"kind": "walkability", "rect": [x0, z0, x1,
+    /// z1]} (tiles inclusive, at most 16384: rows of one letter per tile, legend . walkable, ^ steep, ~ shallow
+    /// water, = deep water, x not buildable, counts per class), {"kind": "water"} (the set_water fields and
+    /// steepness_limit). An unknown kind is an error that names all kinds the editor knows.
     pub query: Value,
 }
 
@@ -150,6 +157,12 @@ pub enum ModeParam {
 pub struct EditorModeParams {
     /// The editor mode to switch to
     pub mode: ModeParam,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct EditorOverlayParams {
+    /// Show the overlay walkability (tiles colored as walkable, steep, shallow water, deep water, not buildable)
+    pub walkability: bool,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]

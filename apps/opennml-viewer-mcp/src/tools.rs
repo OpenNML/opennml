@@ -18,9 +18,9 @@ use tokio::sync::Mutex;
 use crate::launch::{Profile, Program};
 use crate::session::Session;
 use crate::tools_editor::{
-    EditorCloseParams, EditorCommandParams, EditorModeParams, EditorOpenParams, EditorQueryParams,
-    EditorSaveParams, EditorScreenshotParams, EditorStartParams, EditorTestSetParams,
-    EditorTestStartParams, EditorTestStepParams,
+    EditorCloseParams, EditorCommandParams, EditorModeParams, EditorOpenParams,
+    EditorOverlayParams, EditorQueryParams, EditorSaveParams, EditorScreenshotParams,
+    EditorStartParams, EditorTestSetParams, EditorTestStartParams, EditorTestStepParams,
 };
 use crate::tools_ki::{KiParams, SlotParam};
 use crate::tools_script::ScriptParams;
@@ -1143,7 +1143,7 @@ impl ViewerServer {
     }
 
     #[tool(
-        description = "Queries the editor: query = {\"kind\": ...} with editor (surface: title, dialog, status, selection, camera_target = point the game camera looks at, active_owner = owner of placed objects 0-7 or 8 neutral, placing = type waiting to be placed or null), document (origin, modified, undo/redo, counts, files), objects (filters ids, guid, area [x0, z0, x1, z1], limit; default limit 200; total = number found), players (with resources and start_position), level_defaults (resources, season), palette (types to place: filters nation, category, name, entry object/start_position/ambient, limit; default limit 200), catalog (guid: properties of a type with kind, range or options and default), properties (id: properties of an object with default and value) or check (the check of the working state: errors and warnings with kind, object or slot and message; errors block the test play). Further kinds pass through to the editor; an unknown kind is an error that lists the kinds the editor knows. Result as JSON."
+        description = "Queries the editor: query = {\"kind\": ...} with editor (surface: title, dialog, status, selection, camera_target = point the game camera looks at, active_owner = owner of placed objects 0-7 or 8 neutral, placing = type waiting to be placed or null), document (origin, modified, undo/redo, counts, files), objects (filters ids, guid, area [x0, z0, x1, z1], limit; default limit 200; total = number found), players (with resources and start_position), level_defaults (resources, season), palette (types to place: filters nation, category, name, entry object/start_position/ambient, limit; default limit 200), catalog (guid: properties of a type with kind, range or options and default), properties (id: properties of an object with default and value) check (the check of the working state: errors and warnings with kind, object or slot and message; errors block the test play), terrain_at (x, z: height, tile with texture and walkability, nearest grid point with tint), terrain_raster (rect = [x0, z0, x1, z1] tiles inclusive, at most 4096: textures, heights and tints of the grid points around them), walkability (rect of tiles, at most 16384: rows of letters . walkable, ^ steep, ~ shallow water, = deep water, x not buildable, counts) or water (the set_water fields and steepness_limit). Further kinds pass through to the editor; an unknown kind is an error that lists the kinds the editor knows. Result as JSON."
     )]
     async fn editor_query(
         &self,
@@ -1246,6 +1246,20 @@ impl ViewerServer {
     }
 
     #[tool(
+        description = "Switches the overlay walkability of the editor mode terrain on or off, like its switch in the editor's left panel: the window colors the tiles half transparent as walkable, steep, shallow water, deep water or not buildable (the simulation's classification of the tiles: highest corner against the water level, steepness limit, texture bits), drawn in the editor mode terrain and kept up to date after every command, undo and redo. The values themselves: editor_query walkability. Result: the state of the surface as editor_query editor (walkability_overlay)."
+    )]
+    async fn editor_overlay(
+        &self,
+        Parameters(p): Parameters<EditorOverlayParams>,
+    ) -> Result<CallToolResult, McpError> {
+        let command = Command::EditorOverlay {
+            walkability: p.walkability,
+        };
+        let mut session = self.session.lock().await;
+        Ok(reply(crate::tools_editor::run(&mut session, command).await))
+    }
+
+    #[tool(
         description = "Starts a test play of the level as it is in the editor, without saving: the match loads the working state through the memory layer like a match from a file and runs embedded in the editor window with the game UI. slot = the player's slot (default: the first human player); the other slots follow their type. A map plays in free play without its level script, a scenario (level script with victory or defeat) like a campaign level with its script. The window runs the match in real time; paused = true starts it paused at step 0, so that editor_test_step gives exactly the steps asked for. Errors of the check of the level (editor_query check) block it: the error names them. Result: the report as editor_test_report."
     )]
     async fn editor_test_start(
@@ -1318,7 +1332,7 @@ impl ServerHandler for ViewerServer {
                  then viewer_time pause and viewer_input with step actions for bit-exact \
                  repeatable checks; viewer_state and viewer_screenshot for reading values. \
                  The level editor: editor_start (or editor_attach), then editor_open, editor_query, \
-                 editor_command, editor_undo, editor_redo, editor_save, editor_screenshot, editor_mode; test play with \
+                 editor_command, editor_undo, editor_redo, editor_save, editor_screenshot, editor_mode, editor_overlay; test play with \
                  editor_test_start, editor_test_step, editor_test_report, editor_test_set, editor_test_end. \
                  Description: docs/viewer-control.md.",
             )
@@ -2554,6 +2568,7 @@ mod tests {
             "editor_screenshot",
             "editor_close",
             "editor_mode",
+            "editor_overlay",
             "editor_test_start",
             "editor_test_step",
             "editor_test_report",
@@ -2585,6 +2600,11 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(result.is_error, Some(false));
+        let result = server
+            .editor_overlay(Parameters(EditorOverlayParams { walkability: true }))
+            .await
+            .unwrap();
+        assert_eq!(result.is_error, Some(false));
         // Checked before sending: a command without op does not reach the editor.
         let result = server
             .editor_command(Parameters(EditorCommandParams {
@@ -2608,6 +2628,7 @@ mod tests {
                 Command::EditorMode {
                     mode: opennml_control::EditorMode::Terrain
                 },
+                Command::EditorOverlay { walkability: true },
                 Command::Screenshot {
                     overlay: false,
                     max_size: Some(SCREENSHOT_MAX_SIZE),
