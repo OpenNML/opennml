@@ -19,6 +19,7 @@ mod players;
 mod preview;
 mod query;
 mod script;
+mod terrain;
 mod test_panel;
 mod test_play;
 #[cfg(test)]

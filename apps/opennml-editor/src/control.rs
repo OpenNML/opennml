@@ -24,6 +24,7 @@ pub const AVAILABLE: &[&str] = &[
     "editor_save",
     "editor_close",
     "editor_dialog",
+    "editor_mode",
     "editor_test_start",
     "editor_test_step",
     "editor_test_report",
@@ -150,6 +151,10 @@ pub fn execute(editor: &mut Editor, command: Command) -> Result<Reply, String> {
                 }
                 _ => Err("no warning about unsaved changes is open".into()),
             }
+        }
+        Command::EditorMode { mode } => {
+            let actions = editor.set_mode(mode)?;
+            Ok(Reply::new(query::editor_state(editor), actions))
         }
         other => Err(unavailable(&other)),
     }
