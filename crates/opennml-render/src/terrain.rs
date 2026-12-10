@@ -8,7 +8,7 @@ use bytemuck::{Pod, Zeroable};
 use image::RgbaImage;
 use opennml_formats::prj::Project;
 use opennml_world::chunks::{ChunkTextures, build_chunk_textures};
-use opennml_world::terrain::{FogFactors, Terrain, TerrainChange};
+use opennml_world::terrain::{FogFactors, GridRect, Terrain, TerrainChange};
 use wgpu::util::DeviceExt;
 
 use crate::shared::{ALPHA_BLEND, PipelineDesc, Shared, pipeline, shader};
@@ -134,9 +134,80 @@ struct SplatDraw {
 
 struct ChunkGpu {
     vertex_buffer: wgpu::Buffer,
+    textures: ChunkTexturesGpu,
+}
+
+/// Base texture, alpha maps and tile lists of a block on the GPU.
+struct ChunkTexturesGpu {
     base_bind_group: wgpu::BindGroup,
     splat_indices: Option<wgpu::Buffer>,
     splats: Vec<SplatDraw>,
+    /// Base texture and alpha maps (the bind groups refer to their views).
+    _textures: Vec<GpuTexture>,
+}
+
+/// What builds the textures of blocks: the ground textures by `TEX_GUID` on the CPU (sampled for the base texture)
+/// and on the GPU (with mip levels, drawn in the alpha pass), and the second texture of the base pass.
+pub struct GroundTextures<'a> {
+    pub project: &'a Project,
+    pub images: &'a HashMap<u32, RgbaImage>,
+    pub ground: &'a HashMap<u32, GpuTexture>,
+    pub white: &'a GpuTexture,
+}
+
+impl ChunkTexturesGpu {
+    /// Builds the textures of block `chunk` like `TerrainChunk_BuildBaseTexture` and `TerrainChunk_BuildAlphaMaps`.
+    fn new(
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        shared: &Shared,
+        terrain: &Terrain,
+        textures: &GroundTextures<'_>,
+        chunk: usize,
+    ) -> Self {
+        let c = terrain.chunk_size();
+        let built: ChunkTextures =
+            build_chunk_textures(terrain, textures.project, textures.images, chunk);
+        let base = upload_rgba(device, queue, &built.base, false, "Base texture");
+        let base_bind_group = shared.textures(device, &base.view, &textures.white.view);
+        let mut owned = vec![base];
+        let mut indices = Vec::new();
+        let mut splats = Vec::new();
+        for layer in &built.layers {
+            let alpha = upload_gray(device, queue, &layer.alpha, "Alpha map");
+            for texture in &layer.textures {
+                let Some(ground_texture) = textures.ground.get(&texture.guid) else {
+                    continue;
+                };
+                if texture.tiles.is_empty() {
+                    continue;
+                }
+                let first_index = indices.len() as u32;
+                for &tile in &texture.tiles {
+                    indices.extend_from_slice(&tile_indices(c, tile as usize));
+                }
+                splats.push(SplatDraw {
+                    bind_group: shared.textures(device, &ground_texture.view, &alpha.view),
+                    first_index,
+                    index_count: indices.len() as u32 - first_index,
+                });
+            }
+            owned.push(alpha);
+        }
+        let splat_indices = (!indices.is_empty()).then(|| {
+            device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+                label: Some("Alpha pass"),
+                contents: bytemuck::cast_slice(&indices),
+                usage: wgpu::BufferUsages::INDEX,
+            })
+        });
+        Self {
+            base_bind_group,
+            splat_indices,
+            splats,
+            _textures: owned,
+        }
+    }
 }
 
 /// Terrain of a level on the GPU.
@@ -154,7 +225,6 @@ pub struct TerrainGpu {
     skirt_vertex_count: u32,
     /// Most recently written factors of the fog of war (`None` = factor 1).
     fog: Option<FogFactors>,
-    _textures: Vec<GpuTexture>,
 }
 
 const TERRAIN_ATTRIBUTES: [wgpu::VertexAttribute; 5] = wgpu::vertex_attr_array![
@@ -164,19 +234,14 @@ const SKIRT_ATTRIBUTES: [wgpu::VertexAttribute; 2] =
     wgpu::vertex_attr_array![0 => Float32x3, 1 => Unorm8x4];
 
 impl TerrainGpu {
-    /// Builds all chunks; `ground` are the ground textures by `TEX_GUID` (with mip levels),
-    /// `white` serves as the second texture of the base pass.
-    #[allow(clippy::too_many_arguments)]
+    /// Builds all chunks with the ground textures of `textures`.
     pub fn new(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         shared: &Shared,
         color_format: wgpu::TextureFormat,
         terrain: &Terrain,
-        project: &Project,
-        images: &HashMap<u32, RgbaImage>,
-        ground: &HashMap<u32, GpuTexture>,
-        white: &GpuTexture,
+        textures: &GroundTextures<'_>,
     ) -> Self {
         let module = shader(device, "Terrain", include_str!("shaders/terrain.wgsl"));
         let layout = wgpu::VertexBufferLayout {
@@ -233,54 +298,17 @@ impl TerrainGpu {
             contents: bytemuck::cast_slice(&all_tiles),
             usage: wgpu::BufferUsages::INDEX,
         });
-        let mut textures = Vec::new();
         let mut chunks = Vec::with_capacity(terrain.chunk_count());
         for chunk in 0..terrain.chunk_count() {
-            let built: ChunkTextures = build_chunk_textures(terrain, project, images, chunk);
             let vertices = chunk_vertices(terrain, chunk, None);
             let vertex_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some("Chunk"),
                 contents: bytemuck::cast_slice(&vertices),
                 usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
             });
-            let base = upload_rgba(device, queue, &built.base, false, "Base texture");
-            let base_bind_group = shared.textures(device, &base.view, &white.view);
-            textures.push(base);
-            let mut indices = Vec::new();
-            let mut splats = Vec::new();
-            for layer in &built.layers {
-                let alpha = upload_gray(device, queue, &layer.alpha, "Alpha map");
-                for texture in &layer.textures {
-                    let Some(ground_texture) = ground.get(&texture.guid) else {
-                        continue;
-                    };
-                    if texture.tiles.is_empty() {
-                        continue;
-                    }
-                    let first_index = indices.len() as u32;
-                    for &tile in &texture.tiles {
-                        indices.extend_from_slice(&tile_indices(c, tile as usize));
-                    }
-                    splats.push(SplatDraw {
-                        bind_group: shared.textures(device, &ground_texture.view, &alpha.view),
-                        first_index,
-                        index_count: indices.len() as u32 - first_index,
-                    });
-                }
-                textures.push(alpha);
-            }
-            let splat_indices = (!indices.is_empty()).then(|| {
-                device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                    label: Some("Alpha pass"),
-                    contents: bytemuck::cast_slice(&indices),
-                    usage: wgpu::BufferUsages::INDEX,
-                })
-            });
             chunks.push(ChunkGpu {
                 vertex_buffer,
-                base_bind_group,
-                splat_indices,
-                splats,
+                textures: ChunkTexturesGpu::new(device, queue, shared, terrain, textures, chunk),
             });
         }
         let skirt = skirt_vertices(terrain);
@@ -299,7 +327,6 @@ impl TerrainGpu {
             skirt_buffer,
             skirt_vertex_count: skirt.len() as u32,
             fog: None,
-            _textures: textures,
         }
     }
 
@@ -351,17 +378,36 @@ impl TerrainGpu {
 
     /// After a change of `terrain` (level editor): rewrites the vertex buffers of the blocks holding a grid point of
     /// [`TerrainChange::vertices`] (positions and lit colors, with the most recently set fog factors) and the edge
-    /// skirts (they follow the edge heights and the water level). Base textures, alpha maps and tile lists stay.
+    /// skirts (they follow the edge heights and the water level). Base textures, alpha maps and tile lists stay
+    /// ([`TerrainGpu::rebuild_textures`]).
     pub fn terrain_changed(&self, queue: &wgpu::Queue, terrain: &Terrain, change: &TerrainChange) {
         if let Some(points) = change.vertices(terrain) {
             for index in terrain.chunks_with_points(points) {
                 self.write_chunk(queue, terrain, index);
             }
         }
-        if !change.is_empty() {
+        if change.heights.is_some() || change.water_params {
             let skirt = skirt_vertices(terrain);
             debug_assert_eq!(skirt.len() as u32, self.skirt_vertex_count);
             queue.write_buffer(&self.skirt_buffer, 0, bytemuck::cast_slice(&skirt));
+        }
+    }
+
+    /// After the ground textures of `tiles` changed (level editor): builds base texture, alpha maps and tile lists
+    /// of the blocks that blend these tiles anew ([`Terrain::chunks_with_tiles`]), with the ground textures of
+    /// `textures` (a texture missing there draws black in the base pass and nothing in the alpha pass).
+    pub fn rebuild_textures(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        shared: &Shared,
+        terrain: &Terrain,
+        textures: &GroundTextures<'_>,
+        tiles: GridRect,
+    ) {
+        for chunk in terrain.chunks_with_tiles(tiles) {
+            self.chunks[chunk].textures =
+                ChunkTexturesGpu::new(device, queue, shared, terrain, textures, chunk);
         }
     }
 
@@ -381,13 +427,14 @@ impl TerrainGpu {
         for chunk in &self.chunks {
             pass.set_vertex_buffer(0, chunk.vertex_buffer.slice(..));
             pass.set_pipeline(&self.base_pipeline);
-            pass.set_bind_group(1, &chunk.base_bind_group, &[]);
+            let textures = &chunk.textures;
+            pass.set_bind_group(1, &textures.base_bind_group, &[]);
             pass.set_index_buffer(self.tile_indices.slice(..), wgpu::IndexFormat::Uint32);
             pass.draw_indexed(0..self.tile_index_count, 0, 0..1);
-            if let Some(indices) = &chunk.splat_indices {
+            if let Some(indices) = &textures.splat_indices {
                 pass.set_pipeline(&self.splat_pipeline);
                 pass.set_index_buffer(indices.slice(..), wgpu::IndexFormat::Uint32);
-                for splat in &chunk.splats {
+                for splat in &textures.splats {
                     pass.set_bind_group(1, &splat.bind_group, &[]);
                     pass.draw_indexed(
                         splat.first_index..splat.first_index + splat.index_count,
@@ -513,20 +560,28 @@ mod tests {
             "White",
         );
         let mut t = terrain(4);
-        let gpu = TerrainGpu::new(
-            &device,
-            &queue,
-            &shared,
-            CAPTURE_FORMAT,
-            &t,
-            &Project::default(),
-            &HashMap::new(),
-            &HashMap::new(),
-            &white,
-        );
+        let project = Project::default();
+        let (images, ground) = (HashMap::new(), HashMap::new());
+        let textures = GroundTextures {
+            project: &project,
+            images: &images,
+            ground: &ground,
+            white: &white,
+        };
+        let mut gpu = TerrainGpu::new(&device, &queue, &shared, CAPTURE_FORMAT, &t, &textures);
         // A height change at the edge rewrites block vertices and the edge skirts in place.
         let change = t.set_heights([(4, 2, 50.0), (2, 2, -30.0)]);
         gpu.terrain_changed(&queue, &t, &change);
+        // A texture change builds the textures of the blocks around it anew.
+        let change = t.set_tiles([(1, 1, Some(2))]);
+        gpu.rebuild_textures(
+            &device,
+            &queue,
+            &shared,
+            &t,
+            &textures,
+            change.tiles.unwrap(),
+        );
         let error = pollster::block_on(scope.pop());
         assert!(error.is_none(), "validation error: {error:?}");
     }

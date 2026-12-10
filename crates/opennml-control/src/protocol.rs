@@ -81,8 +81,9 @@ use crate::keys::check_key;
 /// 53 = editor surface: document command `duplicate_objects`, `rotate_objects` with an optional `position` per
 /// object (turn about a center in one step), and the editor `state` with `active_owner` and `placing`.
 /// 54 = editor terrain: document commands `set_height_rect`, `brush_stroke`, `set_water` and
-/// `set_steepness_limit`; `editor_mode` and the editor `state` with `mode`, `tool`, `brush`, `stroke` and
-/// `level_size`.
+/// `set_steepness_limit`, `set_texture_rect` and the texture tool of `brush_stroke`; `editor_mode`, the editor
+/// `state` with `mode`, `tool`, `brush`, `stroke`, `level_size`, `texture` and `pipette`, and the editor query kind
+/// `ground_textures`.
 pub const PROTOCOL_VERSION: u32 = 54;
 
 /// Error message of the control channel when the viewer no longer accepts commands (event loop
@@ -3022,7 +3023,7 @@ mod tests {
         // 49 = sound driver; 50 = host migration; 51 = game data check; 52 = level editor (`editor_*`);
         // 53 = editor surface (`duplicate_objects`, `rotate_objects` with `position`, editor state);
         // 54 = editor terrain (`set_height_rect`, `brush_stroke`, `set_water`,
-        // `set_steepness_limit`, `editor_mode`).
+        // `set_steepness_limit`, `set_texture_rect`, `editor_mode`, ground textures).
         assert_eq!(PROTOCOL_VERSION, 54);
     }
 

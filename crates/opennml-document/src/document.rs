@@ -28,6 +28,7 @@ mod players;
 mod preview;
 mod properties;
 mod terrain;
+mod texture;
 mod water;
 
 use history::History;

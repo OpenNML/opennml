@@ -224,6 +224,7 @@ mod tests {
             16,
             "editor: water and steepness limit"
         );
+        assert_eq!(in_range(99_900..99_930), 10, "editor: ground textures");
         assert_eq!(en.len(), de.len());
         for (&(id, de), &(en_id, en)) in de.iter().zip(en) {
             assert_eq!(id, en_id, "same order");

@@ -1385,8 +1385,13 @@ impl MapView {
             return;
         }
         self.quadtree = TerrainQuadtree::new(&self.scene.terrain);
-        self.renderer
-            .update_terrain(device, queue, &self.scene.terrain, change);
+        self.renderer.update_terrain(
+            device,
+            queue,
+            &self.scene.terrain,
+            &self.scene.project,
+            change,
+        );
     }
 
     /// Sets `ParticlesQuality` and recreates the effects as if the map were reloaded

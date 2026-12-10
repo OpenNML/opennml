@@ -42,6 +42,20 @@ pub enum BrushTool {
     /// it by their weight per stamp. The strength does not matter. The editor takes the height under the first point
     /// of the stroke.
     Flatten { height: f32 },
+    /// Gives every tile whose center a stamp hits the ground texture `guid` (`TEX_GUID` of the project file), with no
+    /// opacity: strength and falloff do not matter ([`PaintStroke`] with [`PaintCells::Tiles`]). The heights stay.
+    Texture { guid: u32 },
+}
+
+impl BrushTool {
+    /// Does the tool change the heights ([`HeightStroke`])? The others paint values of tiles or grid points
+    /// ([`PaintStroke`]).
+    pub fn shapes_heights(&self) -> bool {
+        match self {
+            Self::Raise | Self::Lower | Self::Smooth | Self::Flatten { .. } => true,
+            Self::Texture { .. } => false,
+        }
+    }
 }
 
 /// Size and effect of a brush.
@@ -116,6 +130,9 @@ pub fn stamp(
     center: [f32; 2],
     heights: &impl Heights,
 ) -> Vec<(usize, usize, f32)> {
+    if !tool.shapes_heights() {
+        return Vec::new();
+    }
     let (verts_x, verts_z) = heights.verts();
     let range = |c: f32, verts: usize| {
         let last = (verts - 1) as f32;
@@ -146,6 +163,7 @@ pub fn stamp(
                 }
                 BrushTool::Flatten { height } if weight >= 1.0 => height,
                 BrushTool::Flatten { height } => h + (height - h) * weight,
+                BrushTool::Texture { .. } => continue,
             };
             out.push((x, z, new));
         }
@@ -308,5 +326,134 @@ impl HeightStroke {
             index / self.verts_x,
             self.heights[index],
         )
+    }
+}
+
+/// What a painting brush paints: the tiles whose center a stamp hits (ground textures) or the grid points it hits.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PaintCells {
+    Tiles,
+    GridPoints,
+}
+
+impl PaintCells {
+    /// Position of cell `(0, 0)` in grid coordinates (cell `(x, z)` lies at `(x, z)` plus this).
+    fn offset(self) -> f32 {
+        match self {
+            Self::Tiles => 0.5,
+            Self::GridPoints => 0.0,
+        }
+    }
+
+    /// Number of cells in x and z on `terrain`.
+    fn count(self, terrain: &Terrain) -> (usize, usize) {
+        match self {
+            Self::Tiles => (terrain.dim_x(), terrain.dim_z()),
+            Self::GridPoints => (terrain.verts_x, terrain.verts_z),
+        }
+    }
+}
+
+/// The cells `(x, z)` of a grid of `count` cells that one stamp of `radius` tiles at `center` (grid coordinates)
+/// hits: those whose position is closer to the center than the radius, in file order (z outer, x inner). There is
+/// no opacity: a hit cell takes the painted value whole.
+pub fn paint_stamp(
+    cells: PaintCells,
+    radius: f32,
+    center: [f32; 2],
+    count: (usize, usize),
+) -> Vec<(usize, usize)> {
+    let offset = cells.offset();
+    let range = |c: f32, n: usize| {
+        let low = (c - radius - offset).ceil().clamp(0.0, n as f32) as usize;
+        let high = (c + radius - offset).floor().min(n as f32 - 1.0);
+        (low, high)
+    };
+    let ((x0, x1), (z0, z1)) = (range(center[0], count.0), range(center[1], count.1));
+    if x1 < 0.0 || z1 < 0.0 {
+        return Vec::new();
+    }
+    let (x1, z1) = (x1 as usize, z1 as usize);
+    let mut out = Vec::new();
+    for z in z0..=z1 {
+        for x in x0..=x1 {
+            let (dx, dz) = (x as f32 + offset - center[0], z as f32 + offset - center[1]);
+            if (dx * dx + dz * dz).sqrt() < radius {
+                out.push((x, z));
+            }
+        }
+    }
+    out
+}
+
+/// A stroke of a painting tool (ground texture, tint): stamps along its points ([`StampPath`]) and collects the
+/// cells they hit. The document executes [`crate::Command::BrushStroke`] with a painting tool with it; a view
+/// previews the stroke being dragged with it (paint what [`PaintStroke::push`] gives), with the same result.
+#[derive(Debug, Clone)]
+pub struct PaintStroke {
+    cells: PaintCells,
+    radius: f32,
+    path: StampPath,
+    count: (usize, usize),
+    /// Cells a stamp hit.
+    hit: Vec<bool>,
+    stamps: usize,
+}
+
+impl PaintStroke {
+    /// A stroke on the cells of `terrain`. [`CommandError::InvalidBrush`].
+    pub fn new(cells: PaintCells, brush: Brush, terrain: &Terrain) -> Result<Self, CommandError> {
+        brush.check()?;
+        let count = cells.count(terrain);
+        Ok(Self {
+            cells,
+            radius: brush.radius,
+            path: StampPath::new(&brush, [terrain.params.size_x, terrain.params.size_z]),
+            count,
+            hit: vec![false; count.0 * count.1],
+            stamps: 0,
+        })
+    }
+
+    /// Adds the world position `[x, z]` and stamps along the line to it: gives the cells these stamps hit for the
+    /// first time in the stroke, in file order. [`CommandError::NotFinite`] for a position that is not finite,
+    /// [`CommandError::TooManyStamps`] beyond [`MAX_STAMPS`]; the stroke is unchanged then.
+    pub fn push(&mut self, point: [f32; 2]) -> Result<Vec<(usize, usize)>, CommandError> {
+        if !point.iter().all(|v| v.is_finite()) {
+            return Err(CommandError::NotFinite);
+        }
+        let mut path = self.path.clone();
+        let centers = path.push(point);
+        if self.stamps + centers.len() > MAX_STAMPS {
+            return Err(CommandError::TooManyStamps {
+                max: MAX_STAMPS as u32,
+            });
+        }
+        self.path = path;
+        self.stamps += centers.len();
+        let mut new = Vec::new();
+        for center in centers {
+            for (x, z) in paint_stamp(self.cells, self.radius, center, self.count) {
+                let index = z * self.count.0 + x;
+                if !self.hit[index] {
+                    self.hit[index] = true;
+                    new.push(index);
+                }
+            }
+        }
+        new.sort_unstable();
+        Ok(new.into_iter().map(|index| self.cell(index)).collect())
+    }
+
+    /// Every cell a stamp of the stroke hit, in file order.
+    pub fn hits(&self) -> Vec<(usize, usize)> {
+        (0..self.hit.len())
+            .filter(|&index| self.hit[index])
+            .map(|index| self.cell(index))
+            .collect()
+    }
+
+    fn cell(&self, index: usize) -> (usize, usize) {
+        (index % self.count.0, index / self.count.0)
     }
 }

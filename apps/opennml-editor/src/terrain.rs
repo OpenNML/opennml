@@ -4,14 +4,18 @@
 //! Pressing on the map starts a stroke, dragging adds points, releasing executes exactly one
 //! [`Command::BrushStroke`]; Escape or a right-click while dragging discards it, and the document stays unchanged.
 //! While dragging, the map view shows the stroke ([`Action::PreviewStroke`]) computed by the same
-//! [`HeightStroke`] the document runs for the command, so the result after releasing equals the preview.
+//! [`HeightStroke`] (or [`PaintStroke`] for the texture brush) the document runs for the command, so the result after
+//! releasing equals the preview. A tool that paints a value has a pipette: a press then takes the value under the
+//! pointer and switches back to the brush ([`Editor::pick`]).
 //!
 //! The state lives in the [`Editor`] without egui (mode, [`TerrainTools`], the running [`Stroke`]); the map view only
 //! turns mouse positions into ground points and shows the previews.
 
 use opennml_control::EditorMode;
 use opennml_document::Command;
-use opennml_document::brush::{Brush, BrushTool, HeightStroke, MAX_RADIUS};
+use opennml_document::brush::{
+    Brush, BrushTool, HeightStroke, MAX_RADIUS, PaintCells, PaintStroke,
+};
 use serde::Serialize;
 
 use crate::editor::{Action, Editor};
@@ -60,17 +64,21 @@ pub enum TerrainTool {
     Smooth,
     /// [`BrushTool::Flatten`] to the height under the first point of the stroke.
     Flatten,
+    /// [`BrushTool::Texture`] with the chosen ground texture ([`TerrainTools::texture`]); has a pipette.
+    Texture,
 }
 
 impl TerrainTool {
     /// The tools in the order of the panel.
-    pub const ALL: [TerrainTool; 3] = [Self::RaiseLower, Self::Smooth, Self::Flatten];
+    pub const ALL: [TerrainTool; 4] =
+        [Self::RaiseLower, Self::Smooth, Self::Flatten, Self::Texture];
 
     fn name(self) -> i32 {
         match self {
             Self::RaiseLower => ids::RAISE_LOWER,
             Self::Smooth => ids::SMOOTH,
             Self::Flatten => ids::FLATTEN,
+            Self::Texture => crate::ground_texture::ids::TEXTURE,
         }
     }
 
@@ -79,15 +87,39 @@ impl TerrainTool {
             Self::RaiseLower => ids::RAISE_LOWER_HINT,
             Self::Smooth => ids::SMOOTH_HINT,
             Self::Flatten => ids::FLATTEN_HINT,
+            Self::Texture => crate::ground_texture::ids::TEXTURE_HINT,
+        }
+    }
+
+    /// Does the tool paint a value that a pipette can take from the terrain?
+    pub fn has_pipette(self) -> bool {
+        match self {
+            Self::Texture => true,
+            Self::RaiseLower | Self::Smooth | Self::Flatten => false,
         }
     }
 }
 
-/// The chosen tool and brush of the editor mode terrain; they stay when the mode or the level changes.
+/// The chosen tool, brush and painted values of the editor mode terrain; they stay when the mode or the level
+/// changes.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct TerrainTools {
     pub tool: TerrainTool,
     pub brush: Brush,
+    /// The ground texture the texture brush paints (`TEX_GUID`); `None` until one is chosen in the palette or with
+    /// the pipette.
+    pub texture: Option<u32>,
+    /// A press on the map takes the value of the tool there ([`TerrainTool::has_pipette`]) instead of painting, then
+    /// the brush is back.
+    pub pipette: bool,
+}
+
+impl TerrainTools {
+    /// Chooses `tool`; the pipette ends.
+    pub fn choose(&mut self, tool: TerrainTool) {
+        self.tool = tool;
+        self.pipette = false;
+    }
 }
 
 impl Default for TerrainTools {
@@ -99,19 +131,28 @@ impl Default for TerrainTools {
                 strength: 0.5,
                 falloff: 0.5,
             },
+            texture: None,
+            pipette: false,
         }
     }
 }
 
-/// The brush stroke being dragged: what the command at the release will be, and the stroke on the heights the
-/// preview shows.
+/// The brush stroke being dragged: what the command at the release will be, and the stroke the preview shows.
 #[derive(Debug, Clone)]
 pub struct Stroke {
     tool: BrushTool,
     brush: Brush,
-    heights: HeightStroke,
+    kind: StrokeKind,
     /// Points of the stroke in world coordinates `[x, z]`, without repeats.
     points: Vec<[f32; 2]>,
+}
+
+/// What a stroke changes: the heights of grid points, or a value painted on cells (tiles of the ground textures).
+#[derive(Debug, Clone)]
+enum StrokeKind {
+    Heights(HeightStroke),
+    /// Tiles painted with a ground texture (`TEX_GUID`).
+    Tiles(PaintStroke, u32),
 }
 
 impl Stroke {
@@ -132,6 +173,18 @@ pub enum StrokePreview {
     /// Heights of grid points `(x, z, height)` (apply with `Terrain::set_heights`); the objects on the terrain follow
     /// (`Document::objects_following`).
     Heights(Vec<(usize, usize, f32)>),
+    /// Ground textures of tiles `(x, z, texture)` (apply with `Terrain::set_tiles`; `None`: a GUID the project file
+    /// does not know).
+    Tiles(Vec<(usize, usize, Option<u32>)>),
+}
+
+impl StrokePreview {
+    fn is_empty(&self) -> bool {
+        match self {
+            Self::Heights(heights) => heights.is_empty(),
+            Self::Tiles(tiles) => tiles.is_empty(),
+        }
+    }
 }
 
 impl Editor {
@@ -163,17 +216,27 @@ impl Editor {
 
     /// Pressing on the ground point `at` (world `[x, z]`) in the editor mode terrain starts a stroke with the chosen
     /// tool and brush: raising becomes lowering with `lower` (Shift held), flattening takes the height of the terrain
-    /// at `at`. The first point stamps at once. A stroke still running is discarded first.
+    /// at `at`, the texture brush paints the chosen ground texture. The first point stamps at once. A stroke still
+    /// running is discarded first. With the pipette the press takes the value under `at` instead ([`Editor::pick`]).
     pub fn press_stroke(&mut self, at: [f32; 2], lower: bool) -> Vec<Action> {
         if self.mode != EditorMode::Terrain {
             return Vec::new();
         }
         let mut actions = self.cancel_stroke();
+        if self.terrain_tools.pipette {
+            self.pick(at);
+            return actions;
+        }
         let Some(doc) = &self.doc else {
             return actions;
         };
         let terrain = doc.terrain();
-        let TerrainTools { tool, brush } = self.terrain_tools;
+        let TerrainTools {
+            tool,
+            brush,
+            texture,
+            ..
+        } = self.terrain_tools;
         let tool = match tool {
             TerrainTool::RaiseLower if lower => BrushTool::Lower,
             TerrainTool::RaiseLower => BrushTool::Raise,
@@ -181,13 +244,28 @@ impl Editor {
             TerrainTool::Flatten => BrushTool::Flatten {
                 height: terrain.height_at(at[0], at[1]),
             },
+            TerrainTool::Texture => match texture {
+                Some(guid) => BrushTool::Texture { guid },
+                None => {
+                    self.status = Some(
+                        self.texts
+                            .get(crate::ground_texture::ids::NO_TEXTURE_CHOSEN),
+                    );
+                    return actions;
+                }
+            },
         };
-        match HeightStroke::new(tool, brush, terrain) {
-            Ok(heights) => {
+        let kind = match tool {
+            BrushTool::Texture { guid } => PaintStroke::new(PaintCells::Tiles, brush, terrain)
+                .map(|stroke| StrokeKind::Tiles(stroke, guid)),
+            _ => HeightStroke::new(tool, brush, terrain).map(StrokeKind::Heights),
+        };
+        match kind {
+            Ok(kind) => {
                 self.stroke = Some(Stroke {
                     tool,
                     brush,
-                    heights,
+                    kind,
                     points: Vec::new(),
                 });
                 actions.extend(self.drag_stroke(at));
@@ -195,6 +273,29 @@ impl Editor {
             Err(error) => self.refused(&error),
         }
         actions
+    }
+
+    /// The pipette: takes the value of the chosen tool at the ground point `at` (world `[x, z]`) as the chosen value
+    /// and switches back to the brush. Where there is none (outside the map, a GUID the project file does not know)
+    /// the pipette stays and the status line says why.
+    pub fn pick(&mut self, at: [f32; 2]) {
+        let Some(doc) = &self.doc else {
+            return;
+        };
+        match self.terrain_tools.tool {
+            TerrainTool::Texture => match doc.texture_at(at[0], at[1]) {
+                Some(guid) => {
+                    self.terrain_tools.texture = Some(guid);
+                    self.terrain_tools.pipette = false;
+                }
+                None => {
+                    self.status = Some(self.texts.get(crate::ground_texture::ids::NO_TEXTURE_HERE));
+                }
+            },
+            TerrainTool::RaiseLower | TerrainTool::Smooth | TerrainTool::Flatten => {
+                self.terrain_tools.pipette = false;
+            }
+        }
     }
 
     /// Adds the ground point `at` to the running stroke: the preview of the stamps it adds. A point the stroke cannot
@@ -206,13 +307,24 @@ impl Editor {
         if stroke.points.last() == Some(&at) {
             return Vec::new();
         }
-        match stroke.heights.push(at) {
-            Ok(heights) => {
+        let preview = match &mut stroke.kind {
+            StrokeKind::Heights(heights) => heights.push(at).map(StrokePreview::Heights),
+            StrokeKind::Tiles(tiles, guid) => tiles.push(at).map(|tiles| {
+                StrokePreview::Tiles(
+                    tiles
+                        .into_iter()
+                        .map(|(x, z)| (x, z, Some(*guid)))
+                        .collect(),
+                )
+            }),
+        };
+        match preview {
+            Ok(preview) => {
                 stroke.points.push(at);
-                if heights.is_empty() {
+                if preview.is_empty() {
                     Vec::new()
                 } else {
-                    vec![Action::PreviewStroke(StrokePreview::Heights(heights))]
+                    vec![Action::PreviewStroke(preview)]
                 }
             }
             Err(error) => {
@@ -223,17 +335,23 @@ impl Editor {
     }
 
     /// Releasing ends the running stroke with exactly one [`Command::BrushStroke`] of its points; a stroke that
-    /// changes no height gives no command. If the document refuses the command, the map shows the document again.
+    /// changes no height (no tile) gives no command. If the document refuses the command, the map shows the document
+    /// again.
     pub fn release_stroke(&mut self) -> Vec<Action> {
         let (Some(stroke), Some(doc)) = (self.stroke.take(), &self.doc) else {
             return Vec::new();
         };
         let terrain = doc.terrain();
-        let changes = stroke
-            .heights
-            .heights()
-            .into_iter()
-            .any(|(x, z, h)| terrain.vertex(x, z).position.y.to_bits() != h.to_bits());
+        let changes = match &stroke.kind {
+            StrokeKind::Heights(heights) => heights
+                .heights()
+                .into_iter()
+                .any(|(x, z, h)| terrain.vertex(x, z).position.y.to_bits() != h.to_bits()),
+            StrokeKind::Tiles(tiles, guid) => tiles
+                .hits()
+                .into_iter()
+                .any(|(x, z)| terrain.tile(x, z) != Some(*guid)),
+        };
         if !changes {
             return Vec::new();
         }
@@ -258,22 +376,32 @@ impl Editor {
         }
     }
 
-    /// The preview that shows the document's heights again where `stroke` changed the view.
+    /// The preview that shows the document's terrain again where `stroke` changed the view.
     fn restore(&self, stroke: &Stroke) -> Vec<Action> {
         let Some(doc) = &self.doc else {
             return Vec::new();
         };
         let terrain = doc.terrain();
-        let heights: Vec<(usize, usize, f32)> = stroke
-            .heights
-            .heights()
-            .into_iter()
-            .map(|(x, z, _)| (x, z, terrain.vertex(x, z).position.y))
-            .collect();
-        if heights.is_empty() {
+        let preview = match &stroke.kind {
+            StrokeKind::Heights(heights) => StrokePreview::Heights(
+                heights
+                    .heights()
+                    .into_iter()
+                    .map(|(x, z, _)| (x, z, terrain.vertex(x, z).position.y))
+                    .collect(),
+            ),
+            StrokeKind::Tiles(tiles, _) => StrokePreview::Tiles(
+                tiles
+                    .hits()
+                    .into_iter()
+                    .map(|(x, z)| (x, z, terrain.tile(x, z)))
+                    .collect(),
+            ),
+        };
+        if preview.is_empty() {
             return Vec::new();
         }
-        vec![Action::PreviewStroke(StrokePreview::Heights(heights))]
+        vec![Action::PreviewStroke(preview)]
     }
 
     fn refused(&mut self, error: &opennml_document::CommandError) {
@@ -322,32 +450,60 @@ impl Editor {
     }
 }
 
-/// The part of the left panel in the editor mode terrain: the tools and the brush.
-pub(crate) fn section(ui: &mut egui::Ui, t: Texts, tools: &mut TerrainTools) {
+/// The part of the left panel in the editor mode terrain: the tools and the brush; for the texture brush the
+/// pipette and the palette of the ground textures (`textures` of the project file, previews from `vfs`).
+pub(crate) fn section(
+    ui: &mut egui::Ui,
+    t: Texts,
+    tools: &mut TerrainTools,
+    palette: &mut crate::ground_texture::TexturePalette,
+    vfs: &opennml_rda::Vfs,
+    textures: &std::collections::BTreeMap<u32, opennml_formats::prj::ProjectTexture>,
+) {
+    use crate::ground_texture::ids as texture;
     ui.heading(t.get(ids::TERRAIN));
     ui.horizontal_wrapped(|ui| {
         for tool in TerrainTool::ALL {
             let button = egui::Button::selectable(tools.tool == tool, t.get(tool.name()));
             if ui.add(button).on_hover_text(t.get(tool.hint())).clicked() {
-                tools.tool = tool;
+                tools.choose(tool);
             }
         }
     });
     ui.add_space(4.0);
     ui.strong(t.get(ids::BRUSH));
+    // Textures are painted whole: strength and falloff do not matter.
+    let shapes = !tools.tool.has_pipette();
     let brush = &mut tools.brush;
     egui::Grid::new("brush").num_columns(2).show(ui, |ui| {
         ui.label(t.get(ids::RADIUS));
         ui.add(egui::Slider::new(&mut brush.radius, MIN_RADIUS..=MAX_RADIUS).logarithmic(true));
         ui.end_row();
         ui.label(t.get(ids::STRENGTH));
-        ui.add(egui::Slider::new(&mut brush.strength, MIN_STRENGTH..=1.0));
+        ui.add_enabled(
+            shapes,
+            egui::Slider::new(&mut brush.strength, MIN_STRENGTH..=1.0),
+        );
         ui.end_row();
         ui.label(t.get(ids::FALLOFF));
-        ui.add(egui::Slider::new(&mut brush.falloff, 0.0..=1.0));
+        ui.add_enabled(shapes, egui::Slider::new(&mut brush.falloff, 0.0..=1.0));
         ui.end_row();
     });
     ui.small(t.get(ids::BRUSH_KEYS));
+    if tools.tool != TerrainTool::Texture {
+        return;
+    }
+    ui.small(t.get(texture::WHOLE_TILES));
+    ui.add_space(4.0);
+    let pipette = egui::Button::selectable(tools.pipette, t.get(texture::PIPETTE));
+    if ui
+        .add(pipette)
+        .on_hover_text(t.get(texture::PIPETTE_HINT))
+        .clicked()
+    {
+        tools.pipette = !tools.pipette;
+    }
+    palette.show(ui, t, vfs, textures, &mut tools.texture);
 }
 
 #[cfg(test)]
@@ -740,11 +896,167 @@ mod tests {
         assert!(locked.contains("locked"), "{locked}");
     }
 
+    /// The tiles `preview` shows after the previews among `actions`.
+    fn show_tiles(preview: &mut Terrain, actions: &[Action]) {
+        for action in actions {
+            if let Action::PreviewStroke(StrokePreview::Tiles(tiles)) = action {
+                preview.set_tiles(tiles.iter().copied());
+            }
+        }
+    }
+
+    /// A ground texture of the project other than the one of the tile at `at`.
+    fn other_texture(editor: &Editor, at: [f32; 2]) -> u32 {
+        let doc = editor.doc.as_ref().unwrap();
+        let here = doc.texture_at(at[0], at[1]);
+        *doc.project_textures()
+            .keys()
+            .find(|&&guid| Some(guid) != here)
+            .unwrap()
+    }
+
+    /// The texture brush paints the chosen ground texture: press, drag and release give one brush stroke with the
+    /// texture tool; the map view showed the tiles while dragging as the document has them afterwards.
+    #[test]
+    fn the_texture_brush_paints_the_chosen_ground_texture_in_one_stroke_as_previewed() {
+        let dir = tempfile::tempdir().unwrap();
+        let Some(mut editor) = river(dir.path()) else {
+            return;
+        };
+        terrain_mode(&mut editor);
+        let before = editor.doc.as_ref().unwrap().terrain().clone();
+        let mut preview = before.clone();
+        let guid = other_texture(&editor, middle(&editor, 0.0));
+        editor.terrain_tools.choose(TerrainTool::Texture);
+        editor.terrain_tools.texture = Some(guid);
+
+        show_tiles(
+            &mut preview,
+            &editor.press_stroke(middle(&editor, 0.0), true),
+        );
+        for dx in [1.0, 2.0, 3.0] {
+            show_tiles(&mut preview, &editor.drag_stroke(middle(&editor, dx)));
+        }
+        let doc = editor.doc.as_ref().unwrap();
+        assert!(!doc.is_modified(), "the document stays while dragging");
+        assert_ne!(preview.tiles, before.tiles);
+        assert_eq!(preview.vertices, before.vertices, "the heights stay");
+
+        let actions = editor.release_stroke();
+        assert!(
+            matches!(
+                actions[..],
+                [Action::TerrainChanged(_), Action::ObjectsChanged]
+            ),
+            "{actions:?}"
+        );
+        let doc = editor.doc.as_ref().unwrap();
+        assert_eq!(doc.terrain().tiles, preview.tiles);
+        assert_eq!(doc.terrain().vertices, before.vertices);
+        let at = middle(&editor, 2.0);
+        assert_eq!(doc.texture_at(at[0], at[1]), Some(guid));
+        match doc.next_undo() {
+            Some(Command::BrushStroke { tool, points, .. }) => {
+                assert_eq!(*tool, BrushTool::Texture { guid });
+                assert_eq!(points.len(), 4);
+            }
+            other => panic!("{other:?}"),
+        }
+
+        // A discarded texture stroke shows the document's tiles again.
+        let mut preview = doc.terrain().clone();
+        let start = preview.tiles.clone();
+        editor.terrain_tools.texture = Some(other_texture(&editor, middle(&editor, 6.0)));
+        show_tiles(
+            &mut preview,
+            &editor.press_stroke(middle(&editor, 6.0), false),
+        );
+        assert_ne!(preview.tiles, start);
+        show_tiles(&mut preview, &editor.cancel_stroke());
+        assert_eq!(preview.tiles, start);
+        editor.undo();
+        assert!(!editor.doc.as_ref().unwrap().is_modified(), "one step");
+    }
+
+    /// Without a chosen ground texture the texture brush starts no stroke and says why.
+    #[test]
+    fn the_texture_brush_needs_a_chosen_ground_texture() {
+        let dir = tempfile::tempdir().unwrap();
+        let Some(mut editor) = river(dir.path()) else {
+            return;
+        };
+        terrain_mode(&mut editor);
+        editor.terrain_tools.choose(TerrainTool::Texture);
+        assert_eq!(editor.terrain_tools.texture, None);
+        assert!(editor.press_stroke(middle(&editor, 0.0), false).is_empty());
+        assert!(editor.stroke.is_none());
+        assert!(editor.status.is_some());
+    }
+
+    /// The pipette takes the ground texture of the tile under the click as the chosen texture and switches back to
+    /// the brush; it starts no stroke and leaves the document as it is. Choosing another tool ends the pipette.
+    #[test]
+    fn the_pipette_takes_the_ground_texture_of_a_tile_and_switches_back_to_the_brush() {
+        let dir = tempfile::tempdir().unwrap();
+        let Some(mut editor) = river(dir.path()) else {
+            return;
+        };
+        terrain_mode(&mut editor);
+        let at = middle(&editor, 1.0);
+        let here = editor.doc.as_ref().unwrap().texture_at(at[0], at[1]);
+        assert!(here.is_some());
+        editor.terrain_tools.choose(TerrainTool::Texture);
+        editor.terrain_tools.texture = Some(other_texture(&editor, at));
+        editor.terrain_tools.pipette = true;
+
+        assert!(editor.press_stroke(at, false).is_empty());
+        assert_eq!(editor.terrain_tools.texture, here);
+        assert!(!editor.terrain_tools.pipette, "back to the brush");
+        assert!(editor.stroke.is_none());
+        assert!(editor.release_stroke().is_empty());
+        assert!(!editor.doc.as_ref().unwrap().is_modified());
+
+        // Outside the map the pipette takes nothing and stays.
+        editor.terrain_tools.pipette = true;
+        editor.press_stroke([-1000.0, -1000.0], false);
+        assert_eq!(editor.terrain_tools.texture, here);
+        assert!(editor.terrain_tools.pipette);
+        editor.terrain_tools.choose(TerrainTool::Smooth);
+        assert!(!editor.terrain_tools.pipette);
+    }
+
+    /// `state` names the chosen ground texture and whether the pipette is active.
+    #[test]
+    fn the_state_names_the_chosen_ground_texture_and_the_pipette() {
+        let dir = tempfile::tempdir().unwrap();
+        let Some(mut editor) = river(dir.path()) else {
+            return;
+        };
+        let state = |editor: &mut Editor| {
+            crate::control::execute(editor, opennml_control::Command::State)
+                .unwrap()
+                .value
+        };
+        let value = state(&mut editor);
+        assert_eq!(value["texture"], serde_json::Value::Null);
+        assert_eq!(value["pipette"], false);
+        editor.terrain_tools.choose(TerrainTool::Texture);
+        editor.terrain_tools.texture = Some(17);
+        editor.terrain_tools.pipette = true;
+        let value = state(&mut editor);
+        assert_eq!(value["tool"], "texture");
+        assert_eq!(value["texture"], 17);
+        assert_eq!(value["pipette"], true);
+    }
+
     /// Every text of the editor mode terrain exists in both languages.
     #[test]
     fn every_terrain_mode_text_exists_in_both_languages() {
         for version in [GameVersion::German, GameVersion::English] {
-            for id in ids::OBJECTS..=ids::BRUSH_KEYS {
+            use crate::ground_texture::ids as texture;
+            for id in
+                (ids::OBJECTS..=ids::BRUSH_KEYS).chain(texture::TEXTURE..=texture::WHOLE_TILES)
+            {
                 assert!(own_texts::text(id, version).is_some(), "{id} {version:?}");
             }
         }
