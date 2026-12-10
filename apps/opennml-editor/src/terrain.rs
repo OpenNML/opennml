@@ -4,7 +4,9 @@
 //! Pressing on the map starts a stroke, dragging adds points, releasing executes exactly one
 //! [`Command::BrushStroke`]; Escape or a right-click while dragging discards it, and the document stays unchanged.
 //! While dragging, the map view shows the stroke ([`Action::PreviewStroke`]) computed by the same
-//! [`HeightStroke`] the document runs for the command, so the result after releasing equals the preview.
+//! [`HeightStroke`] (or [`PaintStroke`] for the texture brush) the document runs for the command, so the result after
+//! releasing equals the preview. A tool that paints a value has a pipette: a press then takes the value under the
+//! pointer and switches back to the brush ([`Editor::pick`]).
 //!
 //! The state lives in the [`Editor`] without egui (mode, [`TerrainTools`], the running [`Stroke`]); the map view only
 //! turns mouse positions into ground points and shows the previews.
