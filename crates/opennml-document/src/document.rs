@@ -24,6 +24,7 @@ use crate::new_level::LevelModels;
 use crate::palette::Palette;
 
 mod history;
+mod paint;
 mod placing;
 mod players;
 mod preview;

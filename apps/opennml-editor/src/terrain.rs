@@ -12,10 +12,11 @@
 //! turns mouse positions into ground points and shows the previews.
 
 use opennml_control::EditorMode;
-use opennml_document::Command;
 use opennml_document::brush::{
     Brush, BrushTool, HeightStroke, MAX_RADIUS, PaintCells, PaintStroke,
 };
+use opennml_document::{Command, CommandError};
+use opennml_world::terrain::Terrain;
 use serde::Serialize;
 
 use crate::editor::{Action, Editor};
@@ -152,15 +153,14 @@ impl Default for TerrainTools {
 /// The brush stroke being dragged: what the command at the release will be, and the stroke the preview shows.
 #[derive(Debug, Clone)]
 pub struct Stroke {
-    tool: BrushTool,
     brush: Brush,
     kind: StrokeKind,
     /// Points of the stroke in world coordinates `[x, z]`, without repeats.
     points: Vec<[f32; 2]>,
 }
 
-/// What a stroke changes: the heights of grid points, or a value painted on cells (tiles of the ground textures,
-/// grid points of the tints).
+/// What a stroke changes, with the value it paints: the heights of grid points, or a value painted on cells (tiles
+/// of the ground textures, grid points of the tints).
 #[derive(Debug, Clone)]
 enum StrokeKind {
     Heights(HeightStroke),
@@ -170,10 +170,64 @@ enum StrokeKind {
     Tints(PaintStroke, Option<u32>, Option<[u8; 3]>),
 }
 
+impl StrokeKind {
+    /// Adds the ground point `at`: what the view shows of the stamps it adds.
+    fn push(&mut self, at: [f32; 2]) -> Result<StrokePreview, CommandError> {
+        Ok(match self {
+            Self::Heights(heights) => StrokePreview::Heights(heights.push(at)?),
+            Self::Tiles(tiles, guid) => StrokePreview::Tiles(
+                tiles
+                    .push(at)?
+                    .into_iter()
+                    .map(|(x, z)| (x, z, Some(*guid)))
+                    .collect(),
+            ),
+            Self::Tints(points, _, rgb) => StrokePreview::Tints(
+                points
+                    .push(at)?
+                    .into_iter()
+                    .map(|(x, z)| (x, z, *rgb))
+                    .collect(),
+            ),
+        })
+    }
+
+    /// The preview that shows the values of `terrain` (the document's) again where the stroke changed the view.
+    fn restore(&self, terrain: &Terrain) -> StrokePreview {
+        match self {
+            Self::Heights(heights) => StrokePreview::Heights(
+                heights
+                    .heights()
+                    .into_iter()
+                    .map(|(x, z, _)| (x, z, terrain.vertex(x, z).position.y))
+                    .collect(),
+            ),
+            Self::Tiles(tiles, _) => StrokePreview::Tiles(
+                tiles
+                    .hits()
+                    .into_iter()
+                    .map(|(x, z)| (x, z, terrain.tile(x, z)))
+                    .collect(),
+            ),
+            Self::Tints(points, ..) => StrokePreview::Tints(
+                points
+                    .hits()
+                    .into_iter()
+                    .map(|(x, z)| (x, z, terrain.vertex(x, z).color))
+                    .collect(),
+            ),
+        }
+    }
+}
+
 impl Stroke {
     /// The brush tool of the stroke (Shift and the flatten height are decided at the press).
     pub fn tool(&self) -> BrushTool {
-        self.tool
+        match &self.kind {
+            StrokeKind::Heights(heights) => heights.tool(),
+            StrokeKind::Tiles(_, guid) => BrushTool::Texture { guid: *guid },
+            StrokeKind::Tints(_, color, _) => BrushTool::Tint { color: *color },
+        }
     }
 
     pub fn points(&self) -> &[[f32; 2]] {
@@ -292,7 +346,6 @@ impl Editor {
         match kind {
             Ok(kind) => {
                 self.stroke = Some(Stroke {
-                    tool,
                     brush,
                     kind,
                     points: Vec::new(),
@@ -345,21 +398,7 @@ impl Editor {
         if stroke.points.last() == Some(&at) {
             return Vec::new();
         }
-        let preview = match &mut stroke.kind {
-            StrokeKind::Heights(heights) => heights.push(at).map(StrokePreview::Heights),
-            StrokeKind::Tiles(tiles, guid) => tiles.push(at).map(|tiles| {
-                StrokePreview::Tiles(
-                    tiles
-                        .into_iter()
-                        .map(|(x, z)| (x, z, Some(*guid)))
-                        .collect(),
-                )
-            }),
-            StrokeKind::Tints(points, _, rgb) => points.push(at).map(|points| {
-                StrokePreview::Tints(points.into_iter().map(|(x, z)| (x, z, *rgb)).collect())
-            }),
-        };
-        match preview {
+        match stroke.kind.push(at) {
             Ok(preview) => {
                 stroke.points.push(at);
                 if preview.is_empty() {
@@ -375,41 +414,30 @@ impl Editor {
         }
     }
 
-    /// Releasing ends the running stroke with exactly one [`Command::BrushStroke`] of its points; a stroke that changes
-    /// no height (no tile, no tint) gives no command. If the document refuses the command, the map shows the document
-    /// again.
+    /// Releasing ends the running stroke with exactly one [`Command::BrushStroke`] of its points; a stroke the
+    /// document finds nothing to change with (no height, tile or tint differs) gives no step. If the document refuses
+    /// the command, the map shows the document again.
     pub fn release_stroke(&mut self) -> Vec<Action> {
-        let (Some(stroke), Some(doc)) = (self.stroke.take(), &self.doc) else {
+        let Some(stroke) = self.stroke.take() else {
             return Vec::new();
         };
-        let terrain = doc.terrain();
-        let changes = match &stroke.kind {
-            StrokeKind::Heights(heights) => heights
-                .heights()
-                .into_iter()
-                .any(|(x, z, h)| terrain.vertex(x, z).position.y.to_bits() != h.to_bits()),
-            StrokeKind::Tiles(tiles, guid) => tiles
-                .hits()
-                .into_iter()
-                .any(|(x, z)| terrain.tile(x, z) != Some(*guid)),
-            StrokeKind::Tints(points, color, _) => points
-                .hits()
-                .into_iter()
-                .any(|(x, z)| doc.tint(x, z) != *color),
-        };
-        if !changes {
-            return Vec::new();
-        }
         let restore = self.restore(&stroke);
-        let actions = self.execute(Command::BrushStroke {
-            tool: stroke.tool,
+        let tool = stroke.tool();
+        let Some(doc) = &mut self.doc else {
+            return Vec::new();
+        };
+        match doc.execute(Command::BrushStroke {
+            tool,
             brush: stroke.brush,
             points: stroke.points,
-        });
-        if actions.is_empty() {
-            return restore;
+        }) {
+            Ok(()) => self.objects_changed(),
+            Err(CommandError::NothingToChange) => Vec::new(),
+            Err(error) => {
+                self.refused(&error);
+                restore
+            }
         }
-        actions
     }
 
     /// Discards the running stroke without a command (Escape, right-click, switching the mode, a change of the
@@ -426,37 +454,14 @@ impl Editor {
         let Some(doc) = &self.doc else {
             return Vec::new();
         };
-        let terrain = doc.terrain();
-        let preview = match &stroke.kind {
-            StrokeKind::Heights(heights) => StrokePreview::Heights(
-                heights
-                    .heights()
-                    .into_iter()
-                    .map(|(x, z, _)| (x, z, terrain.vertex(x, z).position.y))
-                    .collect(),
-            ),
-            StrokeKind::Tiles(tiles, _) => StrokePreview::Tiles(
-                tiles
-                    .hits()
-                    .into_iter()
-                    .map(|(x, z)| (x, z, terrain.tile(x, z)))
-                    .collect(),
-            ),
-            StrokeKind::Tints(points, ..) => StrokePreview::Tints(
-                points
-                    .hits()
-                    .into_iter()
-                    .map(|(x, z)| (x, z, terrain.vertex(x, z).color))
-                    .collect(),
-            ),
-        };
+        let preview = stroke.kind.restore(doc.terrain());
         if preview.is_empty() {
             return Vec::new();
         }
         vec![Action::PreviewStroke(preview)]
     }
 
-    fn refused(&mut self, error: &opennml_document::CommandError) {
+    fn refused(&mut self, error: &CommandError) {
         let cause = self.texts.command_error(error);
         self.status = Some(self.texts.fill(texts::NOT_CHANGED, &[&cause]));
     }
@@ -576,8 +581,6 @@ mod tests {
     use opennml_control::EditorMode;
     use opennml_document::brush::BrushTool;
     use opennml_document::{Command, EntryKind};
-    use opennml_rda::GameVersion;
-    use opennml_ui::own_texts;
     use opennml_world::terrain::Terrain;
 
     use super::{StrokePreview, TerrainTool, ids};
@@ -785,7 +788,9 @@ mod tests {
         assert_eq!(editor.stroke.as_ref().unwrap().tool(), BrushTool::Raise);
         editor.cancel_stroke();
 
+        // At full strength a stamp brings fully hit grid points to the target.
         editor.terrain_tools.tool = TerrainTool::Flatten;
+        editor.terrain_tools.brush.strength = 1.0;
         let first = middle(&editor, 2.0);
         let target = editor
             .doc
@@ -1117,13 +1122,9 @@ mod tests {
     /// Every text of the editor mode terrain exists in both languages.
     #[test]
     fn every_terrain_mode_text_exists_in_both_languages() {
-        for version in [GameVersion::German, GameVersion::English] {
-            use crate::ground_texture::ids as texture;
-            for id in
-                (ids::OBJECTS..=ids::BRUSH_KEYS).chain(texture::TEXTURE..=texture::WHOLE_TILES)
-            {
-                assert!(own_texts::text(id, version).is_some(), "{id} {version:?}");
-            }
-        }
+        use crate::ground_texture::ids as texture;
+        crate::texts::assert_texts_exist(
+            (ids::OBJECTS..=ids::BRUSH_KEYS).chain(texture::TEXTURE..=texture::WHOLE_TILES),
+        );
     }
 }

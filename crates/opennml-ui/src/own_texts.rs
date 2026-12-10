@@ -216,12 +216,12 @@ mod tests {
         assert_eq!(in_range(99_820..99_840), 8, "editor: causes of commands");
         assert_eq!(
             in_range(99_840..99_870),
-            20,
+            21,
             "editor: terrain, brush strokes and the editor mode terrain"
         );
         assert_eq!(
             in_range(99_870..99_890),
-            16,
+            15,
             "editor: water and steepness limit"
         );
         assert_eq!(in_range(99_900..99_930), 10, "editor: ground textures");

@@ -105,8 +105,6 @@ mod tests {
     use opennml_control::EditorMode;
     use opennml_document::Command;
     use opennml_document::terrain_query::Walkability;
-    use opennml_rda::GameVersion;
-    use opennml_ui::own_texts;
     use serde_json::{Value, json};
 
     use super::ids;
@@ -378,10 +376,6 @@ mod tests {
 
     #[test]
     fn every_walkability_text_exists_in_both_languages() {
-        for version in [GameVersion::German, GameVersion::English] {
-            for id in ids::WALKABILITY..=ids::NOT_BUILDABLE {
-                assert!(own_texts::text(id, version).is_some(), "{id} {version:?}");
-            }
-        }
+        crate::texts::assert_texts_exist(ids::WALKABILITY..=ids::NOT_BUILDABLE);
     }
 }

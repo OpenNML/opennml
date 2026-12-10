@@ -619,19 +619,10 @@ mod tests {
 
     #[test]
     fn every_new_level_text_exists_in_both_languages() {
-        for version in [
-            opennml_rda::GameVersion::German,
-            opennml_rda::GameVersion::English,
-        ] {
-            for id in (ids::NEW_LEVEL_MENU..=ids::EMPTY_LEVEL_HINT)
+        crate::texts::assert_texts_exist(
+            (ids::NEW_LEVEL_MENU..=ids::EMPTY_LEVEL_HINT)
                 .chain([99_998])
-                .chain(ids::RANDOM_MAP..=ids::MAX_PLAYERS)
-            {
-                assert!(
-                    opennml_ui::own_texts::text(id, version).is_some(),
-                    "{id} {version:?}"
-                );
-            }
-        }
+                .chain(ids::RANDOM_MAP..=ids::MAX_PLAYERS),
+        );
     }
 }

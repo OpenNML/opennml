@@ -370,6 +370,11 @@ impl HeightStroke {
         Ok(touched.into_iter().map(|index| self.point(index)).collect())
     }
 
+    /// The tool of the stroke.
+    pub fn tool(&self) -> BrushTool {
+        self.tool
+    }
+
     /// Every grid point a stamp of the stroke hit with its height now, in file order.
     pub fn heights(&self) -> Vec<(usize, usize, f32)> {
         self.hits.indexes().map(|index| self.point(index)).collect()
@@ -398,7 +403,7 @@ impl PaintCells {
     }
 
     /// Number of cells in x and z on `terrain`.
-    fn count(self, terrain: &Terrain) -> (usize, usize) {
+    pub(crate) fn count(self, terrain: &Terrain) -> (usize, usize) {
         match self {
             Self::Tiles => (terrain.dim_x(), terrain.dim_z()),
             Self::GridPoints => (terrain.verts_x, terrain.verts_z),

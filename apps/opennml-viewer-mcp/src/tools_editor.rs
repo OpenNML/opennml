@@ -3,7 +3,7 @@
 //! Document commands and queries pass through as JSON, so commands and query kinds the editor learns later need no
 //! new tool.
 
-use opennml_control::{Command, EditorAnswer, EditorMode, NewLevelSpec};
+use opennml_control::{Command, EditorAnswer, EditorMode};
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::Value;
@@ -352,7 +352,7 @@ mod tests {
         assert_eq!(
             new_level_command(&new),
             Ok(Command::EditorNewLevel {
-                level: NewLevelSpec::Empty {
+                level: opennml_control::NewLevelSpec::Empty {
                     size: 64,
                     base_texture: 5,
                     height: 0.0,

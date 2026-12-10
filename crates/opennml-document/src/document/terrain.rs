@@ -7,11 +7,13 @@
 
 use opennml_formats::hlm::HlmRecord;
 use opennml_formats::wld::ObjectBlock;
-use opennml_world::terrain::{GridRect, Terrain, TerrainChange};
+use opennml_world::terrain::{Terrain, TerrainChange};
 
 use super::Document;
 use super::history::Undo;
-use crate::brush::{Brush, BrushTool, HeightStroke};
+use super::paint::{Layer, PaintUndo};
+use super::tint::NO_TINT;
+use crate::brush::{Brush, BrushTool, HeightStroke, PaintCells};
 use crate::command::{Command, CommandError};
 
 /// An object stands on the terrain if its height differs from [`Document::ground_height`] by less than this, as the
@@ -45,21 +47,43 @@ impl Document {
         std::mem::take(&mut self.terrain_change)
     }
 
-    /// Carries out a terrain command; `None` for other commands. Checks everything before changing anything.
+    /// Carries out a command on the terrain's surface (heights, ground textures, tints; [`super::paint`] for the
+    /// latter two); `None` for other commands. Checks everything before changing anything.
     pub(super) fn apply_terrain(
         &mut self,
         command: &Command,
     ) -> Option<Result<Undo, CommandError>> {
-        let result = match command {
-            Command::SetHeightRect { rect, height } => self.set_height_rect(*rect, *height),
+        let paint = |result: Result<PaintUndo, CommandError>| result.map(Undo::Paint);
+        Some(match command {
+            Command::SetHeightRect { rect, height } => {
+                self.set_height_rect(*rect, *height).map(Undo::Terrain)
+            }
+            Command::SetTextureRect { rect, guid } => {
+                paint(self.paint_rect(Layer::Textures, *rect, *guid))
+            }
+            Command::SetTintRect { rect, color } => {
+                paint(self.paint_rect(Layer::Tints, *rect, color.unwrap_or(NO_TINT)))
+            }
             Command::BrushStroke {
                 tool,
                 brush,
                 points,
-            } => self.brush_stroke(*tool, *brush, points),
+            } => match *tool {
+                BrushTool::Raise
+                | BrushTool::Lower
+                | BrushTool::Smooth
+                | BrushTool::Flatten { .. } => {
+                    self.brush_stroke(*tool, *brush, points).map(Undo::Terrain)
+                }
+                BrushTool::Texture { guid } => {
+                    paint(self.paint_stroke(Layer::Textures, guid, *brush, points))
+                }
+                BrushTool::Tint { color } => {
+                    paint(self.paint_stroke(Layer::Tints, color.unwrap_or(NO_TINT), *brush, points))
+                }
+            },
             _ => return None,
-        };
-        Some(result.map(Undo::Terrain))
+        })
     }
 
     /// Puts the state before a terrain command back.
@@ -79,20 +103,6 @@ impl Document {
         }
     }
 
-    /// The grid points of `rect` (`[x0, z0, x1, z1]`, inclusive) if it is a rectangle within the grid.
-    pub(super) fn grid_rect(&self, rect: [u32; 4]) -> Result<GridRect, CommandError> {
-        let (max_x, max_z) = (self.terrain.dim_x(), self.terrain.dim_z());
-        let [x0, z0, x1, z1] = rect.map(|v| v as usize);
-        if x0 > x1 || z0 > z1 || x1 > max_x || z1 > max_z {
-            return Err(CommandError::InvalidRect {
-                rect,
-                max_x: max_x as u32,
-                max_z: max_z as u32,
-            });
-        }
-        Ok(GridRect::new(x0, z0, x1, z1))
-    }
-
     fn set_height_rect(
         &mut self,
         rect: [u32; 4],
@@ -101,7 +111,7 @@ impl Document {
         if !height.is_finite() {
             return Err(CommandError::NotFinite);
         }
-        let rect = self.grid_rect(rect)?;
+        let rect = self.cell_rect(rect, PaintCells::GridPoints)?;
         self.set_heights(rect.points().map(|(x, z)| (x, z, height)).collect())
     }
 

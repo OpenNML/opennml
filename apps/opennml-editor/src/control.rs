@@ -335,7 +335,7 @@ mod tests {
 
         // An original level needs a name; saved under a new one it becomes an own level.
         let unnamed = err(&mut editor, json!({"id": 11, "cmd": "editor_save"}));
-        assert!(unnamed.contains("needs a name"), "{unnamed}");
+        assert!(unnamed.contains("needs a new name"), "{unnamed}");
         let saved = ok(
             &mut editor,
             json!({"id": 12, "cmd": "editor_save", "name": "Agent_River"}),

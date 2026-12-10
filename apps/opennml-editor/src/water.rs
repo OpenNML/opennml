@@ -29,8 +29,6 @@ pub mod ids {
     pub const SET_STEEPNESS_LIMIT_COMMAND: i32 = 99_883;
     /// `%s`: field, value, allowed range.
     pub const INVALID_TERRAIN_VALUE: i32 = 99_884;
-    /// `%s`: the texture GUID.
-    pub const UNKNOWN_TEXTURE: i32 = 99_885;
 }
 
 /// A number field of the water and the steepness limit.
@@ -434,16 +432,6 @@ mod tests {
 
     #[test]
     fn every_water_text_exists_in_both_languages() {
-        for version in [
-            opennml_rda::GameVersion::German,
-            opennml_rda::GameVersion::English,
-        ] {
-            for id in ids::WATER..=ids::UNKNOWN_TEXTURE {
-                assert!(
-                    opennml_ui::own_texts::text(id, version).is_some(),
-                    "{id} {version:?}"
-                );
-            }
-        }
+        crate::texts::assert_texts_exist(ids::WATER..=ids::INVALID_TERRAIN_VALUE);
     }
 }

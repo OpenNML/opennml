@@ -89,8 +89,6 @@ mod tests {
     use opennml_control::EditorMode;
     use opennml_document::Command;
     use opennml_document::brush::BrushTool;
-    use opennml_rda::GameVersion;
-    use opennml_ui::own_texts;
     use opennml_world::terrain::Terrain;
 
     use super::ids;
@@ -339,10 +337,6 @@ mod tests {
     /// Every text of the tints exists in both languages.
     #[test]
     fn every_tint_text_exists_in_both_languages() {
-        for version in [GameVersion::German, GameVersion::English] {
-            for id in ids::TINT..=ids::WHOLE_GRID_POINTS {
-                assert!(own_texts::text(id, version).is_some(), "{id} {version:?}");
-            }
-        }
+        crate::texts::assert_texts_exist(ids::TINT..=ids::WHOLE_GRID_POINTS);
     }
 }

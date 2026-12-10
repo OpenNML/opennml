@@ -681,14 +681,7 @@ mod tests {
     /// Every text of the place menu and the active owner exists in both languages.
     #[test]
     fn every_place_menu_text_exists_in_both_languages() {
-        for version in [GameVersion::German, GameVersion::English] {
-            for id in super::ids::PLACE..=super::ids::MORE_TYPES {
-                assert!(
-                    opennml_ui::own_texts::text(id, version).is_some(),
-                    "{id} {version:?}"
-                );
-            }
-        }
+        crate::texts::assert_texts_exist(super::ids::PLACE..=super::ids::MORE_TYPES);
         let german = Texts {
             version: GameVersion::German,
         };

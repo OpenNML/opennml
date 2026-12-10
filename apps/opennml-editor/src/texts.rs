@@ -148,11 +148,15 @@ pub const TEST_SCENARIO: i32 = 99_491;
 pub const TEST_NOT_STARTED: i32 = 99_492;
 pub const TEST_HINT: i32 = 99_493;
 pub const FIRST_HUMAN: i32 = 99_494;
-// Terrain: 99 840 to 99 899.
+// Terrain: 99 840-99 869 here and in `crate::terrain::ids` (from 99 853), water 99 870-99 889 (`crate::water::ids`),
+// ground textures 99 900-99 929, the overlay walkability 99 930-99 959, tints 99 960-99 979 (their modules).
+// Commands on the terrain: 99 840-99 849.
 pub const SET_HEIGHT_RECT_COMMAND: i32 = 99_840;
 /// `%s`: the rectangle, the largest x and z.
 pub const INVALID_RECT: i32 = 99_841;
-// Brush strokes: 99 850 to 99 859.
+/// `%s`: the texture GUID (water textures, texture brush and rectangle).
+pub const UNKNOWN_TEXTURE: i32 = 99_842;
+// Brush strokes: 99 850-99 852.
 pub const BRUSH_STROKE_COMMAND: i32 = 99_850;
 /// `%s`: the largest radius.
 pub const INVALID_BRUSH: i32 = 99_851;
@@ -315,9 +319,7 @@ impl Texts {
                 crate::water::ids::INVALID_TERRAIN_VALUE,
                 &[field, value, allowed],
             ),
-            CommandError::UnknownTexture(guid) => {
-                self.fill(crate::water::ids::UNKNOWN_TEXTURE, &[&guid.to_string()])
-            }
+            CommandError::UnknownTexture(guid) => self.fill(UNKNOWN_TEXTURE, &[&guid.to_string()]),
             CommandError::UnknownColor(guid) => {
                 self.fill(crate::tint::ids::UNKNOWN_COLOR, &[&guid.to_string()])
             }
@@ -337,6 +339,16 @@ impl Texts {
     }
 }
 
+/// Asserts that every text of `ids` exists in both languages (the test of each module's texts).
+#[cfg(test)]
+pub(crate) fn assert_texts_exist(ids: impl IntoIterator<Item = i32>) {
+    for id in ids {
+        for version in [GameVersion::German, GameVersion::English] {
+            assert!(own_texts::text(id, version).is_some(), "{id} {version:?}");
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -344,22 +356,19 @@ mod tests {
     /// Every ID of the editor has a text in both languages, the placeholders as documented here.
     #[test]
     fn every_editor_text_exists_in_both_languages() {
-        for version in [GameVersion::German, GameVersion::English] {
-            let players = (NONE..=SET_SEASON_COMMAND).chain(NO_FREE_SLOT..=PLAYERS_HINT);
-            // 99 212 is free (no text).
-            for id in (FILE..=PLAYERS)
+        let players = (NONE..=SET_SEASON_COMMAND).chain(NO_FREE_SLOT..=PLAYERS_HINT);
+        // 99 212 is free (no text).
+        assert_texts_exist(
+            (FILE..=PLAYERS)
                 .chain(NATION..=DELETE_OBJECTS)
                 .chain(DUPLICATE..=DUPLICATE_OBJECTS)
                 .chain(NO_NATION..=SET_START_POSITION)
                 .chain([NO_PREVIEW])
                 .chain(players)
                 .chain(TEST_PLAY..=FIRST_HUMAN)
-                .chain(SET_HEIGHT_RECT_COMMAND..=INVALID_RECT)
-                .chain(BRUSH_STROKE_COMMAND..=TOO_MANY_STAMPS)
-            {
-                assert!(own_texts::text(id, version).is_some(), "{id} {version:?}");
-            }
-        }
+                .chain(SET_HEIGHT_RECT_COMMAND..=UNKNOWN_TEXTURE)
+                .chain(BRUSH_STROKE_COMMAND..=TOO_MANY_STAMPS),
+        );
         let texts = Texts {
             version: GameVersion::English,
         };

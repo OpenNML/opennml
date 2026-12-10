@@ -269,6 +269,7 @@
 99827=unbekannter Spielertyp %s
 99840=Geländehöhe setzen
 99841=das Rechteck %s liegt nicht in der Karte (0-%s x 0-%s, x0 <= x1, z0 <= z1)
+99842=Textur %s steht nicht in der Projektdatei
 99850=Pinselstrich
 99851=der Pinsel braucht einen Radius über 0 und höchstens %s Kacheln, eine Stärke über 0 und höchstens 1 und einen Abfall von 0 bis 1
 99852=der Strich braucht mehr als %s Stempel: kürzer oder mit größerem Pinsel ziehen
@@ -302,7 +303,6 @@
 99882=Wasser setzen
 99883=Steilheitsgrenze setzen
 99884=%s nimmt den Wert %s nicht an (erlaubt: %s)
-99885=Textur %s steht nicht in der Projektdatei
 99900=Bodentextur
 99901=Malt die gewählte Bodentextur auf jede Kachel, deren Mitte im Pinselkreis liegt.
 99902=Pipette
