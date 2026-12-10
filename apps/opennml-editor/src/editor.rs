@@ -933,7 +933,10 @@ impl Editor {
                                 &mut self.terrain_tools,
                                 &mut self.texture_palette,
                                 &self.vfs,
-                                doc.project_textures(),
+                                crate::terrain::Palettes {
+                                    textures: doc.project_textures(),
+                                    colors: doc.project_colors(),
+                                },
                             );
                         }
                         _ => {

@@ -208,6 +208,12 @@ impl MapPane {
                 self.map.terrain_changed(device, queue, &change);
                 return;
             }
+            StrokePreview::Tints(tints) => {
+                let change = self.map.scene.terrain.set_tints(tints.iter().copied());
+                // The objects stay where they are.
+                self.map.terrain_changed(device, queue, &change);
+                return;
+            }
         };
         if !change.is_empty() {
             self.map.terrain_changed(device, queue, &change);
