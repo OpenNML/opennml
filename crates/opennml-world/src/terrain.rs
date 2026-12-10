@@ -11,6 +11,10 @@ use opennml_formats::prj::Project;
 use opennml_formats::tlm::TextureMap;
 use opennml_formats::wld::TerrainParams;
 
+mod edit;
+
+pub use edit::{GridRect, TerrainChange};
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct TerrainVertex {
     /// Exactly the `.hlm` position.
@@ -106,7 +110,7 @@ impl Terrain {
         let mut vertices = Vec::with_capacity(positions.len());
         for z in 0..=dim_z {
             for x in 0..=dim_x {
-                let normal = vertex_normal(&faces, dim_x, dim_z, x, z);
+                let normal = vertex_normal(|tx, tz| faces[tz * dim_x + tx], dim_x, dim_z, x, z);
                 let color = heightmap
                     .point(x, z)
                     .color_guid
@@ -299,8 +303,15 @@ pub fn tile_face_normals(p00: Vec3, p01: Vec3, p10: Vec3, p11: Vec3) -> (Vec3, V
 
 /// Grid point normal like `Terrain_ComputeVertexNormal` (`0x0055AD10`): sum of the adjoining
 /// triangle normals (tile `(x,z)` A, `(x-1,z)` A+B, `(x,z-1)` A+B, `(x-1,z-1)` B; fewer at the
-/// edge), negated and divided by the count, **without** normalization.
-fn vertex_normal(faces: &[(Vec3, Vec3)], dim_x: usize, dim_z: usize, x: usize, z: usize) -> Vec3 {
+/// edge), negated and divided by the count, **without** normalization. `face(tx, tz)`: the face normals of tile
+/// `(tx, tz)` ([`tile_face_normals`]).
+fn vertex_normal(
+    face: impl Fn(usize, usize) -> (Vec3, Vec3),
+    dim_x: usize,
+    dim_z: usize,
+    x: usize,
+    z: usize,
+) -> Vec3 {
     let mut sum = Vec3::ZERO;
     let mut count = 0.0;
     let (x, z) = (x as isize, z as isize);
@@ -313,7 +324,7 @@ fn vertex_normal(faces: &[(Vec3, Vec3)], dim_x: usize, dim_z: usize, x: usize, z
         if tx < 0 || tz < 0 || tx as usize >= dim_x || tz as usize >= dim_z {
             continue;
         }
-        let (a, b) = faces[tz as usize * dim_x + tx as usize];
+        let (a, b) = face(tx as usize, tz as usize);
         if use_a {
             sum += a;
             count += 1.0;
@@ -803,6 +814,103 @@ pub(crate) mod tests {
         let terrain = Terrain::new(&params, &heightmap, &map, &Project::default()).unwrap();
         let tiles: Vec<_> = terrain.water_tiles().collect();
         assert_eq!(tiles, vec![(1, 0), (2, 0), (1, 1), (2, 1)]);
+    }
+
+    /// Heightmap of a 4 x 4 grid with a slope (height `7 x + 3 z^2`) and a tint at `(2, 1)`.
+    fn sloped_heightmap() -> Heightmap {
+        let mut map = flat_heightmap(4, 4, 128.0, 0.0);
+        for p in &mut map.points {
+            let (x, z) = (p.position[0] / 128.0, p.position[2] / 128.0);
+            p.position[1] = 7.0 * x + 3.0 * z * z - 20.0;
+        }
+        map.points[5 + 2].color_guid = Some(9);
+        map
+    }
+
+    fn sloped_terrain(heightmap: &Heightmap) -> Terrain {
+        let (terrain, project) = test_terrain(4, |_, _| 1);
+        let params = TerrainParams {
+            light_position: [3.0, 2.0, -1.0],
+            light_intensity: 40,
+            water_level: 5.0,
+            water_max_depth: 50,
+            ..terrain.params
+        };
+        let map = TextureMap {
+            dim_x: 4,
+            dim_z: 4,
+            guids: vec![1; 16],
+        };
+        Terrain::new(&params, heightmap, &map, &project).unwrap()
+    }
+
+    #[test]
+    fn set_heights_gives_the_terrain_of_the_edited_heightmap() {
+        let before = sloped_heightmap();
+        let mut terrain = sloped_terrain(&before);
+        let mut edited = before.clone();
+        let mut heights = Vec::new();
+        for (x, z) in [(1, 1), (2, 1), (1, 2), (2, 2)] {
+            edited.points[z * 5 + x].position[1] = 60.0;
+            heights.push((x, z, 60.0));
+        }
+        let change = terrain.set_heights(heights);
+        let expected = sloped_terrain(&edited);
+        assert_eq!(terrain.vertices, expected.vertices);
+        assert_eq!(
+            change,
+            TerrainChange {
+                heights: Some(GridRect::new(1, 1, 2, 2)),
+            }
+        );
+        // Normals and light of the ring around the edited points change too; the water follows the heights.
+        assert_eq!(change.vertices(&terrain), Some(GridRect::new(0, 0, 3, 3)));
+        assert!(change.water());
+    }
+
+    #[test]
+    fn heights_that_stay_are_no_change() {
+        let heightmap = sloped_heightmap();
+        let mut terrain = sloped_terrain(&heightmap);
+        let same = terrain.vertex(3, 4).position.y;
+        let change = terrain.set_heights([(3, 4, same)]);
+        assert!(change.is_empty());
+        assert_eq!(change.vertices(&terrain), None);
+        assert!(!change.water());
+        // At the corner of the map the ring is cut at the edge.
+        let change = terrain.set_heights([(4, 4, -100.0), (3, 4, same)]);
+        assert_eq!(change.heights, Some(GridRect::new(4, 4, 4, 4)));
+        assert_eq!(change.vertices(&terrain), Some(GridRect::new(3, 3, 4, 4)));
+    }
+
+    #[test]
+    fn a_change_is_taken_over_from_another_terrain_with_its_own_light() {
+        let heightmap = sloped_heightmap();
+        let mut source = sloped_terrain(&heightmap);
+        let mut view = sloped_terrain(&heightmap);
+        let night = LightBlock {
+            position: [0.0, 1.0, 0.0],
+            color: [82, 90, 93],
+            intensity: 15,
+        };
+        view.set_light(&night);
+        let mut change = source.set_heights([(0, 0, 90.0), (4, 2, -40.0)]);
+        change.merge(&source.set_heights([(1, 0, 33.0)]));
+        assert_eq!(change.heights, Some(GridRect::new(0, 0, 4, 2)));
+
+        view.apply_change(&source, &change);
+        let mut expected = source.clone();
+        expected.set_light(&night);
+        assert_eq!(view.vertices, expected.vertices);
+    }
+
+    #[test]
+    fn grid_rects_grow_within_the_map_and_list_their_points() {
+        let rect = GridRect::new(1, 2, 2, 2);
+        assert_eq!(rect.grow(2, 3, 4), GridRect::new(0, 0, 3, 4));
+        assert_eq!(rect.points().collect::<Vec<_>>(), vec![(1, 2), (2, 2)]);
+        assert_eq!(rect.union(GridRect::point(0, 5)), GridRect::new(0, 2, 2, 5));
+        assert!(rect.contains(2, 2) && !rect.contains(0, 2));
     }
 
     #[test]
