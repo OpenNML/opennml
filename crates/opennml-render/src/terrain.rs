@@ -8,7 +8,7 @@ use bytemuck::{Pod, Zeroable};
 use image::RgbaImage;
 use opennml_formats::prj::Project;
 use opennml_world::chunks::{ChunkTextures, build_chunk_textures};
-use opennml_world::terrain::{FogFactors, Terrain};
+use opennml_world::terrain::{FogFactors, Terrain, TerrainChange};
 use wgpu::util::DeviceExt;
 
 use crate::shared::{ALPHA_BLEND, PipelineDesc, Shared, pipeline, shader};
@@ -287,7 +287,7 @@ impl TerrainGpu {
         let skirt_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("Edge skirts"),
             contents: bytemuck::cast_slice(&skirt),
-            usage: wgpu::BufferUsages::VERTEX,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
         });
         Self {
             base_pipeline,
@@ -347,6 +347,22 @@ impl TerrainGpu {
             self.write_chunk(queue, terrain, index);
         }
         true
+    }
+
+    /// After a change of `terrain` (level editor): rewrites the vertex buffers of the blocks holding a grid point of
+    /// [`TerrainChange::vertices`] (positions and lit colors, with the most recently set fog factors) and the edge
+    /// skirts (they follow the edge heights and the water level). Base textures, alpha maps and tile lists stay.
+    pub fn terrain_changed(&self, queue: &wgpu::Queue, terrain: &Terrain, change: &TerrainChange) {
+        if let Some(points) = change.vertices(terrain) {
+            for index in terrain.chunks_with_points(points) {
+                self.write_chunk(queue, terrain, index);
+            }
+        }
+        if !change.is_empty() {
+            let skirt = skirt_vertices(terrain);
+            debug_assert_eq!(skirt.len() as u32, self.skirt_vertex_count);
+            queue.write_buffer(&self.skirt_buffer, 0, bytemuck::cast_slice(&skirt));
+        }
     }
 
     fn write_chunk(&self, queue: &wgpu::Queue, terrain: &Terrain, index: usize) {
@@ -496,8 +512,8 @@ mod tests {
             false,
             "White",
         );
-        let t = terrain(4);
-        let _gpu = TerrainGpu::new(
+        let mut t = terrain(4);
+        let gpu = TerrainGpu::new(
             &device,
             &queue,
             &shared,
@@ -508,6 +524,9 @@ mod tests {
             &HashMap::new(),
             &white,
         );
+        // A height change at the edge rewrites block vertices and the edge skirts in place.
+        let change = t.set_heights([(4, 2, 50.0), (2, 2, -30.0)]);
+        gpu.terrain_changed(&queue, &t, &change);
         let error = pollster::block_on(scope.pop());
         assert!(error.is_none(), "validation error: {error:?}");
     }
