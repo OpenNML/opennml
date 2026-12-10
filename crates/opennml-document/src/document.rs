@@ -321,12 +321,18 @@ impl Document {
         self.types.class(first)
     }
 
-    /// Type `guid` stands on the water in the project file (`OBJ_ONWATER`, as [`Document::ground_height`] uses it).
-    pub(crate) fn on_water_in_project(&self, guid: u32) -> bool {
+    /// Does type `guid` stand on the water, at least at the water level? Either the project file says so
+    /// (`OBJ_ONWATER`: the original editor saved such objects at the water level) or the game keeps it there (stand
+    /// flag `ONWATER` of its class, which `SnapHeightToTerrain` uses: also PAT_Patriot and Samuel Sanders, whose
+    /// project types lack `OBJ_ONWATER`). Placing, terrain and water changes and the check all use this.
+    pub fn stands_on_water(&self, guid: u32) -> bool {
         self.project
             .objects
             .get(&guid)
             .is_some_and(|kind| kind.on_water)
+            || self
+                .type_class(guid)
+                .is_some_and(|class| class.stands_on_water())
     }
 
     /// Width and depth of the map in world units.

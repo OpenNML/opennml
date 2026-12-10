@@ -212,8 +212,8 @@ impl Document {
     }
 
     /// Height of an object of type `guid` standing at `(x, z)`: the terrain height there (linear on the triangles of
-    /// the tile); types standing on the water (`OBJ_ONWATER`: surf, fish, ships, start positions ...) at least the
-    /// water level. All objects of the original levels but 2 per edition stand at this height.
+    /// the tile); types standing on the water ([`Document::stands_on_water`]: surf, fish, ships, start positions ...)
+    /// at least the water level. All objects of the original levels but 2 per edition stand at this height.
     pub fn ground_height(&self, guid: u32, x: f32, z: f32) -> f32 {
         self.ground_height_on(&self.terrain, guid, x, z)
     }
@@ -226,13 +226,8 @@ impl Document {
         x: f32,
         z: f32,
     ) -> f32 {
-        let on_water = self
-            .project
-            .objects
-            .get(&guid)
-            .is_some_and(|kind| kind.on_water);
         let height = terrain.height_at(x, z);
-        if on_water {
+        if self.stands_on_water(guid) {
             height.max(terrain.params.water_level)
         } else {
             height

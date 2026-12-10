@@ -43,7 +43,8 @@ pub struct PaletteEntry {
     pub neutral: bool,
     /// Normalized VFS path of the model (`.rdo`).
     pub model: String,
-    /// Stands on the water (`OBJ_ONWATER`): placed at least at the water level.
+    /// `OBJ_ONWATER` of the project. Placing uses [`crate::Document::stands_on_water`], which also counts the stand
+    /// flag `ONWATER` of the game.
     pub on_water: bool,
     /// Default rotation about the vertical axis of the type (`OBJ_YROT` of the project file), radians.
     pub default_rotation_y: f32,

@@ -2649,7 +2649,7 @@ the open document (`objects`): numbered in file order when the level is opened, 
 
 | `op` | Fields | Effect |
 |---|---|---|
-| `move_objects` | `objects`: `[{"id", "x", "z"}]` | moves the objects to the ground positions; the height follows the terrain (types standing on the water: not below the water level) |
+| `move_objects` | `objects`: `[{"id", "x", "z"}]` | moves the objects to the ground positions; the height follows the terrain (types standing on the water - `OBJ_ONWATER` of the project or the stand flag `ONWATER` of the game, as in the check: not below the water level) |
 | `rotate_objects` | `objects`: `[{"id", "rotation_y", "position"?}]` | sets the rotation about the vertical axis (radians); rotation about X and Z and the scale stay; an object with `position` (`[x, z]`) also moves there, the height follows the terrain (a group turned about its center, one step) |
 | `delete_objects` | `objects`: `[id, ...]` | deletes the objects |
 | `duplicate_objects` | `objects`: `[id, ...]` (no start position), `dx`, `dz` | copies the objects, each moved by `dx`, `dz` on the ground (the height follows the terrain); a copy keeps type, owner, all rotations, scale and properties, not the script name; `changed` names the originals, then the copies with their new ids in the order of `objects` (the surface: Ctrl+D, menu "Edit"; each copy 48 units to the right of the view and 48 toward the camera, diagonally below its original on the screen; the copies become the selection) |

@@ -414,16 +414,13 @@ impl Document {
             .collect()
     }
 
-    /// May an object of type `guid` (class `class`) stand under the water level? Types standing on the water (the
-    /// game keeps them at least at the water level: `OBJ_ONWATER` of the project, as the editor places them, or the
-    /// stand flag `ONWATER` of the game), types that swim (walk layer water or the swimming module: swimmers,
-    /// sharks, canoes, ships), and nature (rocks, bushes, rushes: decoration, which the game deliberately lets stand
-    /// under the water - it blocks the path grid only above the water level, re/pathfinding 1.4).
+    /// May an object of type `guid` (class `class`) stand under the water level? Types standing on the water
+    /// ([`Document::stands_on_water`]), types that swim (walk layer water or the swimming module: swimmers, sharks,
+    /// canoes, ships), and nature. Nature is exempt on purpose: rocks, bushes and rushes under the water are
+    /// decoration the game allows (it blocks the path grid only above the water level, re/pathfinding 1.4), and the
+    /// original levels hold thousands of them.
     fn belongs_under_water(&self, guid: u32, class: &TypeClass) -> bool {
-        self.on_water_in_project(guid)
-            || class.stands_on_water()
-            || class.swims()
-            || class.base == Some(BaseModule::Natur)
+        self.stands_on_water(guid) || class.swims() || class.base == Some(BaseModule::Natur)
     }
 
     /// Names of objects deleted since the document was opened that the level script or a dialog script uses as an
