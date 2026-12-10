@@ -11,6 +11,7 @@ use opennml_world::terrain::{GridRect, Terrain, TerrainChange};
 
 use super::Document;
 use super::history::Undo;
+use crate::brush::{Brush, BrushTool, HeightStroke};
 use crate::command::{Command, CommandError};
 
 /// An object stands on the terrain if its height differs from [`Document::ground_height`] by less than this, as the
@@ -51,6 +52,11 @@ impl Document {
     ) -> Option<Result<Undo, CommandError>> {
         let result = match command {
             Command::SetHeightRect { rect, height } => self.set_height_rect(*rect, *height),
+            Command::BrushStroke {
+                tool,
+                brush,
+                points,
+            } => self.brush_stroke(*tool, *brush, points),
             _ => return None,
         };
         Some(result.map(Undo::Terrain))
@@ -97,6 +103,21 @@ impl Document {
         }
         let rect = self.grid_rect(rect)?;
         self.set_heights(rect.points().map(|(x, z)| (x, z, height)).collect())
+    }
+
+    /// Stamps a height brush along `points` on the heights of the terrain ([`HeightStroke`], as a view previews it)
+    /// and sets the heights it gives.
+    fn brush_stroke(
+        &mut self,
+        tool: BrushTool,
+        brush: Brush,
+        points: &[[f32; 2]],
+    ) -> Result<TerrainUndo, CommandError> {
+        let mut stroke = HeightStroke::new(tool, brush, &self.terrain)?;
+        for &point in points {
+            stroke.push(point)?;
+        }
+        self.set_heights(stroke.heights())
     }
 
     /// Sets the heights of grid points `(x, z, height)` (within the grid, finite): in the `.hlm` with the normals of

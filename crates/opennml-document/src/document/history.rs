@@ -334,7 +334,8 @@ impl Document {
             | Command::SetStartResource { .. }
             | Command::SetLevelResource { .. }
             | Command::SetSeason { .. }
-            | Command::SetHeightRect { .. } => unreachable!("applied above: {command:?}"),
+            | Command::SetHeightRect { .. }
+            | Command::BrushStroke { .. } => unreachable!("applied above: {command:?}"),
             Command::SetObjectProperty {
                 property, value, ..
             } => Ok(Undo::Blocks(self.set_property(&indices, *property, value)?)),
