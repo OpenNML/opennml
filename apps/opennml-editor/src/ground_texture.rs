@@ -142,6 +142,79 @@ mod tests {
     use opennml_formats::prj::ProjectTexture;
 
     use super::{PaletteGroup, groups};
+    use crate::editor::{Action, Editor};
+    use crate::testkit::river;
+
+    /// An agent reads the ground textures of the project and paints with them over the control channel: a rect and a
+    /// texture stroke, each one step that tells the host which tiles to rebuild.
+    #[test]
+    fn an_agent_reads_the_ground_textures_and_paints_with_them() {
+        let dir = tempfile::tempdir().unwrap();
+        let Some(mut editor) = river(dir.path()) else {
+            return;
+        };
+        let run = |editor: &mut Editor, line: serde_json::Value| {
+            let request: opennml_control::Request = serde_json::from_value(line).unwrap();
+            request.command.validate()?;
+            crate::control::execute(editor, request.command)
+        };
+        let reply = run(
+            &mut editor,
+            serde_json::json!({"id": 1, "cmd": "editor_query", "query": {"kind": "ground_textures"}}),
+        )
+        .unwrap();
+        let textures = reply.value["textures"].as_array().unwrap().clone();
+        let doc = editor.doc.as_ref().unwrap();
+        assert_eq!(textures.len(), doc.project_textures().len());
+        let groups: Vec<u64> = textures
+            .iter()
+            .map(|t| t["group"].as_u64().unwrap())
+            .collect();
+        assert!(groups.is_sorted(), "{groups:?}");
+        let here = doc.texture_at(64.0, 64.0);
+        let guid = textures
+            .iter()
+            .map(|t| t["guid"].as_u64().unwrap() as u32)
+            .find(|&g| Some(g) != here)
+            .unwrap();
+
+        let reply = run(
+            &mut editor,
+            serde_json::json!({"id": 2, "cmd": "editor_command",
+                   "command": {"op": "set_texture_rect", "rect": [0, 0, 1, 1], "guid": guid}}),
+        )
+        .unwrap();
+        assert!(
+            matches!(&reply.actions[..], [Action::TerrainChanged(c), Action::ObjectsChanged] if c.tiles.is_some()),
+            "{:?}",
+            reply.actions
+        );
+        assert_eq!(reply.value["undo"]["op"], "set_texture_rect");
+        assert_eq!(
+            editor.doc.as_ref().unwrap().texture_at(64.0, 64.0),
+            Some(guid)
+        );
+
+        run(
+            &mut editor,
+            serde_json::json!({"id": 3, "cmd": "editor_command",
+                   "command": {"op": "brush_stroke", "tool": {"kind": "texture", "guid": guid},
+                               "brush": {"radius": 2.0, "strength": 1.0, "falloff": 0.0},
+                               "points": [[1000.0, 1000.0], [1500.0, 1000.0]]}}),
+        )
+        .unwrap();
+        assert_eq!(
+            editor.doc.as_ref().unwrap().texture_at(1250.0, 1000.0),
+            Some(guid)
+        );
+        let wrong = run(
+            &mut editor,
+            serde_json::json!({"id": 4, "cmd": "editor_command",
+                   "command": {"op": "set_texture_rect", "rect": [0, 0, 1, 1], "guid": 999_999}}),
+        )
+        .unwrap_err();
+        assert!(wrong.contains("999999"), "{wrong}");
+    }
 
     /// The palette sorts the ground textures by group, in a group by name.
     #[test]
