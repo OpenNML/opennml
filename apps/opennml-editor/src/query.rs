@@ -12,7 +12,8 @@ use crate::editor::Editor;
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Query {
-    /// The surface: title, open dialog, status line, selection, camera (free camera on, target of the game camera).
+    /// The surface: title, open dialog, status line, selection, camera (free camera on, target of the game camera),
+    /// active owner and placing mode.
     Editor,
     /// The open level: origin, name, unsaved changes, next undo and redo, counts, files.
     Document,
@@ -220,6 +221,16 @@ pub fn editor_state(editor: &Editor) -> Value {
             "slot": t.slot,
             "steps": t.steps,
             "paused": t.paused,
+        })),
+        "active_owner": editor.doc.as_ref().map(|_| editor.active_owner),
+        "placing": editor.placing.map(|p| json!({
+            "guid": p.guid,
+            "name": editor
+                .doc
+                .as_ref()
+                .and_then(|doc| doc.palette().get(p.guid))
+                .map(|e| e.name.as_str()),
+            "rotation": p.rotation_deg,
         })),
     })
 }

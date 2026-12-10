@@ -53,7 +53,7 @@ the main thread. Request lines are at most 1 MiB long.
 
 | Command | Parameters | Result |
 |---|---|---|
-| `hello` | - | `{"protocol": 52, "pid", "backend", "adapter"}` (backend/adapter `null` as long as the GPU is not ready) |
+| `hello` | - | `{"protocol": 53, "pid", "backend", "adapter"}` (backend/adapter `null` as long as the GPU is not ready) |
 | `key` | `code` (winit spelling, e.g. `ArrowUp`, `KeyB`, `F11`), `action`: `down`/`up`/`tap`, optional `repeat` (only with `down`: that many further press events as automatic repeat; otherwise the error `repeat only with down`) | `null` |
 | `mouse_move` | `x`, `y` (window pixels) | `null` |
 | `mouse_leave` | - | `null` |
@@ -2571,7 +2571,7 @@ in the VFS), `modified`, `undo` and `redo` (the next command in its JSON form or
 
 | `kind` | Parameters | Answer |
 |---|---|---|
-| `editor` | - | `title`, `level` (base name or `null`), `dialog` (`open`, `save_as`, `unsaved` or `null`), `status` (status line), `selection` (object ids), `free_camera`, `camera_target` (`[x, y, z]`, the point the game camera looks at, world coordinates; `null` without a map), `test_play` (`{"slot", "steps", "paused"}` of a running test play or `null`) |
+| `editor` | - | `title`, `level` (base name or `null`), `dialog` (`open`, `save_as`, `unsaved` or `null`), `status` (status line), `selection` (object ids), `free_camera`, `camera_target` (`[x, y, z]`, the point the game camera looks at, world coordinates; `null` without a map), `test_play` (`{"slot", "steps", "paused"}` of a running test play or `null`), `active_owner` (owner of the objects placed from the toolbar: slot 0-7 of a player or 8 neutral; `null` without a level), `placing` (`{"guid", "name", "rotation"}` while a type chosen in the place menu waits for its click on the map, rotation in degrees; `null` otherwise) |
 | `document` | - | the document (above) |
 | `objects` | `ids`, `guid`, `area` (`[x0, z0, x1, z1]`, world coordinates, inclusive), `limit` - all optional | `{"total", "objects"}`: the objects found in file order (`total` before `limit`), per object `id`, `guid`, `type_name`, `position` `[x, y, z]`, `rotation_y` (radians), `owner` (slot 0-7, 8 neutral, `null`), `script_name` |
 | `players` | - | the players of the level in file order: `slot`, `name` (as stored, a text ID is not resolved), `nation`, `kind` (0 human, 1 AI, 2 passive AI), `resources` (`{"wood", "food", "gold"}`, `null` = no own entry), `start_position` (`[x, y, z]` or `null`) |
@@ -2600,8 +2600,9 @@ the open document (`objects`): numbered in file order when the level is opened, 
 | `op` | Fields | Effect |
 |---|---|---|
 | `move_objects` | `objects`: `[{"id", "x", "z"}]` | moves the objects to the ground positions; the height follows the terrain (types standing on the water: not below the water level) |
-| `rotate_objects` | `objects`: `[{"id", "rotation_y"}]` | sets the rotation about the vertical axis (radians); rotation about X and Z and the scale stay |
+| `rotate_objects` | `objects`: `[{"id", "rotation_y", "position"?}]` | sets the rotation about the vertical axis (radians); rotation about X and Z and the scale stay; an object with `position` (`[x, z]`) also moves there, the height follows the terrain (a group turned about its center, one step) |
 | `delete_objects` | `objects`: `[id, ...]` | deletes the objects |
+| `duplicate_objects` | `objects`: `[id, ...]` (no start position), `dx`, `dz` | copies the objects, each moved by `dx`, `dz` on the ground (the height follows the terrain); a copy keeps type, owner, all rotations, scale and properties, not the script name; `changed` names the originals, then the copies with their new ids in the order of `objects` (the surface: Ctrl+D, menu "Edit"; each copy 48 units to the right of the view and 48 toward the camera, diagonally below its original on the screen; the copies become the selection) |
 | `place_object` | `guid` (a type of `palette`, not 4200), `x`, `z`, `rotation_y`, `owner` (slot 0-7, 8 neutral) | places a new object; `changed` names it with its new id |
 | `set_start_position` | `slot` (0-7), `x`, `z` | moves the start position of the slot or places one; a slot never gets a second one |
 | `set_object_property` | `objects`, `property` (`guid` of the catalog), `value` (text: a number in the range or the text of an option) | sets the property |

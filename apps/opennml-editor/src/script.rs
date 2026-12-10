@@ -4,7 +4,8 @@
 //!
 //! One step per line, `#` starts a comment:
 //! - `move X Y`: pointer to pixel `(X, Y)`, one frame;
-//! - `press` / `release`: left mouse button at the pointer, one frame;
+//! - `press` / `release`: left mouse button at the pointer, one frame; `press right` / `release right`: the right
+//!   mouse button;
 //! - `hold ctrl|shift|none`: modifier keys held from now on, one frame;
 //! - `key NAME`: a key (egui name, e.g. `R`, `Delete`, `Escape`, `Z`) pressed and released with the held modifiers,
 //!   one frame;
@@ -12,8 +13,8 @@
 //! - `frames N`: `N` frames without input;
 //! - `close`: closing the window was requested (as by the close button of the window);
 //! - `shot FILE`: picture of the editor into `FILE` (relative to the folder of the script);
-//! - `state`: logs title, selection and objects of the document, the players, the level defaults, the status line and
-//!   the findings of the last check.
+//! - `state`: logs title, selection, hidden and objects of the document, the players, the level defaults, the status line,
+//!   active owner and placing mode and the findings of the last check.
 //!
 //! A frame lasts 25 ms.
 
@@ -66,6 +67,7 @@ impl Run {
             ..Default::default()
         };
         self.time += f64::from(FRAME_MS) / 1000.0;
+        editor.performance.frames.record(FRAME_MS);
         let mut passes = Passes::default();
         let test = &mut self.test;
         self.egui.run_input(&self.device, &self.queue, input, |ui| {
@@ -147,9 +149,14 @@ pub fn run(
                 run.frame(editor, &mut pane, vec![egui::Event::PointerMoved(pointer)])
             }
             "press" | "release" => {
+                let button = match args.first().copied() {
+                    None | Some("left") => egui::PointerButton::Primary,
+                    Some("right") => egui::PointerButton::Secondary,
+                    Some(other) => bail!("{}: unknown button {other} (left, right)", at()),
+                };
                 let event = egui::Event::PointerButton {
                     pos: pointer,
-                    button: egui::PointerButton::Primary,
+                    button,
                     pressed: step == "press",
                     modifiers: run.modifiers,
                 };
@@ -243,6 +250,7 @@ fn log_state(editor: &Editor, at: &str) {
         doc.next_undo(),
         doc.next_redo()
     );
+    log::info!("{at}: hidden in the map view {:?}", editor.hidden);
     for &id in &editor.selection {
         if let Some(object) = doc.object(id) {
             log::info!("{at}: selected {object:?}");
@@ -278,6 +286,11 @@ fn log_state(editor: &Editor, at: &str) {
         "{at}: status {:?}, camera target {:?}",
         editor.status,
         editor.camera_target
+    );
+    log::info!(
+        "{at}: active owner {}, placing {:?}",
+        editor.active_owner,
+        editor.placing
     );
     if let Some((revision, findings)) = &editor.check.result {
         let current = if *revision == doc.revision() {

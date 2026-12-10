@@ -5,16 +5,24 @@
 mod app;
 mod check_panel;
 mod control;
+mod details;
 mod editor;
 mod frame;
-mod palette_panel;
+mod gizmo;
+mod hiding;
+mod level_view;
+mod outliner;
+mod outliner_menu;
+mod performance;
+mod placing;
 mod players;
 mod preview;
-mod properties;
 mod query;
 mod script;
 mod test_panel;
 mod test_play;
+#[cfg(test)]
+mod testkit;
 mod texts;
 mod view;
 
@@ -137,12 +145,12 @@ fn screenshot(
     let (device, queue, _) = headless_device(backend)?;
     let format = CAPTURE_FORMAT;
     let mut pane = match &editor.doc {
-        Some(doc) => Some(MapPane::build(
+        Some(_) => Some(MapPane::build(
             &device,
             &queue,
             format,
             &editor.vfs,
-            doc,
+            editor.map_scene()?,
             &view_options(size.0),
         )?),
         None => None,
@@ -210,7 +218,7 @@ fn main() -> Result<()> {
         None => opennml_ui::own_texts::language(&vfs),
     };
     let language_tag = view_options(0).language_tag;
-    let mut editor = Editor::new(vfs, Texts { version }, &language_tag);
+    let mut editor = Editor::new(vfs, Texts { version }, &language_tag).with_settings(settings);
     let origin = match (&cli.level, &cli.own) {
         (Some(path), _) => Some(Origin::Original(path.clone())),
         (None, Some(name)) => Some(Origin::Own(name.clone())),

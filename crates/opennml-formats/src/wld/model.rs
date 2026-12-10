@@ -457,7 +457,31 @@ impl WldFile {
 
     /// Appends an object after the last one, written like the objects of the file. Returns its index.
     pub fn add_object(&mut self, object: &NewObject) -> usize {
-        let mut block = ObjectBlock::new(object, &self.style);
+        let block = ObjectBlock::new(object, &self.style);
+        self.append_object(block)
+    }
+
+    /// Appends a copy of object `index` after the last object, standing at `position`: every line of the object
+    /// (type, rotations, scale, owner, `[CONFIG]` ...) but `OBJ_NAME`, the name level scripts use. Returns its index.
+    pub fn duplicate_object(&mut self, index: usize, position: [f32; 3]) -> usize {
+        let mut block = self.object_block(index).clone();
+        let depths = depths(&block.lines);
+        let mut depth = depths.into_iter();
+        block
+            .lines
+            .retain(|line| !(depth.next() == Some(1) && is_key(&line.text, "OBJ_NAME")));
+        block.set_value("OBJ_POSITION", &position.map(float).join(" "), &self.style);
+        if let Some(last) = block.lines.last_mut()
+            && last.end == LineEnd::None
+        {
+            // A copy of the last item of a file without a final line break; `append_object` keeps the file so.
+            last.end = self.style.end;
+        }
+        self.append_object(block)
+    }
+
+    /// Appends `block` after the last object. Returns its index.
+    fn append_object(&mut self, mut block: ObjectBlock) -> usize {
         let slot = self.objects.last().map_or(self.items.len(), |&s| s + 1);
         if slot == self.items.len()
             && let Some(last) = self.items.last_mut().and_then(|i| i.lines_mut().last_mut())
@@ -1051,6 +1075,38 @@ mod tests {
         file.remove_object(0);
         file.remove_object(0);
         assert_eq!(text(&file), "");
+    }
+
+    #[test]
+    fn a_duplicate_copies_every_line_but_the_script_name() {
+        let mut file = WldFile::parse(SAMPLE.as_bytes());
+        assert_eq!(file.duplicate_object(1, [5.0, 6.5, 7.0]), 2);
+        assert_eq!(file.duplicate_object(0, [1.0, 2.0, 3.0]), 3);
+        let start = SAMPLE.find("[OBJECT]").unwrap();
+        let end = SAMPLE.rfind("[OBJECT]").unwrap();
+        let first = SAMPLE[start..end].replace(
+            "\tOBJ_POSITION 3776.000000 50.000000 1600.000000\r\n",
+            "\tOBJ_POSITION 1.000000 2.000000 3.000000\r\n",
+        );
+        let copy_of_second = "[OBJECT]\r\n{\r\n\tOBJ_GUID 4200\r\n\tOBJ_POSITION 5.000000 6.500000 7.000000\r\n}\r\n";
+        assert_eq!(text(&file), format!("{SAMPLE}{copy_of_second}{first}"));
+        assert_eq!(file.object(2).unwrap().name, None);
+        file.remove_object(3);
+        file.remove_object(2);
+        assert_eq!(text(&file), SAMPLE);
+
+        // The last item of a file without a final line break.
+        let last = "[OBJECT]\n{\n  OBJ_GUID 1\n  OBJ_NAME \"a\"\n  OBJ_POSITION 0 0 0\n}";
+        let mut file = WldFile::parse(last.as_bytes());
+        file.duplicate_object(0, [1.0, 0.0, 0.0]);
+        assert_eq!(
+            text(&file),
+            format!(
+                "{last}\n[OBJECT]\n{{\n  OBJ_GUID 1\n  OBJ_POSITION 1.000000 0.000000 0.000000\n}}"
+            )
+        );
+        file.remove_object(1);
+        assert_eq!(text(&file), last);
     }
 
     #[test]

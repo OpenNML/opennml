@@ -1,22 +1,26 @@
 //! Map view of the open document: the scene of the document in the map view of the game, the game camera (keys and
 //! mouse wheel like the viewer) and the free camera (F2: WASD, Q/E, look with the right mouse button held). The
-//! mouse selects objects and drags the selection; the selection is drawn as rings on the map.
+//! mouse selects objects and drags the selection; the selection is drawn as rings on the map, with the gizmo
+//! ([`opennml_view::gizmo`]) at its center to move it along an axis or freely and to turn it about its center.
 
 use std::collections::BTreeMap;
 
 use anyhow::Result;
-use glam::{Affine3A, Vec2, Vec3, Vec3A, Vec4};
+use glam::{Affine3A, Vec2, Vec3};
 use opennml_client::game::options::{AspectSetting, Controls, ViewOptions, WeatherSetting};
-use opennml_document::{Command, Document, ObjectId, START_POSITION_GUID};
+use opennml_document::{Command, Document, ObjectId};
 use opennml_rda::Vfs;
 use opennml_render::scene::ViewParams;
 use opennml_view::camera::{
     AspectMode, CameraController, CameraInput, FrameInput, FreeInput, advance_camera,
     toggle_free_camera,
 };
+use opennml_view::gizmo::{Gizmo, GizmoDrag, GizmoEdit, Handle, plane_point, project};
 use opennml_view::map::{MapLoad, MapView};
+use opennml_world::level::LevelScene;
 
 use crate::editor::{Action, Editor};
+use crate::players::slot_color;
 use crate::test_play::TestSession;
 
 /// Pointer travel (points) from which a press on an object drags it.
@@ -49,8 +53,12 @@ pub struct MapPane {
     preview_base: Option<Vec<Affine3A>>,
     /// The Delete key went down while objects were selected: it deletes and does not turn the camera.
     delete_deletes: bool,
-    /// Ground point under the mouse pointer while a palette type is chosen (where a click places it).
+    /// Ground point under the mouse pointer while placing (where a click places the type).
     place_target: Option<Vec3>,
+    /// Handle of the gizmo under the mouse pointer.
+    gizmo_hover: Option<Handle>,
+    /// The drag on a handle of the gizmo.
+    gizmo_drag: Option<GizmoDrag>,
 }
 
 /// Dragging the selection with the left mouse button.
@@ -78,16 +86,16 @@ impl Drag {
 }
 
 impl MapPane {
-    /// Builds the map of `doc` (its scene through the memory layer, [`Document::scene`]) for targets of `format`.
+    /// Builds the map of `scene` (the scene of the document without its hidden objects, [`Editor::map_scene`]) for
+    /// targets of `format`.
     pub fn build(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         format: wgpu::TextureFormat,
         vfs: &Vfs,
-        doc: &Document,
+        scene: LevelScene,
         view: &ViewOptions,
     ) -> Result<Self> {
-        let scene = doc.scene(vfs)?;
         let map = MapView::build(device, queue, format, vfs, MapLoad::from_scene(scene), view)?;
         Ok(Self {
             map,
@@ -104,24 +112,27 @@ impl MapPane {
             preview_base: None,
             delete_deletes: false,
             place_target: None,
+            gizmo_hover: None,
+            gizmo_drag: None,
         })
     }
 
-    /// Shows the objects of `doc` anew after a change (command, undo, redo); camera and view stay.
+    /// Shows the objects of `scene` anew after a change (command, undo, redo, objects hidden or shown; the scene of
+    /// the document without its hidden objects, [`Editor::map_scene`]); camera and view stay.
     pub fn refresh_objects(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         vfs: &Vfs,
-        doc: &Document,
-    ) -> Result<()> {
-        let scene = doc.scene(vfs)?;
+        scene: LevelScene,
+    ) {
         // The entries are built anew: the preview of a drag is gone.
         self.preview_base = None;
         self.drag = None;
+        self.gizmo_drag = None;
+        self.gizmo_hover = None;
         self.hovered = None;
         self.map.replace_level_objects(device, queue, vfs, scene);
-        Ok(())
     }
 
     fn params(&self, size: (u32, u32)) -> ViewParams {
@@ -135,7 +146,9 @@ impl MapPane {
     }
 
     /// Mouse on the map: hover, click to select (Ctrl or Shift: add or remove), drag the selection with the left
-    /// button (Escape cancels); the move is one command when the button is released. `size`: pixels of the map.
+    /// button or a handle of its gizmo (Escape cancels); the move or turn is one command when the button is released.
+    /// While placing a click places the type; a right-click (not turning the view) ends placing or setting a start
+    /// position. `size`: pixels of the map.
     pub fn pointer(
         &mut self,
         ctx: &egui::Context,
@@ -144,7 +157,7 @@ impl MapPane {
     ) -> Vec<Action> {
         let ppp = ctx.pixels_per_point();
         let free = !ctx.is_pointer_over_egui() && !editor.dialog_open();
-        let (pos, press, down, add, escape) = ctx.input(|i| {
+        let (pos, press, down, add, escape, right_click) = ctx.input(|i| {
             (
                 // The last position of the frame, also if the pointer left the window right after it.
                 i.events
@@ -168,13 +181,18 @@ impl MapPane {
                 i.pointer.primary_down(),
                 i.modifiers.command || i.modifiers.shift,
                 i.key_pressed(egui::Key::Escape),
+                // Released without travelling or holding long: a click, not looking around.
+                i.pointer.secondary_clicked(),
             )
         });
         let params = self.params(size);
         let cursor = pos.map(|p| (f64::from(p.x * ppp), f64::from(p.y * ppp)));
-        // Placing a palette type: a click on the ground places it, objects are not selected.
+        if right_click && free && self.drag.is_none() {
+            editor.right_click_on_map();
+        }
+        // Placing: a click on the ground places the type, objects are not selected.
         self.place_target = None;
-        if editor.placing() && self.drag.is_none() {
+        if editor.placing.is_some() && self.drag.is_none() {
             self.hovered = None;
             self.place_target = cursor
                 .filter(|_| free)
@@ -187,8 +205,29 @@ impl MapPane {
             }
             return Vec::new();
         }
+        if self.gizmo_drag.is_some() {
+            return self.gizmo_pointer(editor, &params, cursor, down, escape, size);
+        }
+        self.gizmo_hover = None;
+        if free && self.drag.is_none() && editor.players.placing_start.is_none() {
+            let gizmo = self.gizmo(editor, &params, size, ppp);
+            self.gizmo_hover = pos.and_then(|p| gizmo.as_ref()?.hit(p));
+            let pressed = press.and_then(|p| Some((gizmo.as_ref()?.hit(p)?, p)));
+            if let Some((handle, press)) = pressed {
+                let center = editor
+                    .gizmo_center()
+                    .expect("a gizmo stands at the selection");
+                let at = (f64::from(press.x * ppp), f64::from(press.y * ppp));
+                let ray = self.map.pick_ray(&params, at, size);
+                if let Some(point) = plane_point(ray.origin, ray.direction, center.y) {
+                    self.hovered = None;
+                    self.gizmo_drag = Some(GizmoDrag::start(handle, center, point));
+                }
+                return Vec::new();
+            }
+        }
         self.hovered = cursor
-            .filter(|_| free && self.drag.is_none())
+            .filter(|_| free && self.drag.is_none() && self.gizmo_hover.is_none())
             .and_then(|c| self.map.hovered(&params, c, size));
         if let Some(slot) = editor.players.placing_start {
             // The next click on the map sets the start position of the slot; nothing is selected meanwhile.
@@ -220,15 +259,15 @@ impl MapPane {
                 editor.click(hit, add);
             }
             let start = self.map.ground_point(&params, at, size);
-            if let (Some(id), false, Some(start)) = (hit, add, start) {
-                let doc = editor.doc.as_ref().expect("document");
+            if let (Some(id), false, Some(start), Some(level)) =
+                (hit, add, start, editor.level.as_ref())
+            {
                 self.drag = Some(Drag {
                     press,
                     start,
                     objects: editor
-                        .selection
-                        .iter()
-                        .filter_map(|&id| doc.object(id))
+                        .map_selection()
+                        .filter_map(|id| level.object(id))
                         .map(|o| (o.id, o.guid, o.position))
                         .collect(),
                     pressed: already.then_some(id),
@@ -272,41 +311,119 @@ impl MapPane {
         }
     }
 
-    /// Ground offset of every dragged object (index in `map.scene.objects` -> offset including the new height).
-    fn drag_offsets(&self, doc: &Document) -> BTreeMap<usize, Vec3> {
-        let Some(drag) = &self.drag else {
+    /// A drag on the gizmo: follows the pointer on the plane through the center and shows a preview; at the release
+    /// the change becomes one command; Escape (or a selection gone meanwhile) cancels it.
+    fn gizmo_pointer(
+        &mut self,
+        editor: &mut Editor,
+        params: &ViewParams,
+        cursor: Option<(f64, f64)>,
+        down: bool,
+        escape: bool,
+        size: (u32, u32),
+    ) -> Vec<Action> {
+        let drag = self.gizmo_drag.as_mut().expect("gizmo drag");
+        if escape || editor.selection.is_empty() {
+            self.gizmo_drag = None;
+            self.clear_preview();
+            return Vec::new();
+        }
+        if let Some(cursor) = cursor {
+            let ray = self.map.pick_ray(params, cursor, size);
+            if let Some(point) = plane_point(ray.origin, ray.direction, drag.center.y) {
+                drag.update(point);
+            }
+        }
+        if down {
+            self.preview(editor);
+            return Vec::new();
+        }
+        // Released: one command.
+        let drag = self.gizmo_drag.take().expect("gizmo drag");
+        self.clear_preview();
+        match drag.edit() {
+            Some(edit) => editor.apply_gizmo(&edit),
+            None => Vec::new(),
+        }
+    }
+
+    /// The gizmo of the selection on the screen (at its target while the selection is dragged); `None` without a
+    /// selection, while placing or setting a start position, or behind the camera.
+    fn gizmo(
+        &self,
+        editor: &Editor,
+        params: &ViewParams,
+        size: (u32, u32),
+        ppp: f32,
+    ) -> Option<Gizmo> {
+        if editor.placing.is_some() || editor.players.placing_start.is_some() {
+            return None;
+        }
+        let mut center = editor.gizmo_center()?;
+        let offset = match (
+            self.gizmo_drag.as_ref().and_then(GizmoDrag::edit),
+            &self.drag,
+        ) {
+            (Some(GizmoEdit::Move(offset)), _) => Some(offset),
+            (_, Some(drag)) => drag.offset,
+            _ => None,
+        };
+        if let Some(offset) = offset {
+            center += Vec3::new(offset.x, 0.0, offset.y);
+        }
+        Gizmo::layout(center, params.view, params.projection, size, ppp)
+    }
+
+    /// The change of the selection the preview shows: a drag of the selection or on the gizmo.
+    fn preview_edit(&self) -> Option<GizmoEdit> {
+        match &self.drag {
+            Some(drag) => drag.offset.map(GizmoEdit::Move),
+            None => self.gizmo_drag.as_ref()?.edit(),
+        }
+    }
+
+    /// Change of the world matrix of every previewed object (index in `map.scene.objects` -> transform applied after
+    /// its world matrix): moved and turned to its target, the height on the terrain.
+    fn preview_transforms(&self, editor: &Editor) -> BTreeMap<usize, Affine3A> {
+        let (Some(doc), Some(level)) = (editor.doc.as_ref(), editor.level.as_ref()) else {
             return BTreeMap::new();
         };
-        let Some(offset) = drag.offset else {
+        let Some(edit) = self.preview_edit() else {
             return BTreeMap::new();
         };
-        drag.objects
+        editor
+            .selection
             .iter()
-            .filter_map(|&(id, guid, [x, y, z])| {
-                let (nx, nz) = (x + offset.x, z + offset.y);
-                let ny = doc.ground_height(guid, nx, nz);
-                Some((
-                    self.scene_index(doc, id)?,
-                    Vec3::new(nx - x, ny - y, nz - z),
-                ))
+            .filter_map(|&id| level.object(id))
+            .filter_map(|o| {
+                let [x, y, z] = o.position;
+                let (to, _) = edit.apply(Vec2::new(x, z), 0.0);
+                let height = doc.ground_height(o.guid, to.x, to.y);
+                let turn = match edit {
+                    GizmoEdit::Move(_) => Affine3A::IDENTITY,
+                    GizmoEdit::Rotate { angle, .. } => {
+                        Affine3A::from_mat3(opennml_world::math::game_rotation_y(angle))
+                    }
+                };
+                let transform = Affine3A::from_translation(Vec3::new(to.x, height, to.y))
+                    * turn
+                    * Affine3A::from_translation(-Vec3::new(x, y, z));
+                Some((self.scene_index(doc, o.id)?, transform))
             })
             .collect()
     }
 
-    /// Draws the dragged objects at their targets (the models only; shadows and effects follow after the move).
+    /// Draws the dragged objects at their targets (the models only; shadows and effects follow after the command).
     fn preview(&mut self, editor: &Editor) {
-        let Some(doc) = editor.doc.as_ref() else {
-            return;
-        };
-        let offsets = self.drag_offsets(doc);
+        let transforms = self.preview_transforms(editor);
         let entries = self.map.renderer.entries_mut();
         let base = self
             .preview_base
             .get_or_insert_with(|| entries.iter().map(|e| e.world).collect());
         for (entry, world) in entries.iter_mut().zip(base.iter()) {
             entry.world = *world;
-            if let Some(offset) = entry.object.and_then(|o| offsets.get(&o)) {
-                entry.world.translation += Vec3A::from(*offset);
+            if let Some(transform) = entry.object.and_then(|o| transforms.get(&o)) {
+                entry.world = *transform * *world;
             }
         }
     }
@@ -320,30 +437,35 @@ impl MapPane {
         }
     }
 
+    /// Number of objects drawn in the last frame (performance display).
+    pub fn drawn_objects(&self) -> usize {
+        self.map.renderer.drawn_object_count()
+    }
+
     /// Rings on the ground around the selected objects (at their drag targets) and, thinner, around the object
-    /// under the mouse pointer. `size`: pixels of the map.
-    pub fn draw_selection(&self, ctx: &egui::Context, editor: &Editor, size: (u32, u32)) {
+    /// under the mouse pointer; the gizmo at the selection. Only within `map_area`, the part of the window the panels
+    /// leave. `size`: pixels of the map.
+    pub fn draw_selection(
+        &self,
+        ctx: &egui::Context,
+        editor: &Editor,
+        size: (u32, u32),
+        map_area: egui::Rect,
+    ) {
         let Some(doc) = editor.doc.as_ref() else {
             return;
         };
         let params = self.params(size);
         let view_projection = params.projection * params.view;
         let ppp = ctx.pixels_per_point();
-        let painter = ctx.layer_painter(egui::LayerId::background());
-        let offsets = self.drag_offsets(doc);
+        let painter = map_painter(ctx, map_area);
+        let transforms = self.preview_transforms(editor);
         let ring = |center: Vec3, stroke: egui::Stroke| {
             let points: Option<Vec<egui::Pos2>> = (0..=RING_SEGMENTS)
                 .map(|k| {
                     let angle = k as f32 / RING_SEGMENTS as f32 * std::f32::consts::TAU;
                     let p = center + Vec3::new(angle.cos(), 0.0, angle.sin()) * RING_RADIUS;
-                    let clip = view_projection * Vec4::new(p.x, p.y, p.z, 1.0);
-                    (clip.w > 0.0).then(|| {
-                        let ndc = clip.truncate() / clip.w;
-                        egui::pos2(
-                            (ndc.x + 1.0) * 0.5 * size.0 as f32 / ppp,
-                            (1.0 - ndc.y) * 0.5 * size.1 as f32 / ppp,
-                        )
-                    })
+                    project(view_projection, p, size, ppp)
                 })
                 .collect();
             if let Some(points) = points {
@@ -366,45 +488,52 @@ impl MapPane {
         let selected = egui::Stroke::new(2.5, egui::Color32::from_rgb(255, 210, 40));
         for &id in &editor.selection {
             if let Some(k) = self.scene_index(doc, id) {
-                let offset = offsets.get(&k).copied().unwrap_or(Vec3::ZERO);
-                ring(self.map.scene.objects[k].position + offset, selected);
+                let position = self.map.scene.objects[k].position;
+                let transform = transforms.get(&k).copied().unwrap_or(Affine3A::IDENTITY);
+                ring(transform.transform_point3(position), selected);
             }
+        }
+        if let Some(gizmo) = self.gizmo(editor, &params, size, ppp) {
+            let highlighted = self
+                .gizmo_drag
+                .as_ref()
+                .map(|d| d.handle)
+                .or(self.gizmo_hover);
+            gizmo.paint(&painter, highlighted);
         }
     }
 
     /// The start positions (no objects of the scene): a disc in the color of the slot with its number, on the ground.
-    /// Every start position object is drawn, also one of a slot without a player.
-    pub fn draw_start_positions(&self, ctx: &egui::Context, editor: &Editor, size: (u32, u32)) {
-        let Some(doc) = editor.doc.as_ref() else {
+    /// Every start position object is drawn, also one of a slot without a player, unless it is hidden. Only within
+    /// `map_area`, the part of the window the panels leave.
+    pub fn draw_start_positions(
+        &self,
+        ctx: &egui::Context,
+        editor: &Editor,
+        size: (u32, u32),
+        map_area: egui::Rect,
+    ) {
+        let Some(level) = editor.level.as_ref() else {
             return;
         };
         let params = self.params(size);
         let view_projection = params.projection * params.view;
         let ppp = ctx.pixels_per_point();
-        let painter = ctx.layer_painter(egui::LayerId::background());
-        for object in doc
-            .objects()
-            .iter()
-            .filter(|o| o.guid == START_POSITION_GUID)
+        let painter = map_painter(ctx, map_area);
+        for object in level
+            .start_positions()
+            .filter(|o| !editor.hidden.contains(&o.id))
         {
             let Some(slot) = object.owner else {
                 continue;
             };
-            let [x, y, z] = object.position;
-            let clip = view_projection * Vec4::new(x, y, z, 1.0);
-            if clip.w <= 0.0 {
+            let Some(at) = project(view_projection, Vec3::from(object.position), size, ppp) else {
                 continue;
-            }
-            let ndc = clip.truncate() / clip.w;
-            let at = egui::pos2(
-                (ndc.x + 1.0) * 0.5 * size.0 as f32 / ppp,
-                (1.0 - ndc.y) * 0.5 * size.1 as f32 / ppp,
-            );
-            let [r, g, b, _] = opennml_world::markers::marker_color(slot);
+            };
             painter.circle(
                 at,
                 11.0,
-                egui::Color32::from_rgb(r, g, b),
+                slot_color(slot),
                 egui::Stroke::new(2.0, egui::Color32::BLACK),
             );
             painter.text(
@@ -419,6 +548,17 @@ impl MapPane {
 
     pub fn free_camera(&self) -> bool {
         self.map.free.is_some()
+    }
+
+    /// Direction the active camera looks along on the ground (unit vector `[x, z]`); `None` looking straight down.
+    pub fn ground_forward(&self) -> Option<[f32; 2]> {
+        let direction = match &self.map.free {
+            Some(free) => free.direction(),
+            None => self.map.camera.target - self.map.camera.eye,
+        };
+        Vec2::new(direction.x, direction.z)
+            .try_normalize()
+            .map(|d| d.to_array())
     }
 
     pub fn toggle_free_camera(&mut self) {
@@ -436,39 +576,19 @@ impl MapPane {
         }
     }
 
-    /// Camera inputs of a frame from egui: keys only if no text field has the focus, mouse wheel and look only if
-    /// the pointer is over the map (not over a panel or dialog). The Delete key turns the game camera (as in the
-    /// viewer) unless it went down while objects were selected (`selected`, before the pass): then it deletes them.
+    /// Camera inputs of a frame from egui: keys ([`camera_keys`]) only if no text field has the focus and Ctrl is not
+    /// held, mouse wheel and look only if the pointer is over the map (not over a panel or dialog). The Delete key
+    /// turns the game camera (as in the viewer) unless it went down while objects were selected (`selected`, before
+    /// the pass): then it deletes them.
     pub fn input(&mut self, ctx: &egui::Context, selected: bool) -> FrameInput {
         use egui::Key;
         let keys = !ctx.egui_wants_keyboard_input();
         let delete_down = ctx.input(|i| i.key_down(Key::Delete));
         self.delete_deletes = delete_down && (self.delete_deletes || selected);
-        let delete_turns = !self.delete_deletes;
+        let axis = camera_keys(ctx, !self.delete_deletes);
         let over_map = !ctx.is_pointer_over_egui();
         let ppp = ctx.pixels_per_point();
-        let (axis, wheel, look, fast) = ctx.input(|i| {
-            let axis = |plus: Key, minus: Key| {
-                if keys {
-                    i8::from(i.key_down(plus)) - i8::from(i.key_down(minus))
-                } else {
-                    0
-                }
-            };
-            let axes = [
-                axis(Key::ArrowUp, Key::ArrowDown),
-                axis(Key::ArrowRight, Key::ArrowLeft),
-                axis(Key::PageDown, Key::PageUp),
-                axis(Key::Home, Key::End),
-                if delete_turns {
-                    axis(Key::Insert, Key::Delete)
-                } else {
-                    i8::from(keys && i.key_down(Key::Insert))
-                },
-                axis(Key::W, Key::S),
-                axis(Key::D, Key::A),
-                axis(Key::E, Key::Q),
-            ];
+        let (wheel, look, fast) = ctx.input(|i| {
             let wheel: f32 = i
                 .raw
                 .events
@@ -484,7 +604,7 @@ impl MapPane {
             } else {
                 egui::Vec2::ZERO
             };
-            (axes, wheel, look, keys && i.modifiers.shift)
+            (wheel, look, keys && i.modifiers.shift)
         });
         if wheel != 0.0 && self.map.free.is_none() {
             self.controller
@@ -551,6 +671,37 @@ impl MapPane {
     }
 }
 
+/// The camera keys held in this pass, each axis -1, 0 or 1: game camera forward, right, zoom, pitch, turn (Insert and,
+/// if `delete_turns`, Delete), free camera forward (W/S), right (D/A), up (E/Q). None while a text field has the
+/// focus or Ctrl is held (Ctrl+D duplicates, Ctrl+S saves ...).
+fn camera_keys(ctx: &egui::Context, delete_turns: bool) -> [i8; 8] {
+    use egui::Key;
+    let keys = !ctx.egui_wants_keyboard_input() && !ctx.input(|i| i.modifiers.command);
+    ctx.input(|i| {
+        let axis = |plus: Key, minus: Key| {
+            if keys {
+                i8::from(i.key_down(plus)) - i8::from(i.key_down(minus))
+            } else {
+                0
+            }
+        };
+        [
+            axis(Key::ArrowUp, Key::ArrowDown),
+            axis(Key::ArrowRight, Key::ArrowLeft),
+            axis(Key::PageDown, Key::PageUp),
+            axis(Key::Home, Key::End),
+            if delete_turns {
+                axis(Key::Insert, Key::Delete)
+            } else {
+                i8::from(keys && i.key_down(Key::Insert))
+            },
+            axis(Key::W, Key::S),
+            axis(Key::D, Key::A),
+            axis(Key::E, Key::Q),
+        ]
+    })
+}
+
 /// One pass of the editor over `ui`: the surface ([`Editor::ui`]), then the camera inputs, the mouse on the map
 /// and the selection rings; during a test play (`test`) the mouse and keys go to the match instead. Returns what the
 /// host has to do and the camera inputs of the frame. `size`: pixels of the map. The window and the scripted runs
@@ -564,6 +715,8 @@ pub fn surface(
 ) -> (Vec<Action>, FrameInput) {
     let selected = !editor.selection.is_empty();
     let mut actions = editor.ui(ui);
+    // What the panels leave of the window: the visible area of the map.
+    let map_area = ui.available_rect_before_wrap();
     let mut input = FrameInput::default();
     if let Some(test) = test {
         if let Some((rect, _)) = editor.test_area {
@@ -575,10 +728,18 @@ pub fn surface(
         let ctx = ui.ctx();
         input = pane.input(ctx, selected);
         actions.extend(pane.pointer(ctx, editor, size));
-        pane.draw_selection(ctx, editor, size);
-        pane.draw_start_positions(ctx, editor, size);
+        pane.draw_selection(ctx, editor, size, map_area);
+        pane.draw_start_positions(ctx, editor, size, map_area);
+        crate::performance::draw(ctx, map_area, editor, pane.drawn_objects());
     }
     (actions, input)
+}
+
+/// Painter of the overlays on the map (rings, gizmo, start positions) within `map_area`, the part of the window the
+/// panels leave.
+fn map_painter(ctx: &egui::Context, map_area: egui::Rect) -> egui::Painter {
+    ctx.layer_painter(egui::LayerId::background())
+        .with_clip_rect(map_area)
 }
 
 /// Undistorted projection.
@@ -607,4 +768,81 @@ pub fn clear(encoder: &mut wgpu::CommandEncoder, target: &wgpu::TextureView) {
         ..Default::default()
     });
     drop(pass);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The camera keys of one egui pass in which `key` goes down with `modifiers` held.
+    fn keys_with(key: egui::Key, modifiers: egui::Modifiers) -> [i8; 8] {
+        let ctx = egui::Context::default();
+        let input = egui::RawInput {
+            events: vec![
+                egui::Event::ModifiersChanged(modifiers),
+                crate::testkit::key(key, modifiers),
+            ],
+            ..Default::default()
+        };
+        let mut axes = [0; 8];
+        let mut output = ctx.run_ui(input, |ui| axes = camera_keys(ui.ctx(), true));
+        output.textures_delta.clear();
+        axes
+    }
+
+    /// Rings, gizmo and start position discs are painted only in the map area, never over a panel, the menu or the
+    /// toolbar around it.
+    #[test]
+    fn overlays_stay_in_the_map_area() {
+        let ctx = egui::Context::default();
+        let area = egui::Rect::from_min_max(egui::pos2(300.0, 60.0), egui::pos2(1260.0, 900.0));
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1600.0, 1000.0),
+            )),
+            ..Default::default()
+        };
+        let mut output = ctx.run_ui(input, |ui| {
+            let painter = map_painter(ui.ctx(), area);
+            // On the map, then over the right bar.
+            painter.circle_filled(egui::pos2(800.0, 400.0), 11.0, egui::Color32::GREEN);
+            painter.circle_filled(egui::pos2(1400.0, 400.0), 11.0, egui::Color32::RED);
+        });
+        output.textures_delta.clear();
+        let primitives = ctx.tessellate(output.shapes, output.pixels_per_point);
+        let points: Vec<egui::Pos2> = primitives
+            .iter()
+            .filter_map(|p| match &p.primitive {
+                egui::epaint::Primitive::Mesh(mesh) => Some(mesh.vertices.iter().map(|v| v.pos)),
+                egui::epaint::Primitive::Callback(_) => None,
+            })
+            .flatten()
+            .collect();
+        assert!(!points.is_empty(), "the ring on the map is drawn");
+        assert!(
+            points.iter().all(|&p| area.contains(p)),
+            "nothing outside the map area"
+        );
+    }
+
+    /// D strafes the free camera to the right, but Ctrl+D duplicates and leaves the camera alone; so do the other
+    /// Ctrl shortcuts (Ctrl+S, Ctrl+Z, ...) and the camera keys of the game camera.
+    #[test]
+    fn ctrl_shortcuts_do_not_move_the_camera() {
+        let none = egui::Modifiers::NONE;
+        let ctrl = egui::Modifiers::COMMAND;
+        assert_eq!(keys_with(egui::Key::D, none), [0, 0, 0, 0, 0, 0, 1, 0]);
+        assert_eq!(keys_with(egui::Key::W, none), [0, 0, 0, 0, 0, 1, 0, 0]);
+        for key in [
+            egui::Key::D,
+            egui::Key::S,
+            egui::Key::A,
+            egui::Key::E,
+            egui::Key::Q,
+        ] {
+            assert_eq!(keys_with(key, ctrl), [0; 8], "Ctrl+{key:?}");
+        }
+        assert_eq!(keys_with(egui::Key::ArrowUp, ctrl), [0; 8]);
+    }
 }

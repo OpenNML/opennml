@@ -4,26 +4,36 @@
 
 use std::collections::BTreeSet;
 
-use opennml_document::owner::SLOTS;
 use opennml_document::user_levels::own_levels;
 use opennml_document::{Command, Document, ObjectId, Origin};
 use opennml_rda::Vfs;
 use opennml_world::level::level_paths;
 
 use crate::check_panel::CheckPanel;
-use crate::players::{self, PlayersPanel, PlayersView};
+use crate::level_view::LevelView;
+use crate::players::{self, PlayersPanel};
 use crate::test_play::{TestAction, TestStatus};
 use crate::texts::{self, Texts};
 
 /// Degrees one step of R / Shift+R turns the selected objects.
 pub const ROTATE_STEP: f32 = 15.0;
 
+/// How far a copy made from the surface stands to the right of its original and toward the camera (world units):
+/// diagonally below it on the screen, so the copy does not hide in the original.
+pub const DUPLICATE_STEP: f32 = 48.0;
+
+/// The bar on the right: the outliner and below it the details of the selection while editing, the panel of a
+/// running test play instead. One ID, so both keep the width the user gave the bar.
+pub const RIGHT_BAR: &str = "right_bar";
+/// Width of the right bar before the user drags it.
+pub const RIGHT_BAR_WIDTH: f32 = 340.0;
+
 /// What the host does after a pass.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Action {
     /// A new document is open (or the document was saved under a new name): rebuild the map view.
     Reload,
-    /// The objects of the document changed (command, undo, redo): show them anew.
+    /// The objects of the document changed (command, undo, redo) or objects were hidden or shown: show them anew.
     ObjectsChanged,
     /// Switch between the game camera and the free camera.
     ToggleFreeCamera,
@@ -66,6 +76,8 @@ pub struct Editor {
     pub vfs: Vfs,
     pub texts: Texts,
     pub doc: Option<Document>,
+    /// What the panels show of `doc`, prepared when it changes ([`Editor::prepare_level`]); `None` without a document.
+    pub level: Option<LevelView>,
     pub open_dialog: Option<OpenDialog>,
     pub save_as: Option<SaveAsDialog>,
     /// Warning about unsaved changes, with what follows after it.
@@ -76,16 +88,27 @@ pub struct Editor {
     pub free_camera: bool,
     /// Point the game camera looks at (mirrors the map view, for the control channel); `None` without a map.
     pub camera_target: Option<[f32; 3]>,
+    /// Direction the camera of the map looks along on the ground (unit vector `[x, z]`, mirrors the map view, for the
+    /// offset of copies); `None` without a map.
+    pub camera_forward: Option<[f32; 2]>,
     /// Selected objects of the document.
     pub selection: BTreeSet<ObjectId>,
-    /// Value fields of the panel "Properties".
-    pub property_panel: crate::properties::PropertyPanel,
+    /// Objects hidden in the map view (view state only: not saved, a test play shows them); the outliner marks them.
+    pub hidden: BTreeSet<ObjectId>,
+    /// Grouping, search and scrolling of the outliner.
+    pub outliner: crate::outliner::OutlinerPanel,
+    /// Value fields of the details.
+    pub details_panel: crate::details::DetailsPanel,
     /// Panel of the players, start positions and level defaults.
     pub players: PlayersPanel,
     /// Player names as text IDs resolved (`29081 RED`): the texts of the installation.
     game_texts: Option<opennml_ui::assets::Texts>,
-    /// The palette panel and the type being placed.
-    pub palette: crate::palette_panel::PalettePanel,
+    /// The placing mode: the type the next click on the map places; `None` while selecting.
+    pub placing: Option<crate::placing::Placing>,
+    /// The place menu of the toolbar.
+    pub place_menu: crate::placing::PlaceMenu,
+    /// Owner of the objects placed from the toolbar: a slot with a player (0-7) or neutral (8).
+    pub active_owner: i32,
     /// The running test play (mirror of the host's match, set every frame); `None` while editing.
     pub test: Option<TestStatus>,
     /// Slot chosen for the next test play (`None`: the first human player).
@@ -94,6 +117,8 @@ pub struct Editor {
     pub test_area: Option<(egui::Rect, (u32, u32))>,
     /// The panel of the check and its findings.
     pub check: CheckPanel,
+    /// The performance display over the map.
+    pub performance: crate::performance::PerformanceDisplay,
 }
 
 impl Editor {
@@ -105,21 +130,28 @@ impl Editor {
             vfs,
             texts,
             doc: None,
+            level: None,
             open_dialog: None,
             save_as: None,
             unsaved: None,
             status: None,
             free_camera: false,
             camera_target: None,
+            camera_forward: None,
             selection: BTreeSet::new(),
-            property_panel: Default::default(),
+            hidden: BTreeSet::new(),
+            outliner: Default::default(),
+            details_panel: Default::default(),
             players: PlayersPanel::default(),
             game_texts,
-            palette: Default::default(),
+            placing: None,
+            place_menu: Default::default(),
+            active_owner: opennml_document::owner::NEUTRAL,
             test: None,
             test_slot: None,
             test_area: None,
             check: CheckPanel::default(),
+            performance: Default::default(),
         }
     }
 
@@ -129,8 +161,12 @@ impl Editor {
         match Document::open(&self.vfs, origin) {
             Ok(doc) => {
                 self.doc = Some(doc);
+                self.prepare_level();
                 self.selection.clear();
+                self.hidden.clear();
                 self.players = PlayersPanel::default();
+                self.placing = None;
+                self.reset_active_owner();
                 self.test_slot = None;
                 self.status = None;
                 self.check.result = None;
@@ -146,6 +182,7 @@ impl Editor {
 
     /// Shows the dialog "Open level" with the levels of the installation and the user levels folder.
     pub fn show_open_dialog(&mut self) {
+        self.cancel_placing();
         self.open_dialog = Some(OpenDialog {
             filter: String::new(),
             originals: level_paths(&self.vfs),
@@ -156,6 +193,7 @@ impl Editor {
 
     /// Shows the dialog "Save level as", prefilled with the base name of an own level.
     pub fn show_save_as(&mut self, then: Option<Pending>) {
+        self.cancel_placing();
         let name = match self.doc.as_ref().map(Document::origin) {
             Some(Origin::Own(name)) => name.clone(),
             _ => String::new(),
@@ -167,6 +205,7 @@ impl Editor {
     pub fn request(&mut self, pending: Pending) -> Vec<Action> {
         if self.doc.as_ref().is_some_and(Document::is_modified) {
             self.unsaved = Some(pending);
+            self.cancel_placing();
             return Vec::new();
         }
         self.carry_out(pending)
@@ -244,6 +283,8 @@ impl Editor {
     ) -> Vec<Action> {
         match result {
             Ok(_) => {
+                // Under a new name the files are named anew.
+                self.prepare_level();
                 let name = self.doc.as_ref().map_or("", Document::base_name);
                 self.status = Some(self.texts.fill(texts::SAVED_AS, &[name]));
                 then.map_or_else(Vec::new, |pending| self.carry_out(pending))
@@ -263,7 +304,8 @@ impl Editor {
         match doc.execute(command) {
             Ok(()) => self.objects_changed(),
             Err(error) => {
-                self.status = Some(self.texts.fill(texts::NOT_CHANGED, &[&error.to_string()]));
+                let cause = self.texts.command_error(&error);
+                self.status = Some(self.texts.fill(texts::NOT_CHANGED, &[&cause]));
                 Vec::new()
             }
         }
@@ -287,13 +329,26 @@ impl Editor {
         }
     }
 
-    /// After a change of the objects: the selection keeps only objects that still exist.
+    /// After a change of the document (command, undo, redo): the view of the level is prepared anew, the selection
+    /// and the hidden objects keep only objects that still exist (undo brings a deleted object back visible), an
+    /// active owner without player falls to neutral.
     pub fn objects_changed(&mut self) -> Vec<Action> {
-        if let Some(doc) = &self.doc {
-            self.selection.retain(|&id| doc.object(id).is_some());
+        self.prepare_level();
+        self.keep_active_owner();
+        if let Some(level) = &self.level {
+            self.selection.retain(|&id| level.object(id).is_some());
+            self.hidden.retain(|&id| level.object(id).is_some());
         }
         self.status = None;
         vec![Action::ObjectsChanged]
+    }
+
+    /// Prepares what the panels show of the document anew ([`LevelView`]); every change of the document calls it.
+    fn prepare_level(&mut self) {
+        self.level = self
+            .doc
+            .as_ref()
+            .map(|doc| LevelView::new(doc, |name| self.player_name(name)));
     }
 
     /// Deletes the selected objects (one step).
@@ -305,16 +360,61 @@ impl Editor {
         self.execute(Command::delete_objects(ids))
     }
 
+    /// Duplicates the selected objects by [`Editor::duplicate_offset`] (one step) and selects the copies. Start
+    /// positions stay out (a slot has only one); a selection of start positions only duplicates nothing.
+    pub fn duplicate_selection(&mut self) -> Vec<Action> {
+        let ids = self.duplicable_selection();
+        if ids.is_empty() {
+            return Vec::new();
+        }
+        let [dx, dz] = self.duplicate_offset();
+        let actions = self.execute(Command::duplicate_objects(ids, dx, dz));
+        if let Some(doc) = &self.doc
+            && !actions.is_empty()
+        {
+            self.selection = doc.last_created_objects().iter().copied().collect();
+        }
+        actions
+    }
+
+    /// Ground offset `[dx, dz]` of copies made from the surface: [`DUPLICATE_STEP`] to the right of the view and as
+    /// much toward the camera of the map ([`Editor::camera_forward`]); without a map view as seen from the camera a
+    /// level starts with.
+    pub fn duplicate_offset(&self) -> [f32; 2] {
+        let start = -opennml_world::camera::DEFAULT_CAMERA_OFFSET;
+        let [x, z] = self
+            .camera_forward
+            .unwrap_or_else(|| glam::Vec2::new(start.x, start.z).normalize().to_array());
+        // The right of a camera looking along (x, z) is (z, -x) (left-handed, y up), the camera lies toward (-x, -z).
+        [DUPLICATE_STEP * (z - x), DUPLICATE_STEP * (-x - z)]
+    }
+
+    /// The selected objects a duplicate copies: all but the start positions.
+    pub fn duplicable_selection(&self) -> Vec<ObjectId> {
+        let Some(level) = &self.level else {
+            return Vec::new();
+        };
+        self.selection
+            .iter()
+            .copied()
+            .filter(|&id| {
+                level
+                    .object(id)
+                    .is_some_and(|o| o.guid != opennml_document::START_POSITION_GUID)
+            })
+            .collect()
+    }
+
     /// Turns the selected objects by `degrees` about the vertical axis, each about its own position (one step);
     /// positive turns counterclockwise seen from above.
     pub fn rotate_selection(&mut self, degrees: f32) -> Vec<Action> {
-        let Some(doc) = &self.doc else {
+        let Some(level) = &self.level else {
             return Vec::new();
         };
         let targets: Vec<(ObjectId, f32)> = self
             .selection
             .iter()
-            .filter_map(|&id| doc.object(id))
+            .filter_map(|&id| level.object(id))
             .map(|o| {
                 let turned =
                     (o.rotation_y + degrees.to_radians()).rem_euclid(std::f32::consts::TAU);
@@ -344,7 +444,7 @@ impl Editor {
         }
     }
 
-    /// Is a dialog open (the map takes no input then)?
+    /// Is a dialog open (the map takes no input then; opening one ends placing)?
     pub fn dialog_open(&self) -> bool {
         self.open_dialog.is_some() || self.save_as.is_some() || self.unsaved.is_some()
     }
@@ -368,11 +468,12 @@ impl Editor {
         resolved.unwrap_or_else(|| name.to_string())
     }
 
-    /// One pass of the surface: menu, level panel, status line, dialogs; during a test play its panel and picture
-    /// instead of the panels for editing.
+    /// One pass of the surface: menu, toolbar, status line, check, level panel on the left, right bar, dialogs;
+    /// during a test play its panel in the right bar and its picture instead of the panels for editing.
     pub fn ui(&mut self, ui: &mut egui::Ui) -> Vec<Action> {
         self.test_area = None;
         if self.test.is_some() {
+            self.cancel_placing();
             let mut actions = self.test_menu(ui);
             self.status_line(ui);
             actions.extend(crate::test_panel::panel(self, ui));
@@ -382,11 +483,11 @@ impl Editor {
         let mut actions = Vec::new();
         actions.extend(self.shortcuts(ui.ctx()));
         actions.extend(self.menu(ui));
+        actions.extend(self.toolbar(ui));
         self.status_line(ui);
         actions.extend(crate::check_panel::panel(self, ui));
         actions.extend(self.level_panel(ui));
-        self.palette_panel(ui);
-        actions.extend(crate::properties::panel(self, ui));
+        actions.extend(self.right_bar(ui));
         if self.doc.is_none() {
             self.no_level_hint(ui);
         }
@@ -435,9 +536,10 @@ impl Editor {
         actions
     }
 
-    /// Ctrl+Z, Ctrl+Y and Ctrl+Shift+Z, and while no text field has the focus Delete, R and Shift+R (rotate by
-    /// [`ROTATE_STEP`]) and Escape (cancels setting a start position on the map; otherwise clears the selection and
-    /// ends placing a palette type).
+    /// Ctrl+Z, Ctrl+Y and Ctrl+Shift+Z, and while no text field has the focus Ctrl+D (duplicate), Delete, R and
+    /// Shift+R (rotate the selection by [`ROTATE_STEP`], while placing the object to be placed) and Escape (ends
+    /// setting a start position on the map, else placing, else clears the selection). While placing or setting a start
+    /// position Escape ends it also if a text field has the focus (not while a menu is open: Escape closes it).
     fn edit_shortcuts(&mut self, ctx: &egui::Context) -> Vec<Action> {
         use egui::{Key, KeyboardShortcut, Modifiers};
         if self.doc.is_none() {
@@ -446,7 +548,14 @@ impl Editor {
         let redo_shift = KeyboardShortcut::new(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z);
         let undo = KeyboardShortcut::new(Modifiers::COMMAND, Key::Z);
         let redo = KeyboardShortcut::new(Modifiers::COMMAND, Key::Y);
-        let typing = ctx.egui_wants_keyboard_input();
+        let duplicate = KeyboardShortcut::new(Modifiers::COMMAND, Key::D);
+        // Only typing blocks the keys: with the focus on another widget (e.g. in the outliner) they act as on the map.
+        let typing = ctx.text_edit_focused();
+        if !typing && ctx.input_mut(|i| i.consume_shortcut(&duplicate)) {
+            return self.duplicate_selection();
+        }
+        let ends_mode = (self.placing.is_some() || self.players.placing_start.is_some())
+            && !egui::Popup::is_any_open(ctx);
         let (redo_shift, undo, redo, delete, right, left, escape) = ctx.input_mut(|i| {
             let mut key = |modifiers, key| !typing && i.consume_key(modifiers, key);
             let keys = (
@@ -455,6 +564,7 @@ impl Editor {
                 key(Modifiers::NONE, Key::R),
                 key(Modifiers::NONE, Key::Escape),
             );
+            let escape = keys.3 || (ends_mode && i.consume_key(Modifiers::NONE, Key::Escape));
             (
                 i.consume_shortcut(&redo_shift),
                 i.consume_shortcut(&undo),
@@ -462,7 +572,7 @@ impl Editor {
                 keys.0,
                 keys.1,
                 keys.2,
-                keys.3,
+                escape,
             )
         });
         let mut actions = Vec::new();
@@ -474,15 +584,19 @@ impl Editor {
         if delete {
             actions.extend(self.delete_selection());
         }
-        if left {
-            actions.extend(self.rotate_selection(ROTATE_STEP));
-        } else if right {
-            actions.extend(self.rotate_selection(-ROTATE_STEP));
+        let step = match (left, right) {
+            (true, _) => Some(ROTATE_STEP),
+            (false, true) => Some(-ROTATE_STEP),
+            _ => None,
+        };
+        match step {
+            Some(degrees) if self.placing.is_some() => self.turn_placing(degrees),
+            Some(degrees) => actions.extend(self.rotate_selection(degrees)),
+            None => {}
         }
-        // One Escape ends one thing: setting a start position first, else the selection and placing.
-        if escape && self.players.placing_start.take().is_none() {
+        // One Escape ends one thing: setting a start position first, else placing, else the selection.
+        if escape && self.players.placing_start.take().is_none() && self.placing.take().is_none() {
             self.selection.clear();
-            self.palette.chosen = None;
         }
         actions
     }
@@ -539,6 +653,11 @@ impl Editor {
                             t.get(crate::check_panel::ids::CHECK),
                         ),
                     );
+                    let mut shown = self.performance.shown;
+                    let label = t.get(crate::performance::ids::PERFORMANCE_DISPLAY);
+                    if ui.checkbox(&mut shown, label).changed() {
+                        self.show_performance_display(shown);
+                    }
                 });
             });
         });
@@ -589,6 +708,9 @@ impl Editor {
             actions.extend(self.redo());
         }
         ui.separator();
+        if entry(ui, selected, t.get(texts::DUPLICATE), "Ctrl+D") {
+            actions.extend(self.duplicate_selection());
+        }
         if entry(ui, selected, t.get(texts::ROTATE_LEFT), "R") {
             actions.extend(self.rotate_selection(ROTATE_STEP));
         }
@@ -598,6 +720,93 @@ impl Editor {
         if entry(ui, selected, t.get(texts::DELETE), "Del") {
             actions.extend(self.delete_selection());
         }
+        actions
+    }
+
+    /// The toolbar under the menu: save, undo and redo, "+ Place" and the active owner, test play and check, enabled
+    /// like their menu entries.
+    fn toolbar(&mut self, ui: &mut egui::Ui) -> Vec<Action> {
+        let t = self.texts;
+        let doc = self.doc.as_ref();
+        let has_doc = doc.is_some();
+        let undo = doc.and_then(Document::next_undo).map(|c| t.command(c));
+        let redo = doc.and_then(Document::next_redo).map(|c| t.command(c));
+        let mut actions = Vec::new();
+        egui::Panel::top("toolbar").show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().button_padding = egui::vec2(8.0, 3.0);
+                // The switch between objects, terrain and scenario comes first here later.
+                let button = |ui: &mut egui::Ui, enabled: bool, id: i32, hint: String| {
+                    ui.add_enabled(enabled, egui::Button::new(t.get(id)))
+                        .on_hover_text(hint)
+                        .on_disabled_hover_text(t.get(id))
+                        .clicked()
+                };
+                if button(
+                    ui,
+                    has_doc,
+                    texts::SAVE,
+                    format!("{} (Ctrl+S)", t.get(texts::SAVE)),
+                ) {
+                    actions.extend(self.save(None));
+                }
+                ui.separator();
+                let hint = |id, command: &Option<String>, keys: &str| match command {
+                    Some(command) => format!("{} ({command}) - {keys}", t.get(id)),
+                    None => format!("{} - {keys}", t.get(id)),
+                };
+                if button(
+                    ui,
+                    undo.is_some(),
+                    texts::UNDO,
+                    hint(texts::UNDO, &undo, "Ctrl+Z"),
+                ) {
+                    actions.extend(self.undo());
+                }
+                if button(
+                    ui,
+                    redo.is_some(),
+                    texts::REDO,
+                    hint(texts::REDO, &redo, "Ctrl+Y"),
+                ) {
+                    actions.extend(self.redo());
+                }
+                ui.separator();
+                self.place_tools(ui);
+                ui.separator();
+                let start = format!("{} (F5)", t.get(texts::START_TEST_PLAY));
+                if button(ui, has_doc, texts::TEST_PLAY, start) {
+                    actions.push(Action::StartTestPlay(self.test_slot));
+                }
+                let check = crate::check_panel::ids::CHECK_LEVEL;
+                if button(ui, has_doc, check, format!("{} (F7)", t.get(check))) {
+                    self.run_check();
+                }
+            });
+        });
+        actions
+    }
+
+    /// The right bar while editing: the outliner above the details of the selection (nothing without a document).
+    fn right_bar(&mut self, ui: &mut egui::Ui) -> Vec<Action> {
+        if self.doc.is_none() {
+            return Vec::new();
+        }
+        let mut actions = Vec::new();
+        egui::Panel::right(RIGHT_BAR)
+            .default_size(RIGHT_BAR_WIDTH)
+            .show(ui, |ui| {
+                // The outliner takes the upper part of the bar, the details the rest; the divider between them drags.
+                let height = ui.available_height();
+                egui::Panel::top("outliner")
+                    .resizable(true)
+                    .default_size(height * 0.5)
+                    .size_range(120.0..=(height - 120.0).max(120.0))
+                    .show(ui, |ui| {
+                        actions.extend(crate::outliner::show(self, ui));
+                    });
+                actions.extend(crate::details::show(self, ui));
+            });
         actions
     }
 
@@ -622,34 +831,12 @@ impl Editor {
     }
 
     fn level_panel(&mut self, ui: &mut egui::Ui) -> Vec<Action> {
-        let Some(doc) = &self.doc else {
+        let (Some(doc), Some(level)) = (&self.doc, &self.level) else {
             return Vec::new();
         };
         let t = self.texts;
-        let selected: Vec<[String; 6]> = self
-            .selection
-            .iter()
-            .filter_map(|&id| doc.object(id))
-            .map(|o| {
-                let [x, y, z] = o.position;
-                [
-                    o.id.0.to_string(),
-                    doc.type_name(o.guid)
-                        .map_or_else(|| o.guid.to_string(), |n| format!("{n} ({})", o.guid)),
-                    match o.owner {
-                        Some(slot) if SLOTS.contains(&slot) => slot.to_string(),
-                        _ => t.get(texts::NEUTRAL_NAME),
-                    },
-                    o.script_name.unwrap_or_default(),
-                    format!("{x:.0}, {y:.0}, {z:.0}"),
-                    format!("{:.0}°", o.rotation_y.to_degrees()),
-                ]
-            })
-            .collect();
-        let mut buttons = (false, false, false);
-        let players_view = PlayersView::new(doc, |name| self.player_name(name));
         let mut player_command = None;
-        let files = doc.file_set();
+        let placing_start = self.players.placing_start;
         let origin = match doc.origin() {
             Origin::Original(path) => t.fill(texts::ORIGINAL_LEVEL, &[path]),
             Origin::Own(_) => t.get(texts::OWN_LEVEL),
@@ -669,45 +856,13 @@ impl Editor {
                         ui.colored_label(ui.visuals().warn_fg_color, t.get(texts::UNSAVED_STATUS));
                     }
                     ui.separator();
-                    ui.heading(t.get(texts::SELECTION));
-                    if selected.is_empty() {
-                        ui.label(t.get(texts::NOTHING_SELECTED));
-                    } else {
-                        ui.label(t.fill(texts::SELECTED_COUNT, &[&selected.len().to_string()]));
-                        egui::Grid::new("selection").striped(true).show(ui, |ui| {
-                            for id in [
-                                texts::OBJECT,
-                                texts::TYPE,
-                                texts::OWNER,
-                                texts::SCRIPT_NAME,
-                                texts::POSITION,
-                                texts::ROTATION,
-                            ] {
-                                ui.strong(t.get(id));
-                            }
-                            ui.end_row();
-                            for row in &selected {
-                                for cell in row {
-                                    ui.label(cell);
-                                }
-                                ui.end_row();
-                            }
-                        });
-                        ui.horizontal(|ui| {
-                            buttons.0 = ui.button(t.get(texts::ROTATE_LEFT)).clicked();
-                            buttons.1 = ui.button(t.get(texts::ROTATE_RIGHT)).clicked();
-                            buttons.2 = ui.button(t.get(texts::DELETE)).clicked();
-                        });
-                    }
-                    ui.small(t.get(texts::EDIT_HINT));
-                    ui.separator();
-                    player_command = players::section(ui, t, &players_view, &mut self.players);
+                    player_command = players::section(ui, t, &level.players, &mut self.players);
                     ui.separator();
                     ui.heading(t.get(texts::FILES));
                     egui::Grid::new("files").striped(true).show(ui, |ui| {
-                        for file in &files {
+                        for file in level.files() {
                             ui.label(&file.name);
-                            ui.label(format!("{} B", file.bytes.len()));
+                            ui.label(format!("{} B", file.size));
                             ui.end_row();
                         }
                     });
@@ -717,16 +872,14 @@ impl Editor {
                     }
                 });
             });
-        let mut actions = match buttons {
-            (true, _, _) => self.rotate_selection(ROTATE_STEP),
-            (_, true, _) => self.rotate_selection(-ROTATE_STEP),
-            (_, _, true) => self.delete_selection(),
-            _ => Vec::new(),
-        };
-        if let Some(command) = player_command {
-            actions.extend(self.execute(command));
+        // Setting a start position on the map ends placing.
+        if self.players.placing_start.is_some() && self.players.placing_start != placing_start {
+            self.cancel_placing();
         }
-        actions
+        match player_command {
+            Some(command) => self.execute(command),
+            None => Vec::new(),
+        }
     }
 
     fn no_level_hint(&self, ui: &mut egui::Ui) {
@@ -938,5 +1091,53 @@ mod title_tests {
             window_title(Some(("My_Map", true))),
             "OpenNML Editor (preview) - My_Map *"
         );
+    }
+}
+
+#[cfg(test)]
+mod duplicate_tests {
+    use std::collections::BTreeSet;
+
+    use crate::testkit::river;
+
+    /// Ground offset `[dx, dz]` of the copy of an object duplicated from the surface while the camera of the map looks
+    /// along `forward` on the ground (`None`: no map view); `None` without the corpus.
+    fn offset_of_copy(forward: Option<[f32; 2]>) -> Option<[f32; 2]> {
+        let dir = tempfile::tempdir().unwrap();
+        let mut editor = river(dir.path())?;
+        editor.camera_forward = forward;
+        let original = editor.level.as_ref().unwrap().objects()[10].clone();
+        editor.selection = BTreeSet::from([original.id]);
+        editor.duplicate_selection();
+        let copy = editor.selection.first().copied().unwrap();
+        assert_ne!(copy, original.id);
+        let copy = editor.level.as_ref().unwrap().object(copy).unwrap();
+        Some([
+            copy.position[0] - original.position[0],
+            copy.position[2] - original.position[2],
+        ])
+    }
+
+    fn assert_near(offset: [f32; 2], expected: [f32; 2]) {
+        let near = (offset[0] - expected[0]).abs() < 0.05 && (offset[1] - expected[1]).abs() < 0.05;
+        assert!(near, "{offset:?}, expected {expected:?}");
+    }
+
+    /// A copy stands a little to the right of its original and toward the camera, so it shows diagonally below the
+    /// original on the screen whichever way the camera looks; without a map view as seen from the camera a level
+    /// starts with.
+    #[test]
+    fn a_copy_stands_diagonally_toward_the_camera() {
+        // Looking along +z the right is +x and the camera is toward -z.
+        let Some(offset) = offset_of_copy(Some([0.0, 1.0])) else {
+            return;
+        };
+        assert_near(offset, [48.0, -48.0]);
+        // Looking along +x the right is -z and the camera is toward -x.
+        assert_near(offset_of_copy(Some([1.0, 0.0])).unwrap(), [-48.0, -48.0]);
+        // Looking along -z: right is -x, the camera toward +z.
+        assert_near(offset_of_copy(Some([0.0, -1.0])).unwrap(), [-48.0, 48.0]);
+        // The camera of a level start looks along (10026, 10381) on the ground.
+        assert_near(offset_of_copy(None).unwrap(), [1.18, -67.87]);
     }
 }

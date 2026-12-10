@@ -2,7 +2,7 @@
 //! language of the edition like the other own texts, or the language chosen with `--language`.
 
 use opennml_document::name::{MAX_NAME_LEN, NameError};
-use opennml_document::{Command, Resource, SaveError, Season};
+use opennml_document::{Command, CommandError, Resource, SaveError, Season};
 use opennml_rda::GameVersion;
 use opennml_ui::own_texts;
 
@@ -19,7 +19,6 @@ pub const NAME: i32 = 99_208;
 pub const ORIGINAL_LEVEL: i32 = 99_209;
 pub const OWN_LEVEL: i32 = 99_210;
 pub const PLAYERS: i32 = 99_211;
-pub const SLOT: i32 = 99_212;
 pub const NATION: i32 = 99_213;
 pub const KIND: i32 = 99_214;
 pub const HUMAN: i32 = 99_215;
@@ -83,7 +82,11 @@ pub const NOT_CHANGED: i32 = 99_264;
 pub const MOVE_OBJECTS: i32 = 99_265;
 pub const ROTATE_OBJECTS: i32 = 99_266;
 pub const DELETE_OBJECTS: i32 = 99_267;
-pub const PALETTE: i32 = 99_300;
+
+// Duplicating: 99 600-99 619.
+pub const DUPLICATE: i32 = 99_600;
+pub const DUPLICATE_OBJECTS: i32 = 99_601;
+// Placing: 99 300-99 349 (place menu and active owner in the toolbar: `crate::placing::ids`).
 pub const NO_NATION: i32 = 99_301;
 pub const START_POSITION: i32 = 99_302;
 pub const AMBIENT_EFFECT: i32 = 99_303;
@@ -91,8 +94,6 @@ pub const PLACE_HINT: i32 = 99_304;
 pub const CHOOSE_TYPE: i32 = 99_305;
 pub const PLACE_OBJECT: i32 = 99_306;
 pub const SET_START_POSITION: i32 = 99_307;
-/// `%d`: number of types.
-pub const PALETTE_COUNT: i32 = 99_308;
 pub const NO_PREVIEW: i32 = 99_309;
 
 // Players, start positions and level defaults: 99 400-99 449 (the start position and the name of its command are
@@ -195,11 +196,12 @@ impl Texts {
             Command::MoveObjects { .. } => MOVE_OBJECTS,
             Command::RotateObjects { .. } => ROTATE_OBJECTS,
             Command::DeleteObjects { .. } => DELETE_OBJECTS,
+            Command::DuplicateObjects { .. } => DUPLICATE_OBJECTS,
             Command::PlaceObject { .. } => PLACE_OBJECT,
             Command::SetStartPosition { .. } => SET_START_POSITION,
-            Command::SetObjectProperty { .. } => crate::properties::ids::SET_PROPERTY,
-            Command::ResetObjectProperty { .. } => crate::properties::ids::RESET_PROPERTY,
-            Command::SetOwner { .. } => crate::properties::ids::SET_OWNER,
+            Command::SetObjectProperty { .. } => crate::details::ids::SET_PROPERTY,
+            Command::ResetObjectProperty { .. } => crate::details::ids::RESET_PROPERTY,
+            Command::SetOwner { .. } => crate::details::ids::SET_OWNER,
             Command::AddPlayer { .. } => ADD_PLAYER_COMMAND,
             Command::RemovePlayer { .. } => REMOVE_PLAYER_COMMAND,
             Command::SetPlayer { .. } => SET_PLAYER_COMMAND,
@@ -228,6 +230,62 @@ impl Texts {
         })
     }
 
+    /// Own name of the object property `CONFIG_GUID` `guid` (the labels of the original data are German);
+    /// `None` for a property without one.
+    pub fn property_name(&self, guid: u32) -> Option<String> {
+        use crate::details::ids;
+        let id = match guid {
+            1 => ids::IN_LEVEL,
+            10..=34 => ids::COST_FOOD + (guid - 10) as i32,
+            _ => return None,
+        };
+        Some(self.get(id))
+    }
+
+    /// Cause of a command that was not executed, in the language of the texts.
+    pub fn command_error(&self, error: &CommandError) -> String {
+        use crate::details::ids;
+        let property = |guid: u32| self.property_name(guid).unwrap_or_else(|| guid.to_string());
+        match error {
+            CommandError::InvalidValue {
+                property: guid,
+                value,
+            } => self.fill(ids::INVALID_VALUE, &[&property(*guid), value]),
+            CommandError::StartPosition(id) => {
+                self.fill(ids::START_POSITION_OWNER, &[&id.to_string()])
+            }
+            CommandError::NothingToChange => self.get(ids::NOTHING_TO_CHANGE),
+            CommandError::InvalidText(text) => self.fill(ids::INVALID_TEXT, &[text]),
+            CommandError::SlotTaken(slot) => self.fill(ids::SLOT_TAKEN, &[&slot.to_string()]),
+            CommandError::NoPlayer(slot) => self.fill(ids::NO_PLAYER, &[&slot.to_string()]),
+            CommandError::LastPlayer => self.get(ids::LAST_PLAYER),
+            CommandError::UnknownType(guid) => self.fill(ids::UNKNOWN_TYPE, &[&guid.to_string()]),
+            CommandError::UnknownNation(nation) => self.fill(ids::UNKNOWN_NATION, &[nation]),
+            CommandError::UnknownObject(id) => self.fill(ids::UNKNOWN_OBJECT, &[&id.to_string()]),
+            CommandError::NotFinite => self.get(ids::NOT_FINITE),
+            CommandError::Format(cause) => self.fill(ids::FORMAT_ERROR, &[cause]),
+            CommandError::DuplicateStartPosition(id) => {
+                self.fill(ids::DUPLICATE_START_POSITION, &[&id.to_string()])
+            }
+            CommandError::NoObjects => self.get(ids::NO_OBJECTS),
+            CommandError::DuplicateObject(id) => {
+                self.fill(ids::DUPLICATE_OBJECT, &[&id.to_string()])
+            }
+            CommandError::StartPositionByPlace => self.get(ids::START_POSITION_BY_PLACE),
+            CommandError::InvalidOwner(owner) => {
+                self.fill(ids::INVALID_OWNER, &[&owner.to_string()])
+            }
+            CommandError::InvalidSlot(slot) => self.fill(ids::INVALID_SLOT, &[&slot.to_string()]),
+            CommandError::UnknownProperty { object, property } => self.fill(
+                ids::UNKNOWN_PROPERTY,
+                &[&object.to_string(), &property.to_string()],
+            ),
+            CommandError::UnknownKind(kind) => self.fill(ids::UNKNOWN_KIND, &[&kind.to_string()]),
+            // A file without the layout a command needs: the cause names the file and the block.
+            CommandError::File(cause) => cause.clone(),
+        }
+    }
+
     /// Name of a player type (`PLAYER_TYPE`).
     pub fn player_kind(&self, kind: u32) -> String {
         match kind {
@@ -248,8 +306,12 @@ mod tests {
     fn every_editor_text_exists_in_both_languages() {
         for version in [GameVersion::German, GameVersion::English] {
             let players = (NONE..=SET_SEASON_COMMAND).chain(NO_FREE_SLOT..=PLAYERS_HINT);
-            for id in (FILE..=DELETE_OBJECTS)
-                .chain(PALETTE..=NO_PREVIEW)
+            // 99 212 is free (no text).
+            for id in (FILE..=PLAYERS)
+                .chain(NATION..=DELETE_OBJECTS)
+                .chain(DUPLICATE..=DUPLICATE_OBJECTS)
+                .chain(NO_NATION..=SET_START_POSITION)
+                .chain([NO_PREVIEW])
                 .chain(players)
                 .chain(TEST_PLAY..=FIRST_HUMAN)
             {

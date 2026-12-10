@@ -63,7 +63,9 @@ pub struct EditorOpenParams {
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct EditorQueryParams {
     /// Object with the field kind and the parameters of the kind: {"kind": "editor"} (title, open dialog, status
-    /// line, selection, free_camera, camera_target = point the game camera looks at), {"kind": "document"} (origin,
+    /// line, selection, free_camera, camera_target = point the game camera looks at, active_owner = owner of placed
+    /// objects 0-7 or 8 neutral, placing = {guid, name, rotation} of the type waiting to be placed or null),
+    /// {"kind": "document"} (origin,
     /// name, modified, next undo and redo, counts, files),
     /// {"kind": "objects", "ids": [..], "guid": 4200, "area": [x0, z0, x1, z1], "limit": 200} (objects in file order
     /// with id, guid, type_name, position [x, y, z], rotation_y in radians, owner 0-7 or 8 neutral, script_name;
@@ -82,7 +84,10 @@ pub struct EditorCommandParams {
     /// Document command, one step of the history like a change in the surface (undo there with Ctrl+Z):
     /// {"op": "move_objects", "objects": [{"id": 3, "x": 192.0, "z": 64.0}]} (ground position; the height follows
     /// the terrain), {"op": "rotate_objects", "objects": [{"id": 3, "rotation_y": 1.57}]} (radians about the
-    /// vertical axis), {"op": "delete_objects", "objects": [3, 4]}, {"op": "place_object", "guid": 3636, "x": ..,
+    /// vertical axis; an optional "position": [x, z] moves the object along), {"op": "delete_objects",
+    /// "objects": [3, 4]}, {"op": "duplicate_objects", "objects": [3, 4], "dx": 48.0, "dz": 48.0} (copies on the
+    /// ground, without script names; no start positions; changed names the copies after the originals),
+    /// {"op": "place_object", "guid": 3636, "x": ..,
     /// "z": .., "rotation_y": 0.0, "owner": 8}, {"op": "set_start_position", "slot": 0, "x": .., "z": ..},
     /// {"op": "set_object_property", "objects": [3], "property": 14, "value": "500"}, reset_object_property,
     /// set_owner, add_player, remove_player, set_player, set_start_resource, set_level_resource, set_season

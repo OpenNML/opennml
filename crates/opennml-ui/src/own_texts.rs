@@ -189,8 +189,8 @@ mod tests {
         let in_range =
             |range: std::ops::Range<i32>| de.iter().filter(|(id, _)| range.contains(id)).count();
         assert_eq!(in_range(99_100..99_200), 31, "game");
-        assert_eq!(in_range(99_200..99_300), 68, "editor");
-        assert_eq!(in_range(99_300..99_350), 10, "editor: palette");
+        assert_eq!(in_range(99_200..99_300), 67, "editor");
+        assert_eq!(in_range(99_300..99_350), 8, "editor: placing");
         assert_eq!(in_range(99_350..99_400), 17, "editor: properties");
         assert_eq!(
             in_range(99_400..99_450),
@@ -199,6 +199,21 @@ mod tests {
         );
         assert_eq!(in_range(99_480..99_530), 15, "editor: test play");
         assert_eq!(in_range(99_530..99_600), 18, "editor: check");
+        assert_eq!(in_range(99_600..99_620), 2, "editor: duplicate");
+        assert_eq!(in_range(99_620..99_660), 40, "editor: details");
+        assert_eq!(in_range(99_660..99_700), 12, "editor: outliner");
+        assert_eq!(
+            in_range(99_700..99_730),
+            6,
+            "editor: hiding and outliner menu"
+        );
+        assert_eq!(
+            in_range(99_730..99_780),
+            8,
+            "editor: place menu and active owner"
+        );
+        assert_eq!(in_range(99_800..99_820), 5, "editor: performance display");
+        assert_eq!(in_range(99_820..99_850), 8, "editor: causes of commands");
         assert_eq!(en.len(), de.len());
         for (&(id, de), &(en_id, en)) in de.iter().zip(en) {
             assert_eq!(id, en_id, "same order");

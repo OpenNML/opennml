@@ -47,13 +47,13 @@ pub fn build_pane(
     editor
         .doc
         .as_ref()
-        .map(|doc| {
+        .map(|_| {
             MapPane::build(
                 device,
                 queue,
                 format,
                 &editor.vfs,
-                doc,
+                editor.map_scene()?,
                 &view_options(ui_width),
             )
         })
@@ -97,12 +97,16 @@ impl Stage<'_> {
             match action {
                 Action::Reload => self.reload(editor),
                 Action::ObjectsChanged => {
-                    if let (Some(pane), Some(doc)) = (self.pane.as_mut(), &editor.doc)
-                        && let Err(error) =
-                            pane.refresh_objects(self.device, self.queue, &editor.vfs, doc)
-                    {
-                        log::error!("{error:#}");
-                        editor.status = Some(format!("{error:#}"));
+                    if let Some(pane) = self.pane.as_mut() {
+                        match editor.map_scene() {
+                            Ok(scene) => {
+                                pane.refresh_objects(self.device, self.queue, &editor.vfs, scene);
+                            }
+                            Err(error) => {
+                                log::error!("{error:#}");
+                                editor.status = Some(format!("{error:#}"));
+                            }
+                        }
                     }
                 }
                 Action::ToggleFreeCamera => {
@@ -138,6 +142,7 @@ impl Stage<'_> {
             .pane
             .as_ref()
             .map(|pane| pane.map.camera.target.to_array());
+        editor.camera_forward = self.pane.as_ref().and_then(MapPane::ground_forward);
         quit
     }
 
@@ -164,8 +169,8 @@ impl Stage<'_> {
         }
     }
 
-    /// Moves the camera of the map by `input` and advances map and model preview by `dt_ms`; the palette gets the
-    /// preview of the chosen type.
+    /// Moves the camera of the map by `input` and advances map and model preview by `dt_ms`; the place menu gets the
+    /// preview of the type under the pointer or being placed.
     pub fn animate(
         &mut self,
         editor: &mut Editor,
@@ -176,7 +181,7 @@ impl Stage<'_> {
         if let Some(pane) = self.pane.as_mut() {
             pane.advance(&editor.vfs, input, self.size, dt_ms);
         }
-        let model = editor.chosen_model();
+        let model = editor.preview_model();
         if let Some(preview) = preview {
             preview.update(
                 self.device,
@@ -185,7 +190,7 @@ impl Stage<'_> {
                 model.as_deref(),
                 dt_ms,
             );
-            editor.palette.preview = preview.texture_for(model.as_deref());
+            editor.place_menu.preview = preview.texture_for(model.as_deref());
         }
     }
 }
