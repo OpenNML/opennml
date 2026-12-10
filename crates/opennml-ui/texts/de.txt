@@ -320,3 +320,12 @@
 99934=flaches Wasser
 99935=tiefes Wasser
 99936=nicht bebaubar
+99960=Tönung
+99961=Gibt jedem Gitterpunkt im Pinselkreis die gewählte Tönung; "Keine Tönung" entfernt sie.
+99962=Klick auf die Karte übernimmt die Tönung des nächsten Gitterpunkts; danach ist wieder der Pinsel aktiv.
+99963=Keine Tönung
+99964=Malt die Gitterpunkte wieder ohne Tönung (weiß): entfernt ihre Tönung.
+99965=Hier liegt kein Gitterpunkt der Karte.
+99966=Tönung setzen
+99967=Farbe %s steht nicht in der Projektdatei
+99968=Ein Gitterpunkt nimmt die Tönung ganz an: Stärke und Abfall wirken nicht.

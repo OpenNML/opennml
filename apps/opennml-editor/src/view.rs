@@ -194,7 +194,7 @@ impl MapPane {
     /// ([`MapView::terrain_changed`]), and the objects on the terrain of `doc` at the heights the command will give
     /// them ([`Document::objects_following`]; the models only, shadows follow after the command). A texture stroke
     /// shows the ground textures of its tiles (blocks rebuilt the same way); a texture new to the level is loaded
-    /// from `vfs` first.
+    /// from `vfs` first. A tint stroke shows the lit colors of its grid points (the walkability stays).
     pub fn preview_stroke(
         &mut self,
         device: &wgpu::Device,
@@ -221,6 +221,12 @@ impl MapPane {
                     self.terrain_previewed = true;
                     self.preview_walkability = None;
                 }
+                return;
+            }
+            StrokePreview::Tints(tints) => {
+                let change = self.map.scene.terrain.set_tints(tints.iter().copied());
+                // The objects stay where they are.
+                self.map.terrain_changed(device, queue, &change);
                 return;
             }
         };

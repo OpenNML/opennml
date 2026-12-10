@@ -220,6 +220,7 @@ impl Texts {
             Command::SetSeason { .. } => SET_SEASON_COMMAND,
             Command::SetHeightRect { .. } => SET_HEIGHT_RECT_COMMAND,
             Command::SetTextureRect { .. } => crate::ground_texture::ids::SET_TEXTURE_RECT_COMMAND,
+            Command::SetTintRect { .. } => crate::tint::ids::SET_TINT_RECT_COMMAND,
             Command::BrushStroke { .. } => BRUSH_STROKE_COMMAND,
             Command::SetWater(_) => crate::water::ids::SET_WATER_COMMAND,
             Command::SetSteepnessLimit { .. } => crate::water::ids::SET_STEEPNESS_LIMIT_COMMAND,
@@ -315,6 +316,9 @@ impl Texts {
             ),
             CommandError::UnknownTexture(guid) => {
                 self.fill(crate::water::ids::UNKNOWN_TEXTURE, &[&guid.to_string()])
+            }
+            CommandError::UnknownColor(guid) => {
+                self.fill(crate::tint::ids::UNKNOWN_COLOR, &[&guid.to_string()])
             }
             // A file without the layout a command needs: the cause names the file and the block.
             CommandError::File(cause) => cause.clone(),

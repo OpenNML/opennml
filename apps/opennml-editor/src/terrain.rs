@@ -4,7 +4,7 @@
 //! Pressing on the map starts a stroke, dragging adds points, releasing executes exactly one
 //! [`Command::BrushStroke`]; Escape or a right-click while dragging discards it, and the document stays unchanged.
 //! While dragging, the map view shows the stroke ([`Action::PreviewStroke`]) computed by the same
-//! [`HeightStroke`] (or [`PaintStroke`] for the texture brush) the document runs for the command, so the result after
+//! [`HeightStroke`] (or [`PaintStroke`] for the texture and the tint brush) the document runs for the command, so the result after
 //! releasing equals the preview. A tool that paints a value has a pipette: a press then takes the value under the
 //! pointer and switches back to the brush ([`Editor::pick`]).
 //!
@@ -66,12 +66,19 @@ pub enum TerrainTool {
     Flatten,
     /// [`BrushTool::Texture`] with the chosen ground texture ([`TerrainTools::texture`]); has a pipette.
     Texture,
+    /// [`BrushTool::Tint`] with the chosen tint ([`TerrainTools::tint`]); has a pipette.
+    Tint,
 }
 
 impl TerrainTool {
     /// The tools in the order of the panel.
-    pub const ALL: [TerrainTool; 4] =
-        [Self::RaiseLower, Self::Smooth, Self::Flatten, Self::Texture];
+    pub const ALL: [TerrainTool; 5] = [
+        Self::RaiseLower,
+        Self::Smooth,
+        Self::Flatten,
+        Self::Texture,
+        Self::Tint,
+    ];
 
     fn name(self) -> i32 {
         match self {
@@ -79,6 +86,7 @@ impl TerrainTool {
             Self::Smooth => ids::SMOOTH,
             Self::Flatten => ids::FLATTEN,
             Self::Texture => crate::ground_texture::ids::TEXTURE,
+            Self::Tint => crate::tint::ids::TINT,
         }
     }
 
@@ -88,13 +96,14 @@ impl TerrainTool {
             Self::Smooth => ids::SMOOTH_HINT,
             Self::Flatten => ids::FLATTEN_HINT,
             Self::Texture => crate::ground_texture::ids::TEXTURE_HINT,
+            Self::Tint => crate::tint::ids::TINT_HINT,
         }
     }
 
     /// Does the tool paint a value that a pipette can take from the terrain?
     pub fn has_pipette(self) -> bool {
         match self {
-            Self::Texture => true,
+            Self::Texture | Self::Tint => true,
             Self::RaiseLower | Self::Smooth | Self::Flatten => false,
         }
     }
@@ -109,6 +118,8 @@ pub struct TerrainTools {
     /// The ground texture the texture brush paints (`TEX_GUID`); `None` until one is chosen in the palette or with
     /// the pipette.
     pub texture: Option<u32>,
+    /// The tint the tint brush paints (`COLOR_GUID`); `None` = no tint, which removes tints (the start).
+    pub tint: Option<u32>,
     /// A press on the map takes the value of the tool there ([`TerrainTool::has_pipette`]) instead of painting, then
     /// the brush is back.
     pub pipette: bool,
@@ -132,6 +143,7 @@ impl Default for TerrainTools {
                 falloff: 0.5,
             },
             texture: None,
+            tint: None,
             pipette: false,
         }
     }
@@ -147,12 +159,15 @@ pub struct Stroke {
     points: Vec<[f32; 2]>,
 }
 
-/// What a stroke changes: the heights of grid points, or a value painted on cells (tiles of the ground textures).
+/// What a stroke changes: the heights of grid points, or a value painted on cells (tiles of the ground textures,
+/// grid points of the tints).
 #[derive(Debug, Clone)]
 enum StrokeKind {
     Heights(HeightStroke),
     /// Tiles painted with a ground texture (`TEX_GUID`).
     Tiles(PaintStroke, u32),
+    /// Grid points painted with a tint (`COLOR_GUID`, `None` = no tint) and the color it shows.
+    Tints(PaintStroke, Option<u32>, Option<[u8; 3]>),
 }
 
 impl Stroke {
@@ -176,6 +191,9 @@ pub enum StrokePreview {
     /// Ground textures of tiles `(x, z, texture)` (apply with `Terrain::set_tiles`; `None`: a GUID the project file
     /// does not know).
     Tiles(Vec<(usize, usize, Option<u32>)>),
+    /// Tints of grid points `(x, z, color)` as the terrain shows them (apply with `Terrain::set_tints`;
+    /// `COLOR_DIFFUSE` as RGB, `None`: white).
+    Tints(Vec<(usize, usize, Option<[u8; 3]>)>),
 }
 
 impl StrokePreview {
@@ -183,6 +201,7 @@ impl StrokePreview {
         match self {
             Self::Heights(heights) => heights.is_empty(),
             Self::Tiles(tiles) => tiles.is_empty(),
+            Self::Tints(tints) => tints.is_empty(),
         }
     }
 }
@@ -216,7 +235,7 @@ impl Editor {
 
     /// Pressing on the ground point `at` (world `[x, z]`) in the editor mode terrain starts a stroke with the chosen
     /// tool and brush: raising becomes lowering with `lower` (Shift held), flattening takes the height of the terrain
-    /// at `at`, the texture brush paints the chosen ground texture. The first point stamps at once. A stroke still
+    /// at `at`, the texture brush paints the chosen ground texture, the tint brush the chosen tint. The first point stamps at once. A stroke still
     /// running is discarded first. With the pipette the press takes the value under `at` instead ([`Editor::pick`]).
     pub fn press_stroke(&mut self, at: [f32; 2], lower: bool) -> Vec<Action> {
         if self.mode != EditorMode::Terrain {
@@ -235,6 +254,7 @@ impl Editor {
             tool,
             brush,
             texture,
+            tint,
             ..
         } = self.terrain_tools;
         let tool = match tool {
@@ -254,10 +274,18 @@ impl Editor {
                     return actions;
                 }
             },
+            TerrainTool::Tint => BrushTool::Tint { color: tint },
         };
         let kind = match tool {
             BrushTool::Texture { guid } => PaintStroke::new(PaintCells::Tiles, brush, terrain)
                 .map(|stroke| StrokeKind::Tiles(stroke, guid)),
+            BrushTool::Tint { color } => {
+                let rgb = color
+                    .and_then(|guid| doc.project_colors().get(&guid))
+                    .map(|c| c.rgb());
+                PaintStroke::new(PaintCells::GridPoints, brush, terrain)
+                    .map(|stroke| StrokeKind::Tints(stroke, color, rgb))
+            }
             _ => HeightStroke::new(tool, brush, terrain).map(StrokeKind::Heights),
         };
         match kind {
@@ -292,6 +320,15 @@ impl Editor {
                     self.status = Some(self.texts.get(crate::ground_texture::ids::NO_TEXTURE_HERE));
                 }
             },
+            TerrainTool::Tint => match doc.tint_at(at[0], at[1]) {
+                Some(tint) => {
+                    self.terrain_tools.tint = tint;
+                    self.terrain_tools.pipette = false;
+                }
+                None => {
+                    self.status = Some(self.texts.get(crate::tint::ids::NO_GRID_POINT_HERE));
+                }
+            },
             TerrainTool::RaiseLower | TerrainTool::Smooth | TerrainTool::Flatten => {
                 self.terrain_tools.pipette = false;
             }
@@ -317,6 +354,9 @@ impl Editor {
                         .collect(),
                 )
             }),
+            StrokeKind::Tints(points, _, rgb) => points.push(at).map(|points| {
+                StrokePreview::Tints(points.into_iter().map(|(x, z)| (x, z, *rgb)).collect())
+            }),
         };
         match preview {
             Ok(preview) => {
@@ -335,7 +375,7 @@ impl Editor {
     }
 
     /// Releasing ends the running stroke with exactly one [`Command::BrushStroke`] of its points; a stroke that
-    /// changes no height (no tile) gives no command. If the document refuses the command, the map shows the document
+    /// changes no height (no tile, no tint) gives no command. If the document refuses the command, the map shows the document
     /// again.
     pub fn release_stroke(&mut self) -> Vec<Action> {
         let (Some(stroke), Some(doc)) = (self.stroke.take(), &self.doc) else {
@@ -351,6 +391,10 @@ impl Editor {
                 .hits()
                 .into_iter()
                 .any(|(x, z)| terrain.tile(x, z) != Some(*guid)),
+            StrokeKind::Tints(points, color, _) => points
+                .hits()
+                .into_iter()
+                .any(|(x, z)| doc.tint(x, z) != *color),
         };
         if !changes {
             return Vec::new();
@@ -395,6 +439,13 @@ impl Editor {
                     .hits()
                     .into_iter()
                     .map(|(x, z)| (x, z, terrain.tile(x, z)))
+                    .collect(),
+            ),
+            StrokeKind::Tints(points, ..) => StrokePreview::Tints(
+                points
+                    .hits()
+                    .into_iter()
+                    .map(|(x, z)| (x, z, terrain.vertex(x, z).color))
                     .collect(),
             ),
         };
@@ -451,14 +502,15 @@ impl Editor {
 }
 
 /// The part of the left panel in the editor mode terrain: the tools and the brush; for the texture brush the
-/// pipette and the palette of the ground textures (`textures` of the project file, previews from `vfs`).
+/// pipette and the palette of the ground textures (`project` textures, previews from `vfs`), for the tint brush the
+/// pipette and the palette of the colors of `project`.
 pub(crate) fn section(
     ui: &mut egui::Ui,
     t: Texts,
     tools: &mut TerrainTools,
     palette: &mut crate::ground_texture::TexturePalette,
     vfs: &opennml_rda::Vfs,
-    textures: &std::collections::BTreeMap<u32, opennml_formats::prj::ProjectTexture>,
+    project: Palettes<'_>,
 ) {
     use crate::ground_texture::ids as texture;
     ui.heading(t.get(ids::TERRAIN));
@@ -472,7 +524,7 @@ pub(crate) fn section(
     });
     ui.add_space(4.0);
     ui.strong(t.get(ids::BRUSH));
-    // Textures are painted whole: strength and falloff do not matter.
+    // Textures and tints are painted whole: strength and falloff do not matter.
     let shapes = !tools.tool.has_pipette();
     let brush = &mut tools.brush;
     egui::Grid::new("brush").num_columns(2).show(ui, |ui| {
@@ -490,20 +542,32 @@ pub(crate) fn section(
         ui.end_row();
     });
     ui.small(t.get(ids::BRUSH_KEYS));
-    if tools.tool != TerrainTool::Texture {
-        return;
-    }
-    ui.small(t.get(texture::WHOLE_TILES));
+    let (whole, pipette_hint) = match tools.tool {
+        TerrainTool::Texture => (texture::WHOLE_TILES, texture::PIPETTE_HINT),
+        TerrainTool::Tint => (
+            crate::tint::ids::WHOLE_GRID_POINTS,
+            crate::tint::ids::PIPETTE_HINT,
+        ),
+        TerrainTool::RaiseLower | TerrainTool::Smooth | TerrainTool::Flatten => return,
+    };
+    ui.small(t.get(whole));
     ui.add_space(4.0);
     let pipette = egui::Button::selectable(tools.pipette, t.get(texture::PIPETTE));
-    if ui
-        .add(pipette)
-        .on_hover_text(t.get(texture::PIPETTE_HINT))
-        .clicked()
-    {
+    if ui.add(pipette).on_hover_text(t.get(pipette_hint)).clicked() {
         tools.pipette = !tools.pipette;
     }
-    palette.show(ui, t, vfs, textures, &mut tools.texture);
+    if tools.tool == TerrainTool::Tint {
+        crate::tint::palette(ui, t, project.colors, &mut tools.tint);
+    } else {
+        palette.show(ui, t, vfs, project.textures, &mut tools.texture);
+    }
+}
+
+/// What the palettes of the left panel show: the ground textures and the colors of the project file.
+#[derive(Clone, Copy)]
+pub(crate) struct Palettes<'a> {
+    pub textures: &'a std::collections::BTreeMap<u32, opennml_formats::prj::ProjectTexture>,
+    pub colors: &'a std::collections::BTreeMap<u32, opennml_formats::prj::ProjectColor>,
 }
 
 #[cfg(test)]
