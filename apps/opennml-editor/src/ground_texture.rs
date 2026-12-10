@@ -82,35 +82,52 @@ impl TexturePalette {
             .map_or_else(|| "-".to_string(), |texture| texture.name.clone());
         ui.label(t.fill(ids::CHOSEN, &[&name]));
         let mut changed = false;
-        // One flow sorted by group; each group starts with its number (most groups hold one texture).
+        // The groups in their order, each under its heading; the groups flow in rows (most hold one texture). The
+        // project file does not mark which textures are no ground textures (grids, water surfaces), so all show.
         ui.horizontal_wrapped(|ui| {
             for group in groups(textures) {
                 let label = t.fill(ids::GROUP, &[&group.group.to_string()]);
-                ui.label(egui::RichText::new(group.group.to_string()).small().weak())
-                    .on_hover_text(&label);
-                for (guid, name) in &group.textures {
-                    let selected = *chosen == Some(*guid);
-                    let preview = textures
-                        .get(guid)
-                        .and_then(|texture| self.preview(ui.ctx(), vfs, &texture.file));
-                    let button = match preview {
-                        Some(handle) => egui::Button::image(
-                            egui::Image::new(&handle)
-                                .fit_to_exact_size(egui::vec2(PREVIEW_SIZE, PREVIEW_SIZE)),
-                        ),
-                        None => egui::Button::new(name.as_str()),
-                    };
-                    let response = ui
-                        .add(button.selected(selected))
-                        .on_hover_text(format!("{name} ({guid}), {label}"));
-                    if response.clicked() && !selected {
-                        *chosen = Some(*guid);
-                        changed = true;
-                    }
-                }
+                ui.vertical(|ui| {
+                    ui.label(egui::RichText::new(&label).small().strong());
+                    ui.horizontal(|ui| {
+                        for (guid, name) in &group.textures {
+                            changed |= self.button(ui, vfs, textures, (*guid, name), chosen);
+                        }
+                    });
+                });
             }
         });
         changed
+    }
+
+    /// The button of texture `(guid, name)` with its preview; a click chooses it into `chosen`. Returns whether the
+    /// choice changed.
+    fn button(
+        &mut self,
+        ui: &mut egui::Ui,
+        vfs: &Vfs,
+        textures: &BTreeMap<u32, ProjectTexture>,
+        (guid, name): (u32, &str),
+        chosen: &mut Option<u32>,
+    ) -> bool {
+        let selected = *chosen == Some(guid);
+        let preview = textures
+            .get(&guid)
+            .and_then(|texture| self.preview(ui.ctx(), vfs, &texture.file));
+        let button = match preview {
+            Some(handle) => egui::Button::image(
+                egui::Image::new(&handle).fit_to_exact_size(egui::vec2(PREVIEW_SIZE, PREVIEW_SIZE)),
+            ),
+            None => egui::Button::new(name),
+        };
+        let response = ui
+            .add(button.selected(selected))
+            .on_hover_text(format!("{name} ({guid})"));
+        if response.clicked() && !selected {
+            *chosen = Some(guid);
+            return true;
+        }
+        false
     }
 
     /// The preview of the texture file `file`, loaded and scaled down at the first call.
