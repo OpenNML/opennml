@@ -148,6 +148,10 @@ pub const TEST_SCENARIO: i32 = 99_491;
 pub const TEST_NOT_STARTED: i32 = 99_492;
 pub const TEST_HINT: i32 = 99_493;
 pub const FIRST_HUMAN: i32 = 99_494;
+// Terrain: 99 840 to 99 899.
+pub const SET_HEIGHT_RECT_COMMAND: i32 = 99_840;
+/// `%s`: the rectangle, the largest x and z.
+pub const INVALID_RECT: i32 = 99_841;
 
 /// The texts of one language.
 #[derive(Debug, Clone, Copy)]
@@ -208,6 +212,7 @@ impl Texts {
             Command::SetStartResource { .. } => SET_START_RESOURCE_COMMAND,
             Command::SetLevelResource { .. } => SET_LEVEL_RESOURCE_COMMAND,
             Command::SetSeason { .. } => SET_SEASON_COMMAND,
+            Command::SetHeightRect { .. } => SET_HEIGHT_RECT_COMMAND,
         })
     }
 
@@ -281,6 +286,10 @@ impl Texts {
                 &[&object.to_string(), &property.to_string()],
             ),
             CommandError::UnknownKind(kind) => self.fill(ids::UNKNOWN_KIND, &[&kind.to_string()]),
+            CommandError::InvalidRect { rect, max_x, max_z } => self.fill(
+                INVALID_RECT,
+                &[&format!("{rect:?}"), &max_x.to_string(), &max_z.to_string()],
+            ),
             // A file without the layout a command needs: the cause names the file and the block.
             CommandError::File(cause) => cause.clone(),
         }
@@ -314,6 +323,7 @@ mod tests {
                 .chain([NO_PREVIEW])
                 .chain(players)
                 .chain(TEST_PLAY..=FIRST_HUMAN)
+                .chain(SET_HEIGHT_RECT_COMMAND..=INVALID_RECT)
             {
                 assert!(own_texts::text(id, version).is_some(), "{id} {version:?}");
             }

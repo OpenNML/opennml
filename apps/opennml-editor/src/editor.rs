@@ -8,6 +8,7 @@ use opennml_document::user_levels::own_levels;
 use opennml_document::{Command, Document, ObjectId, Origin};
 use opennml_rda::Vfs;
 use opennml_world::level::level_paths;
+use opennml_world::terrain::TerrainChange;
 
 use crate::check_panel::CheckPanel;
 use crate::level_view::LevelView;
@@ -35,6 +36,10 @@ pub enum Action {
     Reload,
     /// The objects of the document changed (command, undo, redo) or objects were hidden or shown: show them anew.
     ObjectsChanged,
+    /// The terrain of the document changed by a command, undo or redo: take the change over from
+    /// `Document::terrain` into the map view and rebuild what it affects. Comes before the [`Action::ObjectsChanged`]
+    /// of the same change (objects on the terrain moved with it).
+    TerrainChanged(TerrainChange),
     /// Switch between the game camera and the free camera.
     ToggleFreeCamera,
     /// Move the game camera to look at the ground point `[x, z]` (a finding of the check was chosen).
@@ -331,8 +336,15 @@ impl Editor {
 
     /// After a change of the document (command, undo, redo): the view of the level is prepared anew, the selection
     /// and the hidden objects keep only objects that still exist (undo brings a deleted object back visible), an
-    /// active owner without player falls to neutral.
+    /// active owner without player falls to neutral. The map view shows the objects anew, and before that takes
+    /// over a change of the terrain ([`Action::TerrainChanged`]). Every path that changes the document (surface,
+    /// control channel) ends here.
     pub fn objects_changed(&mut self) -> Vec<Action> {
+        let terrain = self
+            .doc
+            .as_mut()
+            .map(Document::take_terrain_change)
+            .unwrap_or_default();
         self.prepare_level();
         self.keep_active_owner();
         if let Some(level) = &self.level {
@@ -340,7 +352,12 @@ impl Editor {
             self.hidden.retain(|&id| level.object(id).is_some());
         }
         self.status = None;
-        vec![Action::ObjectsChanged]
+        let mut actions = Vec::new();
+        if !terrain.is_empty() {
+            actions.push(Action::TerrainChanged(terrain));
+        }
+        actions.push(Action::ObjectsChanged);
+        actions
     }
 
     /// Prepares what the panels show of the document anew ([`LevelView`]); every change of the document calls it.
