@@ -1150,7 +1150,10 @@ impl ViewerServer {
         &self,
         Parameters(p): Parameters<EditorNewLevelParams>,
     ) -> Result<CallToolResult, McpError> {
-        let command = crate::tools_editor::new_level_command(&p);
+        let command = match crate::tools_editor::new_level_command(&p) {
+            Ok(command) => command,
+            Err(message) => return Ok(failure(message)),
+        };
         let mut session = self.session.lock().await;
         Ok(reply(crate::tools_editor::run(&mut session, command).await))
     }

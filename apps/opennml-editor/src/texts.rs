@@ -193,6 +193,7 @@ impl Texts {
     pub fn save_error(&self, error: &SaveError) -> String {
         let cause = match error {
             SaveError::NameRequired => self.get(ORIGINAL_NEEDS_NAME),
+            SaveError::NewLevelNeedsName => self.get(crate::new_level::ids::NEW_NEEDS_NAME),
             SaveError::Name(error) => self.name_error(error),
             SaveError::NoUserFolder => self.get(NO_USER_FOLDER),
             SaveError::Io { .. } => error.to_string(),
@@ -376,6 +377,11 @@ mod tests {
         assert_eq!(
             german.save_error(&SaveError::NameRequired),
             "Das Level konnte nicht gespeichert werden: Ein Originallevel wird als eigenes Level unter neuem Namen \
+             gespeichert."
+        );
+        assert_eq!(
+            german.save_error(&SaveError::NewLevelNeedsName),
+            "Das Level konnte nicht gespeichert werden: Ein neues Level wird unter einem Namen als eigenes Level \
              gespeichert."
         );
     }

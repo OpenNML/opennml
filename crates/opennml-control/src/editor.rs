@@ -32,6 +32,31 @@ pub enum EditorMode {
     Scenario,
 }
 
+/// How `editor_new_level` makes a level (its `level`), with the field `kind`. The editor checks the values (sizes,
+/// textures, indexes) against the installation.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum NewLevelSpec {
+    /// An empty level: `size` tiles along each edge (64, 128 or 256), every tile ground texture `base_texture`
+    /// (`TEX_GUID`), every grid point at `height`, the water at `water_level`.
+    Empty {
+        size: u32,
+        base_texture: u32,
+        height: f32,
+        water_level: f32,
+    },
+    /// The map of the game's random map generator: `seed` text, `size` tiles, `terrain` (map type), `landscape` and
+    /// `daytime` as indexes into the lists of `randommaptypes.ini`, `players` player slots.
+    RandomMap {
+        seed: String,
+        size: u32,
+        terrain: usize,
+        landscape: usize,
+        daytime: usize,
+        players: u32,
+    },
+}
+
 /// Most steps one `editor_test_step` runs (1,000 game seconds).
 pub const MAX_TEST_STEPS: u32 = 20_000;
 /// Highest game speed of a test play (the keys of the game reach 0-19, `GameEngine_ChangeGameSpeed` `0x0042F050`).
@@ -83,13 +108,6 @@ pub(crate) fn validate(command: &Command) -> Result<(), String> {
             Some(serde_json::Value::String(_)) => Ok(()),
             _ => Err(
                 "query must be an object with the field kind, e.g. {\"kind\": \"document\"}".into(),
-            ),
-        },
-        Command::EditorNewLevel { level, .. } => match level.get("kind") {
-            Some(serde_json::Value::String(_)) => Ok(()),
-            _ => Err(
-                "level must be an object with the field kind, e.g. {\"kind\": \"empty\", \"size\": 128, ...}"
-                    .into(),
             ),
         },
         Command::EditorCommand { command } => match command.get("op") {
@@ -262,8 +280,12 @@ mod tests {
                              "water_level": -10.0},
                    "discard": true}),
             Command::EditorNewLevel {
-                level: json!({"kind": "empty", "size": 128, "base_texture": 6, "height": 100.0,
-                              "water_level": -10.0}),
+                level: NewLevelSpec::Empty {
+                    size: 128,
+                    base_texture: 6,
+                    height: 100.0,
+                    water_level: -10.0,
+                },
                 discard: true,
             },
         );
@@ -273,11 +295,28 @@ mod tests {
                              "landscape": 4, "daytime": 1, "players": 4},
                    "discard": false}),
             Command::EditorNewLevel {
-                level: json!({"kind": "random_map", "seed": "Islands", "size": 128, "terrain": 3,
-                              "landscape": 4, "daytime": 1, "players": 4}),
+                level: NewLevelSpec::RandomMap {
+                    seed: "Islands".into(),
+                    size: 128,
+                    terrain: 3,
+                    landscape: 4,
+                    daytime: 1,
+                    players: 4,
+                },
                 discard: false,
             },
         );
+        // A level without its kind or with a field of the wrong type is no request.
+        for level in [
+            json!({"size": 128}),
+            json!({"kind": "flat", "size": 128}),
+            json!({"kind": "empty", "size": "big", "base_texture": 6, "height": 0.0, "water_level": 0.0}),
+            json!({"kind": "random_map", "seed": "Islands", "size": 128, "terrain": 3, "landscape": 4,
+                   "daytime": 0}),
+        ] {
+            let line = json!({"id": 7, "cmd": "editor_new_level", "level": level});
+            assert!(serde_json::from_value::<Request>(line).is_err(), "{level}");
+        }
         round_trip(
             json!({"id": 7, "cmd": "editor_query", "query": {"kind": "random_map_choices"}}),
             Command::EditorQuery {
@@ -465,7 +504,12 @@ mod tests {
             },
             Command::EditorSave { name: None },
             Command::EditorNewLevel {
-                level: json!({"kind": "empty"}),
+                level: NewLevelSpec::Empty {
+                    size: 64,
+                    base_texture: 5,
+                    height: 0.0,
+                    water_level: 0.0,
+                },
                 discard: false,
             },
             Command::EditorUndo,
@@ -498,13 +542,6 @@ mod tests {
                 discard: false
             })
             .contains("empty")
-        );
-        assert!(
-            error(Command::EditorNewLevel {
-                level: json!({"size": 128}),
-                discard: false
-            })
-            .contains("field kind")
         );
         assert!(
             error(Command::EditorQuery {

@@ -97,10 +97,12 @@ pub struct PlayerInfo {
 /// Why a document could not be saved.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum SaveError {
-    /// An original level is saved only under a new name, a new level only under a first one
-    /// ([`Document::save_as`]).
-    #[error("an original or new level needs a name")]
+    /// An original level is saved only under a new name ([`Document::save_as`]).
+    #[error("an original level needs a new name")]
     NameRequired,
+    /// A new level is saved only under a first name ([`Document::save_as`]).
+    #[error("a new level needs a name")]
+    NewLevelNeedsName,
     #[error(transparent)]
     Name(#[from] NameError),
     /// The VFS has no user levels folder mounted.
@@ -400,10 +402,14 @@ impl Document {
         Ok(())
     }
 
-    /// Saves an own level under its name into the user levels folder of `vfs`; an original level needs
+    /// Saves an own level under its name into the user levels folder of `vfs`; an original or a new level needs
     /// [`Document::save_as`]. Returns the folder of the level.
     pub fn save(&mut self, vfs: &Vfs) -> Result<PathBuf, SaveError> {
-        let name = self.own_name().ok_or(SaveError::NameRequired)?.to_string();
+        let name = match &self.origin {
+            Origin::Own(name) => name.clone(),
+            Origin::Original(_) => return Err(SaveError::NameRequired),
+            Origin::New => return Err(SaveError::NewLevelNeedsName),
+        };
         self.write(vfs, &name)
     }
 

@@ -2531,7 +2531,7 @@ panels and dialogs, after two frames so that the panels show the last change; `o
 | Command | Parameters | Result |
 |---|---|---|
 | `editor_open` | `level` (game path of an original `.lvl`) or `own` (base name of an own level), `discard` (default `false`) | the document (below); with unsaved changes an error unless `discard` is `true`. Closes the dialogs of the surface |
-| `editor_new_level` | `level`: object with `kind` (below), `discard` (default `false`) | makes a new level without a file (protocol 54) and shows it; the document (below, `origin` `{"new": true}`); with unsaved changes an error unless `discard` is `true`. Closes the dialogs of the surface |
+| `editor_new_level` | `level`: object with `kind` (below; a `level` with another kind or a missing or wrong field makes the line invalid), `discard` (default `false`) | makes a new level without a file (protocol 54) and shows it; the document (below, `origin` `{"new": true}`); with unsaved changes an error unless `discard` is `true`. Closes the dialogs of the surface |
 | `editor_query` | `query`: object with `kind` and the parameters of the kind (below) | the answer of the kind |
 | `editor_command` | `command`: a document command in its JSON form (below) | the document plus `changed`: the objects the command names and the object it created, as `objects` gives them (deleted ones are missing) |
 | `editor_undo` / `editor_redo` | - | the document; the error `nothing to undo` / `nothing to redo` |
@@ -2576,7 +2576,7 @@ generated object in placement order on the ground (as `place_object` puts it), o
 `[UPGRADES]`, so the defaults apply as on a random map) and its start position where the generator put the start
 object of the slot (the center of its player area if that failed). Deposits get the amount and the level the starting
 resources of the first stage of `resourcenconfig.ini` (the amounts of a random map with the setting "resources" at
-"from the map"); the season is winter for the landscape winter and night for the time of day night. Wrong values are
+"from the map"); the season is always "Sommer Tag", as on the game's random maps. Wrong values are
 an error that names the value (`seed`, `size`, `players`, `terrain`, `landscape`, `daytime`); the same values on
 the same installation give the same file set, byte for byte.
 
@@ -2710,7 +2710,7 @@ stdio server; manages at most one viewer. It finds the repo root through `NML_RE
 | `editor_start` | `level` or `own`, `args` (list, e.g. `--settings <file>`, `--language en`), `profile` | starts `target/<profile>/opennml-editor` `--control 127.0.0.1:0 --mute [--level <path> \| --own <name>] --window-mode windowed <args>` (no `--paused`: the editor has no clock) and connects; does not build (message with `cargo build --release -p opennml-editor`). End it with `viewer_stop`, its log with `viewer_log`; `viewer_state` answers with `editor_query` `editor` |
 | `editor_attach` | `port` | connects to a running editor (`--control`) |
 | `editor_open` | `level` or `own`, `discard` | `editor_open`; result: the document |
-| `editor_new_level` | `level` (object with `kind`: `empty` or `random_map`), `discard` | `editor_new_level`, `level` passed through unchanged; result: the document |
+| `editor_new_level` | `level` (object with `kind`: `empty` or `random_map`), `discard` | `editor_new_level`, `level` checked against the two kinds and their fields first (an error names a missing or wrong field); result: the document |
 | `editor_query` | `query` (object with `kind`) | `editor_query`; the kinds `objects` and `palette` get `limit: 200` unless the agent gives a limit; other kinds pass through unchanged |
 | `editor_command` | `command` (object with `op`) | `editor_command`, passed through unchanged |
 | `editor_undo` / `editor_redo` | - | `editor_undo` / `editor_redo` |

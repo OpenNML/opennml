@@ -3,7 +3,7 @@
 //! Document commands and queries pass through as JSON, so commands and query kinds the editor learns later need no
 //! new tool.
 
-use opennml_control::{Command, EditorAnswer, EditorMode};
+use opennml_control::{Command, EditorAnswer, EditorMode, NewLevelSpec};
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::Value;
@@ -240,12 +240,13 @@ pub fn open_command(p: &EditorOpenParams) -> Command {
     }
 }
 
-/// The control command of `editor_new_level`.
-pub fn new_level_command(p: &EditorNewLevelParams) -> Command {
-    Command::EditorNewLevel {
-        level: p.level.clone(),
+/// The control command of `editor_new_level`; an error if `level` is no new level of the protocol.
+pub fn new_level_command(p: &EditorNewLevelParams) -> Result<Command, String> {
+    let level = serde_json::from_value(p.level.clone()).map_err(|e| format!("level: {e}"))?;
+    Ok(Command::EditorNewLevel {
+        level,
         discard: p.discard,
-    }
+    })
 }
 
 /// The control command of `editor_query`; the kinds `objects` and `palette` get [`OBJECTS_LIMIT`] if they have no
@@ -353,11 +354,19 @@ mod tests {
             serde_json::from_value(json!({"level": level.clone()})).unwrap();
         assert_eq!(
             new_level_command(&new),
-            Command::EditorNewLevel {
-                level,
+            Ok(Command::EditorNewLevel {
+                level: NewLevelSpec::Empty {
+                    size: 64,
+                    base_texture: 5,
+                    height: 0.0,
+                    water_level: 0.0
+                },
                 discard: false
-            }
+            })
         );
+        let unknown: EditorNewLevelParams =
+            serde_json::from_value(json!({"level": {"kind": "flat", "size": 64}})).unwrap();
+        assert!(new_level_command(&unknown).unwrap_err().contains("flat"));
         // Objects get a limit unless the agent gives one; other kinds pass through unchanged.
         let objects: EditorQueryParams =
             serde_json::from_value(json!({"query": {"kind": "objects", "guid": 4200}})).unwrap();
