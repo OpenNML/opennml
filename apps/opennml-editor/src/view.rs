@@ -68,6 +68,9 @@ pub struct MapPane {
     gizmo_drag: Option<GizmoDrag>,
     /// Ground point under the mouse pointer in the editor mode terrain (center of the brush circle).
     brush_at: Option<Vec3>,
+    /// Pointer position (pixels) of the last point added to the stroke being dragged: a pointer held still adds no
+    /// points, although the ground under it moves with the preview.
+    stroke_cursor: Option<(f64, f64)>,
 }
 
 /// Dragging the selection with the left mouse button.
@@ -124,6 +127,7 @@ impl MapPane {
             gizmo_hover: None,
             gizmo_drag: None,
             brush_at: None,
+            stroke_cursor: None,
         })
     }
 
@@ -414,12 +418,16 @@ impl MapPane {
             .filter(|_| free || editor.stroke.is_some())
             .and_then(|c| self.map.ground_point(params, c, size));
         let mut actions = Vec::new();
-        if let Some(point) = press.and_then(|p| self.map.ground_point(params, p, size)) {
+        if let Some((p, point)) =
+            press.and_then(|p| Some((p, self.map.ground_point(params, p, size)?)))
+        {
             actions.extend(editor.press_stroke([point.x, point.z], lower));
+            self.stroke_cursor = Some(p);
         }
         if editor.stroke.is_some() {
-            if let Some(point) = self.brush_at {
+            if let (Some(point), true) = (self.brush_at, cursor != self.stroke_cursor) {
                 actions.extend(editor.drag_stroke([point.x, point.z]));
+                self.stroke_cursor = cursor;
             }
             if !down {
                 actions.extend(editor.release_stroke());
