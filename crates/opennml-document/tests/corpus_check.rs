@@ -106,7 +106,7 @@ fn no_original_level_has_errors() {
             // from the terrain. Under the water level: 413 trees (mostly on shores, less than 56.25 deep), 9 units
             // and animals (cannons, an infantryman, pumas, horses) and 5 buildings (the canoe places of the Pri,
             // whose project type lacks `OBJ_ONWATER` unlike the Wid's, the landing stages of the menu levels, a
-            // palisade). Buildings on steep tiles: 22 in the first tutorial (21 walls and towers), 6 in four missions.
+            // palisade). Buildings on steep tiles: 22 walls and towers of the first tutorial, 6 in four missions.
             GameVersion::German => assert_eq!(
                 terrain,
                 BTreeMap::from([
