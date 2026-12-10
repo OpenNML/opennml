@@ -255,6 +255,10 @@ mod tests {
         assert_eq!(editor.create_from_dialog(), Vec::new());
         assert!(editor.new_level_dialog.is_some() && editor.doc.is_none());
         assert!(editor.dialog_open());
+        // The dialog draws without a window (palette previews included) and stays open.
+        let ctx = egui::Context::default();
+        assert_eq!(crate::testkit::pass(&ctx, &mut editor, Vec::new()), []);
+        assert!(editor.new_level_dialog.is_some());
 
         let texture = first_texture(&editor);
         let dialog = editor.new_level_dialog.as_mut().unwrap();

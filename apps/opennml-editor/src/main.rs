@@ -117,6 +117,8 @@ enum Language {
 enum ShotDialog {
     /// "Open level"
     Open,
+    /// "New level"
+    NewLevel,
     /// "Save level as"
     SaveAs,
     /// The warning about unsaved changes when closing
@@ -161,6 +163,7 @@ fn screenshot(
     };
     match dialog {
         Some(ShotDialog::Open) => editor.show_open_dialog(),
+        Some(ShotDialog::NewLevel) => editor.show_new_level_dialog(),
         Some(ShotDialog::SaveAs) => editor.show_save_as(None),
         Some(ShotDialog::Unsaved) => editor.unsaved = Some(Pending::Quit),
         None => {}
