@@ -85,6 +85,10 @@ heights).
   them bit-identical to the `f32` computation of `opennml_world::terrain`, the others differ in the last bits); the
   editor therefore uses the same formula. The level editor of OpenNML writes the normal of a grid point only when its
   height or the height of a neighbour that shares a triangle with it changes; all other records keep their bytes.
+- Tints: the level editor of OpenNML writes `color_guid` only for the grid points it tints (`set_tint_rect`, the tint
+  brush), with a `COLOR_GUID` of the project file or `0xFFFFFFFF` to remove the tint; position, normal and the
+  unknown fields of these records keep their bytes. A tint changes only the `lit_color` of its grid point, so the
+  editor recomputes that and nothing else. 16 of the 55 shipped levels use tints.
 
 ## Coordinate system and units
 
