@@ -125,11 +125,17 @@ pub enum Command {
     /// to `guid` (`TEX_GUID` of the project file, else [`CommandError::UnknownTexture`]) in the `.tlm`. A rect whose
     /// tiles have this texture already changes nothing ([`CommandError::NothingToChange`]).
     SetTextureRect { rect: [u32; 4], guid: u32 },
+    /// Sets the tint of all grid points in `rect` (`[x0, z0, x1, z1]`, inclusive, grid points `0..=DIM_X` x
+    /// `0..=DIM_Z`) to `color` (`COLOR_GUID` of the project file, else [`CommandError::UnknownColor`]; `None` = no
+    /// tint, `0xFFFFFFFF` in the file) in the `.hlm`; positions and normals keep their bytes. A rect whose grid
+    /// points have this tint already changes nothing ([`CommandError::NothingToChange`]).
+    SetTintRect { rect: [u32; 4], color: Option<u32> },
     /// A stroke of a brush through `points` (world positions `[x, z]`), stamped at a fixed spacing along them
     /// ([`crate::brush`]): the result depends on the line, not on how densely its points lie. A height tool changes
     /// the heights of the grid points it hits; objects on the terrain follow them and the `.hlm` gets its normals as
     /// with [`Command::SetHeightRect`]. [`BrushTool::Texture`] gives every tile whose center a stamp hits its texture
-    /// (as [`Command::SetTextureRect`]). A stroke that hits nothing or changes nothing changes nothing
+    /// (as [`Command::SetTextureRect`]), [`BrushTool::Tint`] every grid point a stamp hits its tint (as
+    /// [`Command::SetTintRect`]). A stroke that hits nothing or changes nothing changes nothing
     /// ([`CommandError::NothingToChange`]).
     BrushStroke {
         tool: BrushTool,
@@ -341,6 +347,7 @@ impl Command {
             | Self::SetSteepnessLimit { .. }
             | Self::SetHeightRect { .. }
             | Self::SetTextureRect { .. }
+            | Self::SetTintRect { .. }
             | Self::BrushStroke { .. } => Vec::new(),
             Self::SetObjectProperty { objects, .. }
             | Self::ResetObjectProperty { objects, .. }
@@ -444,6 +451,9 @@ pub enum CommandError {
     /// A texture (`TEX_GUID`) that is not in the project file of the level.
     #[error("texture {0} is not in the project file")]
     UnknownTexture(u32),
+    /// A tint color (`COLOR_GUID`) that is not in the project file of the level.
+    #[error("color {0} is not in the project file")]
+    UnknownColor(u32),
     #[error("the command changes nothing")]
     NothingToChange,
     /// A rectangle `[x0, z0, x1, z1]` that is empty or reaches outside the map (`0..=max_x` x `0..=max_z`).

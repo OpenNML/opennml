@@ -45,6 +45,10 @@ pub enum BrushTool {
     /// Gives every tile whose center a stamp hits the ground texture `guid` (`TEX_GUID` of the project file), with no
     /// opacity: strength and falloff do not matter ([`PaintStroke`] with [`PaintCells::Tiles`]). The heights stay.
     Texture { guid: u32 },
+    /// Gives every grid point a stamp hits the tint `color` (`COLOR_GUID` of the project file; `None` = no tint, so
+    /// it removes tints), with no opacity: strength and falloff do not matter ([`PaintStroke`] with
+    /// [`PaintCells::GridPoints`]). The heights stay.
+    Tint { color: Option<u32> },
 }
 
 impl BrushTool {
@@ -53,7 +57,7 @@ impl BrushTool {
     pub fn shapes_heights(&self) -> bool {
         match self {
             Self::Raise | Self::Lower | Self::Smooth | Self::Flatten { .. } => true,
-            Self::Texture { .. } => false,
+            Self::Texture { .. } | Self::Tint { .. } => false,
         }
     }
 }
@@ -163,7 +167,7 @@ pub fn stamp(
                 }
                 BrushTool::Flatten { height } if weight >= 1.0 => height,
                 BrushTool::Flatten { height } => h + (height - h) * weight,
-                BrushTool::Texture { .. } => continue,
+                BrushTool::Texture { .. } | BrushTool::Tint { .. } => continue,
             };
             out.push((x, z, new));
         }
