@@ -166,6 +166,46 @@ addressed by its index in file order (the order of `World::objects`). Edits keep
   format of the table above (`%f` for `WATER_LEVEL` and `PATH_NORMAL`); a missing key is appended before the closing
   brace of the block, indented like its keys. Undo puts the lines of the block back.
 
+`WldFile::new` writes a file without areas, cameras and objects for a new level in the layout of the shipped files:
+`WORLDFILE V1.08e`, a blank line, `[TERRAIN]` with every key in the order and the groups (separated by blank lines)
+of the shipped files, including `BUILD_AREA_NORMAL 0.000000` (41 of 55 levels; the game skips it), then `[LIGHT]`,
+`[SHADOW]` and `[FOG]`; CRLF, one tab per level, floats `%f`. Written from the values of a shipped level without areas
+and cameras it equals the head of that file before the first object byte for byte for 15 levels of the German edition
+(all of them multiplayer maps, `[2players]-battlebeach` among them; corpus test
+`a_new_world_file_writes_the_head_of_a_shipped_level` in `tests/corpus_wld.rs`).
+
+### Defaults of a new level
+
+A new level of the editor (`opennml_document::new_level`) takes everything it does not ask for (size, base texture,
+start height, water level) from one typical original level, `[2players]-battlebeach`. Its values are the most
+frequent ones of the 55 shipped levels for nearly every key (counted over all `.wld`; the count of the value in
+parentheses):
+
+| Block | Key | Value | Frequency in the shipped levels |
+|---|---|---|---|
+| `[TERRAIN]` | `TERRAIN_SIZE_X`, `TERRAIN_SIZE_Z` | `128` | 55 |
+| | `LIGHT_POSITION` | `800.000000 400.000000 -1300.000000` | 40 |
+| | `LIGHT_COLOR` | `255 241 193` | 1 (most frequent: `200 200 200`, 11; no value has a majority) |
+| | `LIGHT_INTENSITY` | `20` | 14 (most frequent) |
+| | `WATER_USETEXTURE` | `1` | 53 |
+| | `WATER_BASE_TEXTUREGUID`, `WATER_REFRACTION_TEXTUREGUID` | `34`, `35` | 36, 31 |
+| | `WATER_TEXTURETILING` | `8` | 44 |
+| | `WATER_MAXDEPTH` | `500` | 14 (most frequent) |
+| | `WATER_MINALPHA`, `WATER_MAXALPHA` | `0`, `250` | 45, 12 (most frequent) |
+| | `PATH_NORMAL` | `0.700000` | 21 (`0.900000`: 22) |
+| | `BUILD_AREA_NORMAL` | `0.000000` | 41 |
+| | `CHUNK_SIZE`, `TEXTURE_BASE_*SIZE`, `TEXTURE_ALPHA_*SIZE`, `TEXTURE_TILING` | `16`, `8`, `32`, `4` | 55 |
+| `[LIGHT]` | `LIGHT_POSITION` | `800.000000 400.000000 -1300.000000` | 36 |
+| | `LIGHT_COLOR` | `255 241 193` | 18 (most frequent) |
+| | `LIGHT_INTENSITY` | `40` | 21 (most frequent) |
+| `[SHADOW]` | `SHADOW_LIGHT_POSITION` | `400.000000 1300.000000 -400.000000` | 1 (directions vary, the most frequent one 6 times) |
+| | `SHADOW_INTENSITY` | `128` | 23 (most frequent) |
+| `[FOG]` | `FOG_COLOR`, `FOG_START`, `FOG_END` | `0 0 0`, `2000.000000`, `2500.000000` | 36, 32, 33 |
+| `[CAMERA]` | - | none | 21 levels have none, all 20 multiplayer maps among them |
+
+The `.lvl` of a new level (`LvlFile::new`) names `Data\Projects\nml-wiese.prj` and has the level `[RESOURCES]` wood,
+food and gold 1000 and `Sommer Tag` (as `[2players]-battlebeach`), no players.
+
 ## Validation
 
 Every `.wld` parses; every key checks out against the schema (argument count, block structure), the grid sizes against
