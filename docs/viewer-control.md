@@ -53,7 +53,7 @@ the main thread. Request lines are at most 1 MiB long.
 
 | Command | Parameters | Result |
 |---|---|---|
-| `hello` | - | `{"protocol": 53, "pid", "backend", "adapter"}` (backend/adapter `null` as long as the GPU is not ready) |
+| `hello` | - | `{"protocol": 54, "pid", "backend", "adapter"}` (backend/adapter `null` as long as the GPU is not ready) |
 | `key` | `code` (winit spelling, e.g. `ArrowUp`, `KeyB`, `F11`), `action`: `down`/`up`/`tap`, optional `repeat` (only with `down`: that many further press events as automatic repeat; otherwise the error `repeat only with down`) | `null` |
 | `mouse_move` | `x`, `y` (window pixels) | `null` |
 | `mouse_leave` | - | `null` |
@@ -2614,9 +2614,10 @@ the open document (`objects`): numbered in file order when the level is opened, 
 | `set_start_resource` | `slot`, `resource` (`wood`, `food`, `gold`), `amount` | starting resource of the player |
 | `set_level_resource` | `resource`, `amount` | default starting resource of the level |
 | `set_season` | `season` (`summer_day`, `summer_night`, `winter_day`, `winter_night`) | season and time of day |
+| `set_height_rect` | `rect` (`[x0, z0, x1, z1]`, grid points, inclusive: x 0 to `TERRAIN_DIM_X`, z 0 to `TERRAIN_DIM_Z`), `height` | sets the height of every grid point of the rectangle (protocol 54); objects that stood on the terrain (within 0.5 units) follow it, types standing on the water not below the water level, all other objects stay; the `.hlm` gets the normals of the game's formula for the changed grid points and their neighbours, every other record keeps its bytes; a rectangle that already has this height changes nothing (error); the window rebuilds the terrain and the water at once |
 
 A command that names several objects is one step of the history. A command that fails (unknown id, an id named twice,
-a value that is not a finite number) changes nothing.
+a value that is not a finite number, a rectangle outside the map) changes nothing.
 
 Example:
 

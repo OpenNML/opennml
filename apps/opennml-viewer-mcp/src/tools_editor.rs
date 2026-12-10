@@ -90,8 +90,10 @@ pub struct EditorCommandParams {
     /// {"op": "place_object", "guid": 3636, "x": ..,
     /// "z": .., "rotation_y": 0.0, "owner": 8}, {"op": "set_start_position", "slot": 0, "x": .., "z": ..},
     /// {"op": "set_object_property", "objects": [3], "property": 14, "value": "500"}, reset_object_property,
-    /// set_owner, add_player, remove_player, set_player, set_start_resource, set_level_resource, set_season
-    /// (docs/viewer-control.md). An unknown op is an error that names all commands the editor knows.
+    /// set_owner, add_player, remove_player, set_player, set_start_resource, set_level_resource, set_season,
+    /// {"op": "set_height_rect", "rect": [x0, z0, x1, z1], "height": 120.0} (grid points, inclusive; objects on the
+    /// terrain follow it) (docs/viewer-control.md). An unknown op is an error that names all commands the editor
+    /// knows.
     pub command: Value,
 }
 

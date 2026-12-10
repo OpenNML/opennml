@@ -146,6 +146,13 @@ mod tests {
                 command: json!({"op": "duplicate_objects", "objects": [3, 4], "dx": 48.0, "dz": 48.0}),
             },
         );
+        round_trip(
+            json!({"id": 7, "cmd": "editor_command",
+                   "command": {"op": "set_height_rect", "rect": [0, 0, 16, 8], "height": 42.5}}),
+            Command::EditorCommand {
+                command: json!({"op": "set_height_rect", "rect": [0, 0, 16, 8], "height": 42.5}),
+            },
+        );
         round_trip(json!({"id": 7, "cmd": "editor_undo"}), Command::EditorUndo);
         round_trip(json!({"id": 7, "cmd": "editor_redo"}), Command::EditorRedo);
         round_trip(
