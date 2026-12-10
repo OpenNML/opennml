@@ -284,6 +284,12 @@ impl Document {
             .collect()
     }
 
+    /// Carries out `command` while the document is being made ([`crate::new_level`]): the same checks and changes as
+    /// [`Document::execute`], but no step of the history and no unsaved change; the level starts so.
+    pub(crate) fn build(&mut self, command: &Command) -> Result<(), CommandError> {
+        self.apply(command, &[]).map(drop)
+    }
+
     /// Carries out `command` and returns how to undo it; checks everything before changing anything. `created`: the
     /// ids of the objects the command created when it was first executed (redo), empty otherwise.
     fn apply(&mut self, command: &Command, created: &[ObjectId]) -> Result<Undo, CommandError> {
