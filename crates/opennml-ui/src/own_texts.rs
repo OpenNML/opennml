@@ -198,7 +198,7 @@ mod tests {
             "editor: players and level defaults"
         );
         assert_eq!(in_range(99_480..99_530), 15, "editor: test play");
-        assert_eq!(in_range(99_530..99_600), 18, "editor: check");
+        assert_eq!(in_range(99_530..99_600), 33, "editor: check");
         assert_eq!(in_range(99_600..99_620), 2, "editor: duplicate");
         assert_eq!(in_range(99_620..99_660), 40, "editor: details");
         assert_eq!(in_range(99_660..99_700), 13, "editor: outliner");

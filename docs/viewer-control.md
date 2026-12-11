@@ -2631,7 +2631,7 @@ in the VFS), `modified`, `undo` and `redo` (the next command in its JSON form or
 | `palette` | `nation` (abbreviation, `none` = types without nation), `category` (prefix), `name` (part, any case), `entry` (`object`, `start_position`, `ambient`), `limit` - all optional | `{"total", "entries"}`: the types that can be placed in palette order (nation, category, name), per type `guid`, `name`, `kind`, `nation`, `category`, `neutral`, `model`, `on_water`, `default_rotation_y`, `random_rotation` |
 | `catalog` | `guid` (object type) | the property catalog of the type: `guid`, `config_file`, `properties` with `guid`, `label`, `kind` (`{"type": "slider", "min", "max"}` or `{"type": "dropdown", "options"}`) and `default` |
 | `properties` | `id` (object) | the properties of the object: per property `guid`, `label`, `kind` (`null` for an entry the catalog does not know), `default`, `value` (`null` = the default applies) |
-| `check` | - | the check of the working state (below), run anew: `errors`, `warnings` (counts) and `findings`, errors first, per finding `severity` (`error`/`warning`), `kind`, `text_id`, `args` (the values in the text), `object` (id or `null`), `slot` (or `null`) and `message` (the text in the language of the editor) |
+| `check` | - | the check of the working state (below), run anew: `errors`, `warnings` (counts) and `findings` in a fixed order of the kinds (below; errors first), within a kind in slot or file order, per finding `severity` (`error`/`warning`), `kind`, `text_id`, `args` (the values in the text), `object` (id or `null`), `slot` (or `null`) and `message` (the text in the language of the editor) |
 | `terrain_at` | `x`, `z` (world position on the map, `0 <= x < width`, `0 <= z < depth`) | `height` (terrain height there, linear on the triangles of the tile), `tile` (`[x, z]`, the last tile on the far edge), `texture` (`TEX_GUID` of the tile in the `.tlm`), `texture_name` (its name in the project file or `null`), `walkability` (of the tile, as `walkability`), `grid_point` (`[x, z]`, the nearest grid point), `tint` (`COLOR_GUID` of its tint in the `.hlm`, `null` without one); error off the map |
 | `terrain_raster` | `rect` (`[x0, z0, x1, z1]`: tiles, inclusive, `0..DIM_X` x `0..DIM_Z`; at most 4096 tiles) | `rect`, `textures` (`TEX_GUID` per tile `x0..=x1`, `z0..=z1`), `heights` and `tints` (per grid point `x0..=x1 + 1`, `z0..=z1 + 1`: the height and the `COLOR_GUID` or `null` of the `.hlm`); rows along z from `z0`, columns along x from `x0`; the values the saved files hold. An invalid rect and a rect of more than 4096 tiles (`too large`) are errors |
 | `walkability` | `rect` (tiles as in `terrain_raster`; at most 16384 tiles) | `rect`, `rows` (one string per row along z, one letter per tile along x), `legend` (`.` `walkable`, `^` `steep`, `~` `shallow_water`, `=` `deep_water`, `x` `not_buildable`) and `counts` per class. The classes come from the classification of the tiles the simulation makes when it loads the level (highest corner against the water level, the steepness limit, `TEX_BITS`), in this order: deep water (below the depth land units wade in), shallow water (under the water level), steep (the mean normal points up by at most the steepness limit), not buildable (texture bit 4, or bit 2 "impassable"), walkable. An invalid rect and a rect of more than 16384 tiles are errors |
@@ -2653,10 +2653,15 @@ same: a start position whose terrain lies under the water level (`start_position
 on the water (`OBJ_ONWATER` of the project or the stand flag `ONWATER`) nor swims (walk layer water or the swimming
 module) and is no nature object (`object_under_water`), a building on a steep tile (`building_on_steep_tile`) and an
 object more than 1000 units above or below the terrain (`far_from_terrain`; the game puts it at the water level when
-it loads the level). "Under the water level" is the terrain under the object, where the game sets it; "steep" is the
-classification of `walkability`. Errors block the test play (`editor_test_start` answers with the error `the check of
-the level reports N error(s): ...`), not saving. The surface shows the same check in the panel "Check" (F7), a click
-on a finding selects its object or opens its slot.
+it loads the level). "Under the water level" is the terrain under the object, where the game sets it; the two findings
+under the water level name the depth as their last argument (the water level minus the terrain height there, rounded up
+to whole units, at least 1). "Steep" is the classification of `walkability`. The order of the kinds: the errors in the
+order above, then the warnings `map_without_start_positions`, `outside_map`, `unknown_type`, `deleted_script_name`,
+`owner_without_player`, `start_position_under_water`, `start_position_steep`, `building_on_steep_tile`,
+`far_from_terrain`, `object_under_water` (on the original levels by far the most). Errors block the test play
+(`editor_test_start` answers with the error `the check of the level reports N error(s): ...`), not saving. The surface
+shows the same check in the panel "Check" (F7), grouped by kind and, for findings about an object, by object type; a
+click on a finding selects its object or opens its slot.
 
 **Document commands** (`editor_command`, field `op`; an unknown `op` is an error that names the known ones). They are
 the commands of the editor document, in the JSON form the document defines; the control channel passes them through

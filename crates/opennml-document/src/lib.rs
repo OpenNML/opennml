@@ -23,7 +23,7 @@ mod test_play;
 pub mod user_levels;
 
 pub use catalog::ObjectProperty;
-pub use check::{Finding, FindingKind, Severity};
+pub use check::{Finding, FindingKind, KindGroup, Severity, TypeGroup};
 pub use command::{
     Command, CommandError, MoveObject, ObjectId, ObjectInfo, RotateObject, WaterValues,
 };

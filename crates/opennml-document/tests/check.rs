@@ -255,6 +255,51 @@ fn errors_come_before_warnings() {
     assert!(severities.contains(&Severity::Warning));
 }
 
+/// The fixed order of the kinds: every error before every warning, the warnings from the level as a whole down to
+/// single objects, the objects under the water level last (on the original levels they are by far the most).
+#[test]
+fn the_kinds_list_errors_first_and_objects_under_the_water_level_last() {
+    let severities: Vec<Severity> = FindingKind::ALL.iter().map(|k| k.severity()).collect();
+    let errors = severities.iter().filter(|s| **s == Severity::Error).count();
+    assert!(
+        severities[..errors].iter().all(|s| *s == Severity::Error),
+        "{:?}",
+        FindingKind::ALL
+    );
+    assert_eq!(
+        FindingKind::ALL[errors..],
+        [
+            FindingKind::MapWithoutStartPositions,
+            FindingKind::OutsideMap,
+            FindingKind::UnknownType,
+            FindingKind::DeletedScriptName,
+            FindingKind::OwnerWithoutPlayer,
+            FindingKind::StartPositionUnderWater,
+            FindingKind::StartPositionSteep,
+            FindingKind::BuildingOnSteepTile,
+            FindingKind::FarFromTerrain,
+            FindingKind::ObjectUnderWater,
+        ]
+    );
+}
+
+/// In the groups of the panel, a finding about a player slot stands directly under its kind, a finding about an
+/// object of a type the game does not create under its type.
+#[test]
+fn a_finding_about_a_slot_has_no_type_group() {
+    let (_dir, vfs, doc) = open();
+    let findings = doc.check(&vfs);
+    let groups = doc.group_findings(&findings);
+    let group = |kind| groups.iter().find(|g| g.kind == kind).unwrap();
+    let missing = group(FindingKind::NoStartPosition);
+    assert_eq!(missing.types, []);
+    assert_eq!(findings[missing.findings[0]].slot, Some(1));
+    let unknown = group(FindingKind::UnknownType);
+    assert_eq!(unknown.findings, Vec::<usize>::new());
+    let names: Vec<&str> = unknown.types.iter().map(|t| t.name.as_str()).collect();
+    assert_eq!(names, ["Schiff"], "{findings:#?}");
+}
+
 #[test]
 fn errors_block_the_test_play_but_not_saving() {
     let (_dir, vfs, mut doc) = open();
@@ -317,7 +362,7 @@ fn every_kind_of_finding_has_its_text_in_english_and_german() {
     );
     assert_eq!(missing.to_string(), "Slot 1 has no start position.");
     // One placeholder per argument of the kind.
-    let args = [1, 1, 0, 2, 1, 0, 2, 3, 1, 3, 1, 1, 2, 2, 2];
+    let args = [1, 1, 0, 2, 1, 0, 2, 3, 1, 3, 2, 1, 2, 2, 3];
     for (kind, args) in FindingKind::ALL.into_iter().zip(args) {
         for version in [GameVersion::English, GameVersion::German] {
             let text = own_texts::text(kind.text_id(), version)
