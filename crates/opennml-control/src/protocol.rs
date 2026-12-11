@@ -86,7 +86,9 @@ use crate::keys::check_key;
 /// `pipette` and `walkability_overlay`, the editor query kinds `ground_textures`, `tint_colors`, `terrain_at`,
 /// `terrain_raster`, `walkability`, `water` and `random_map_choices`, `editor_overlay`, and `editor_new_level` (an
 /// empty level or a level from a random map).
-pub const PROTOCOL_VERSION: u32 = 54;
+/// 55 = editor camera: `editor_camera` and the editor `state` with `camera`; `screenshot` takes `max_size` 0 as the
+/// full size.
+pub const PROTOCOL_VERSION: u32 = 55;
 
 /// Error message of the control channel when the viewer no longer accepts commands (event loop
 /// ended); after that it closes the connection.
@@ -2380,7 +2382,7 @@ mod tests {
                 .contains("0, 1, 3 or 7")
         );
         assert_eq!(view(None, Some(0)).validate(), Ok(()), "0 = overlay off");
-        assert_eq!(PROTOCOL_VERSION, 54);
+        assert_eq!(PROTOCOL_VERSION, 55);
     }
 
     #[test]
@@ -3044,8 +3046,9 @@ mod tests {
         // 53 = editor surface (`duplicate_objects`, `rotate_objects` with `position`, editor state);
         // 54 = editor terrain (`set_height_rect`, `brush_stroke`, `set_water`,
         // `set_steepness_limit`, `set_texture_rect`, `set_tint_rect`, `editor_mode`, ground textures, tint colors,
-        // terrain query kinds, `editor_overlay`, `editor_new_level` with `empty` and `random_map`).
-        assert_eq!(PROTOCOL_VERSION, 54);
+        // terrain query kinds, `editor_overlay`, `editor_new_level` with `empty` and `random_map`);
+        // 55 = editor camera (`editor_camera`, editor state with `camera`, `screenshot` with `max_size` 0).
+        assert_eq!(PROTOCOL_VERSION, 55);
     }
 
     fn ki_command(action: KiAction) -> Command {
