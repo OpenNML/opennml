@@ -3,7 +3,7 @@
 //! Document commands and queries pass through as JSON, so commands and query kinds the editor learns later need no
 //! new tool.
 
-use opennml_control::{Command, EditorAnswer, EditorMode};
+use opennml_control::{Command, EditorAnswer, EditorCamera, EditorMode};
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::Value;
@@ -81,7 +81,8 @@ pub struct EditorNewLevelParams {
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct EditorQueryParams {
     /// Object with the field kind and the parameters of the kind: {"kind": "editor"} (title, open dialog, status
-    /// line, selection, free_camera, camera_target = point the game camera looks at, active_owner = owner of placed
+    /// line, selection, free_camera, camera_target = point the game camera looks at, camera = {distance, pitch_deg,
+    /// yaw_deg, target, eye} of the game camera as editor_camera sets it, active_owner = owner of placed
     /// objects 0-7 or 8 neutral, placing = {guid, name, rotation} of the type waiting to be placed or null, mode =
     /// editor mode objects/terrain, tool = raise_lower/smooth/flatten/texture/tint, brush = {radius, strength,
     /// falloff}, texture = TEX_GUID chosen for the texture brush or null, tint = COLOR_GUID chosen for the tint
@@ -190,6 +191,38 @@ pub struct EditorModeParams {
 pub struct EditorOverlayParams {
     /// Show the overlay walkability (tiles colored as walkable, steep, shallow water, deep water, not buildable)
     pub walkability: bool,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct EditorCameraParams {
+    /// Ground point [x, z] in world units for the game camera to look at (0 to level_size.world of editor_query
+    /// editor); not together with tile
+    pub target: Option<[f32; 2]>,
+    /// Tile [x, z] whose center the game camera looks at (0 to level_size.tiles - 1); not together with target
+    pub tile: Option<[u32; 2]>,
+    /// Distance between eye and target in world units (the game camera allows 11000 to 30000 with the shipped
+    /// camerasetup.ini; the start pose is about 18450)
+    pub distance: Option<f32>,
+    /// Turn: direction from the target to the eye in top view, atan2(x, z) in degrees (the start pose is about -136:
+    /// eye toward -x and -z)
+    pub yaw_deg: Option<f32>,
+    /// Pitch in degrees, the angle of the eye above the ground plane of the target (the game camera allows 20 to 80
+    /// with the shipped camerasetup.ini; the start pose is about 38.5)
+    pub pitch_deg: Option<f32>,
+    /// Free camera (F2) on: it starts at the eye of the game camera; off: the game camera shows the map again
+    pub free: Option<bool>,
+}
+
+/// The control command of `editor_camera`.
+pub fn camera_command(p: &EditorCameraParams) -> Command {
+    Command::EditorCamera(EditorCamera {
+        target: p.target,
+        tile: p.tile,
+        distance: p.distance,
+        yaw_deg: p.yaw_deg,
+        pitch_deg: p.pitch_deg,
+        free: p.free,
+    })
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]

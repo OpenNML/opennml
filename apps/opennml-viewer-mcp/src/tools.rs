@@ -18,10 +18,10 @@ use tokio::sync::Mutex;
 use crate::launch::{Profile, Program};
 use crate::session::Session;
 use crate::tools_editor::{
-    EditorCloseParams, EditorCommandParams, EditorModeParams, EditorNewLevelParams,
-    EditorOpenParams, EditorOverlayParams, EditorQueryParams, EditorSaveParams,
-    EditorScreenshotParams, EditorStartParams, EditorTestSetParams, EditorTestStartParams,
-    EditorTestStepParams,
+    EditorCameraParams, EditorCloseParams, EditorCommandParams, EditorModeParams,
+    EditorNewLevelParams, EditorOpenParams, EditorOverlayParams, EditorQueryParams,
+    EditorSaveParams, EditorScreenshotParams, EditorStartParams, EditorTestSetParams,
+    EditorTestStartParams, EditorTestStepParams,
 };
 use crate::tools_ki::{KiParams, SlotParam};
 use crate::tools_script::ScriptParams;
@@ -1159,7 +1159,7 @@ impl ViewerServer {
     }
 
     #[tool(
-        description = "Queries the editor: query = {\"kind\": ...} with editor (surface: title, dialog, status, selection, camera_target = point the game camera looks at, active_owner = owner of placed objects 0-7 or 8 neutral, placing = type waiting to be placed or null), document (origin, modified, undo/redo, counts, files), objects (filters ids, guid, area [x0, z0, x1, z1], limit; default limit 200; total = number found), players (with resources and start_position), level_defaults (resources, season), palette (types to place: filters nation, category, name, entry object/start_position/ambient, limit; default limit 200), catalog (guid: properties of a type with kind, range or options and default), properties (id: properties of an object with default and value), check (the check of the working state: errors and warnings with kind, object or slot and message; errors block the test play), terrain_at (x, z: height, tile with texture and walkability, nearest grid point with tint), terrain_raster (rect = [x0, z0, x1, z1] tiles inclusive, at most 4096: textures, heights and tints of the grid points around them), walkability (rect of tiles, at most 16384: rows of letters . walkable, ^ steep, ~ shallow water, = deep water, x not buildable, counts), water (the set_water fields and steepness_limit), ground_textures (the ground textures of the project: guid, name, group, bits, palette = shown in the editor's palette), tint_colors (the colors of the project for tints: guid, name, rgb) or random_map_choices (no level needed: names of the map types, landscapes and times of day in index order and the sizes with their highest player count, for editor_new_level random_map). Further kinds pass through to the editor; an unknown kind is an error that lists the kinds the editor knows. Result as JSON."
+        description = "Queries the editor: query = {\"kind\": ...} with editor (surface: title, dialog, status, selection, camera_target = point the game camera looks at, camera = {distance, pitch_deg, yaw_deg, target, eye} of the game camera as editor_camera sets it, active_owner = owner of placed objects 0-7 or 8 neutral, placing = type waiting to be placed or null), document (origin, modified, undo/redo, counts, files), objects (filters ids, guid, area [x0, z0, x1, z1], limit; default limit 200; total = number found), players (with resources and start_position), level_defaults (resources, season), palette (types to place: filters nation, category, name, entry object/start_position/ambient, limit; default limit 200), catalog (guid: properties of a type with kind, range or options and default), properties (id: properties of an object with default and value), check (the check of the working state: errors and warnings with kind, object or slot and message; errors block the test play), terrain_at (x, z: height, tile with texture and walkability, nearest grid point with tint), terrain_raster (rect = [x0, z0, x1, z1] tiles inclusive, at most 4096: textures, heights and tints of the grid points around them), walkability (rect of tiles, at most 16384: rows of letters . walkable, ^ steep, ~ shallow water, = deep water, x not buildable, counts), water (the set_water fields and steepness_limit), ground_textures (the ground textures of the project: guid, name, group, bits, palette = shown in the editor's palette), tint_colors (the colors of the project for tints: guid, name, rgb) or random_map_choices (no level needed: names of the map types, landscapes and times of day in index order and the sizes with their highest player count, for editor_new_level random_map). Further kinds pass through to the editor; an unknown kind is an error that lists the kinds the editor knows. Result as JSON."
     )]
     async fn editor_query(
         &self,
@@ -1276,6 +1276,18 @@ impl ViewerServer {
     }
 
     #[tool(
+        description = "Sets the camera of the editor's map view (not the camera of a test play): target = ground point [x, z] in world units or tile = [x, z] (its center) for the game camera to look at, distance (world units), yaw_deg (direction from the target to the eye in top view, atan2(x, z) in degrees), pitch_deg (degrees above the ground), free = free camera on (starts at the eye of the game camera) or off. Fields left out stay; with the free camera on, a new pose restarts it from the game camera. Errors: no field, target and tile together, a target outside the map, distance or pitch beyond the limits of the game camera (camerasetup.ini: distance 11000 to 30000, pitch 20 to 80), no level open, a test play running. Result: the state of the surface as editor_query editor (camera = distance, pitch_deg, yaw_deg, target, eye of the game camera; camera_target; free_camera). Then editor_screenshot shows the new view."
+    )]
+    async fn editor_camera(
+        &self,
+        Parameters(p): Parameters<EditorCameraParams>,
+    ) -> Result<CallToolResult, McpError> {
+        let command = crate::tools_editor::camera_command(&p);
+        let mut session = self.session.lock().await;
+        Ok(reply(crate::tools_editor::run(&mut session, command).await))
+    }
+
+    #[tool(
         description = "Starts a test play of the level as it is in the editor, without saving: the match loads the working state through the memory layer like a match from a file and runs embedded in the editor window with the game UI. slot = the player's slot (default: the first human player); the other slots follow their type. A map plays in free play without its level script, a scenario (level script with victory or defeat) like a campaign level with its script. The window runs the match in real time; paused = true starts it paused at step 0, so that editor_test_step gives exactly the steps asked for. Errors of the check of the level (editor_query check) block it: the error names them. Result: the report as editor_test_report."
     )]
     async fn editor_test_start(
@@ -1348,7 +1360,7 @@ impl ServerHandler for ViewerServer {
                  then viewer_time pause and viewer_input with step actions for bit-exact \
                  repeatable checks; viewer_state and viewer_screenshot for reading values. \
                  The level editor: editor_start (or editor_attach), then editor_open or editor_new_level, editor_query, \
-                 editor_command, editor_undo, editor_redo, editor_save, editor_screenshot, editor_mode, editor_overlay; test play with \
+                 editor_command, editor_undo, editor_redo, editor_save, editor_screenshot, editor_mode, editor_overlay, editor_camera; test play with \
                  editor_test_start, editor_test_step, editor_test_report, editor_test_set, editor_test_end. \
                  Description: docs/viewer-control.md.",
             )
@@ -2586,6 +2598,7 @@ mod tests {
             "editor_close",
             "editor_mode",
             "editor_overlay",
+            "editor_camera",
             "editor_test_start",
             "editor_test_step",
             "editor_test_report",
@@ -2622,7 +2635,20 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(result.is_error, Some(false));
-        // Checked before sending: a command without op does not reach the editor.
+        let camera = serde_json::json!({"tile": [10, 20], "pitch_deg": 45.0, "free": false});
+        let result = server
+            .editor_camera(Parameters(serde_json::from_value(camera).unwrap()))
+            .await
+            .unwrap();
+        assert_eq!(result.is_error, Some(false));
+        // Checked before sending: an empty camera request and a command without op do not reach the editor.
+        let result = server
+            .editor_camera(Parameters(
+                serde_json::from_value(serde_json::json!({})).unwrap(),
+            ))
+            .await
+            .unwrap();
+        assert_eq!(result.is_error, Some(true));
         let result = server
             .editor_command(Parameters(EditorCommandParams {
                 command: serde_json::json!({"objects": [4]}),
@@ -2646,6 +2672,12 @@ mod tests {
                     mode: opennml_control::EditorMode::Terrain
                 },
                 Command::EditorOverlay { walkability: true },
+                Command::EditorCamera(opennml_control::EditorCamera {
+                    tile: Some([10, 20]),
+                    pitch_deg: Some(45.0),
+                    free: Some(false),
+                    ..Default::default()
+                }),
                 Command::Screenshot {
                     overlay: false,
                     max_size: Some(SCREENSHOT_MAX_SIZE),

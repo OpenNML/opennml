@@ -326,6 +326,7 @@ pub fn editor_state(editor: &Editor) -> Value {
         "selection": editor.selection,
         "free_camera": editor.free_camera,
         "camera_target": editor.camera_target,
+        "camera": editor.camera,
         "test_play": editor.test.as_ref().map(|t| json!({
             "slot": t.slot,
             "steps": t.steps,

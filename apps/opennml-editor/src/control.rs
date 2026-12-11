@@ -28,6 +28,7 @@ pub const AVAILABLE: &[&str] = &[
     "editor_dialog",
     "editor_mode",
     "editor_overlay",
+    "editor_camera",
     "editor_test_start",
     "editor_test_step",
     "editor_test_report",
@@ -40,11 +41,27 @@ pub const AVAILABLE: &[&str] = &[
 pub struct Reply {
     pub value: Value,
     pub actions: Vec<Action>,
+    /// The response is the editor `state` after the host carried out `actions` (they change what it mirrors, as the
+    /// camera); `value` is then empty.
+    pub state_after: bool,
 }
 
 impl Reply {
     fn new(value: Value, actions: Vec<Action>) -> Self {
-        Self { value, actions }
+        Self {
+            value,
+            actions,
+            state_after: false,
+        }
+    }
+
+    /// A reply whose response is the editor `state` after the host carried out `actions`.
+    fn state_after(actions: Vec<Action>) -> Self {
+        Self {
+            value: Value::Null,
+            actions,
+            state_after: true,
+        }
     }
 }
 
@@ -177,6 +194,10 @@ pub fn execute(editor: &mut Editor, command: Command) -> Result<Reply, String> {
         Command::EditorOverlay { walkability } => {
             editor.show_walkability(walkability);
             Ok(Reply::new(query::editor_state(editor), Vec::new()))
+        }
+        Command::EditorCamera(request) => {
+            let pose = crate::camera::resolve(editor, &request)?;
+            Ok(Reply::state_after(vec![Action::Camera(pose)]))
         }
         other => Err(unavailable(&other)),
     }
@@ -766,5 +787,156 @@ mod tests {
             editor.blocked_cause(&findings[..1]),
             format!("the check of the level reports errors (1): {message}")
         );
+    }
+
+    /// An agent sets the camera of the map: the host carries out the action on the cameras of the map view, after that
+    /// `editor_query` `editor` names the new pose. Without a level, outside the map, beyond the limits of the game
+    /// camera and during a test play an error.
+    #[test]
+    fn an_agent_sets_the_camera_of_the_map() {
+        use opennml_world::camera::{CameraSetup, GameCamera};
+
+        let dir = tempfile::tempdir().unwrap();
+        let Some(mut editor) = editor(dir.path()) else {
+            return;
+        };
+        let line = |camera: Value| {
+            let mut line = json!({"id": 1, "cmd": "editor_camera"});
+            line.as_object_mut()
+                .unwrap()
+                .extend(camera.as_object().unwrap().clone());
+            line
+        };
+        assert_eq!(err(&mut editor, line(json!({"tile": [3, 4]}))), NO_LEVEL);
+        ok(
+            &mut editor,
+            json!({"id": 1, "cmd": "editor_open", "level": RIVER}),
+        );
+        // The cameras of the map view as the host builds them for the level.
+        let terrain = editor.doc.as_ref().unwrap().terrain().clone();
+        let mut camera = GameCamera::new(CameraSetup::load(&editor.vfs), &terrain);
+        let mut free = None;
+        // `editor_camera`, carried out as by the host, then `editor_query` `editor`.
+        let aim = |editor: &mut Editor,
+                   camera: &mut GameCamera,
+                   free: &mut Option<opennml_view::camera::FreeCamera>,
+                   camera_line: Value| {
+            let reply = ok(editor, line(camera_line));
+            let [Action::Camera(pose)] = reply.actions[..] else {
+                panic!("{:?}", reply.actions);
+            };
+            assert!(reply.state_after);
+            crate::camera::set(camera, free, &terrain, &pose);
+            crate::camera::mirror(editor, Some((camera, free.as_ref())));
+            ok(
+                editor,
+                json!({"id": 2, "cmd": "editor_query", "query": {"kind": "editor"}}),
+            )
+            .value
+        };
+        let close =
+            |value: &Value, expected: f64| (value.as_f64().unwrap() - expected).abs() < 0.05;
+
+        // The river level: 64 tiles of 128 world units along each edge; a tile's center.
+        let state = aim(
+            &mut editor,
+            &mut camera,
+            &mut free,
+            json!({"tile": [10, 20]}),
+        );
+        assert_eq!(state["level_size"]["tiles"], json!([64, 64]), "{state}");
+        assert_eq!(
+            state["camera_target"],
+            json!([1344.0, 0.0, 2624.0]),
+            "{state}"
+        );
+        assert_eq!(state["camera"]["target"], state["camera_target"]);
+        assert_eq!(state["free_camera"], false);
+
+        // A ground point; distance, turn and pitch as given, the target stays.
+        let state = aim(
+            &mut editor,
+            &mut camera,
+            &mut free,
+            json!({"target": [5000.5, 3000.0], "distance": 15000.0, "yaw_deg": 90.0, "pitch_deg": 45.0}),
+        );
+        assert_eq!(
+            state["camera_target"],
+            json!([5000.5, 0.0, 3000.0]),
+            "{state}"
+        );
+        let pose = &state["camera"];
+        assert!(close(&pose["distance"], 15000.0), "{pose}");
+        assert!(close(&pose["yaw_deg"], 90.0), "{pose}");
+        assert!(close(&pose["pitch_deg"], 45.0), "{pose}");
+        // Looking along -x at 45 degrees from 15,000 away: the eye lies 10,607 to +x and up.
+        assert!(close(&pose["eye"][0], 5000.5 + 10606.6), "{pose}");
+        assert!(close(&pose["eye"][1], 10606.6), "{pose}");
+
+        // Only the pitch: the rest stays.
+        let state = aim(
+            &mut editor,
+            &mut camera,
+            &mut free,
+            json!({"pitch_deg": 60.0}),
+        );
+        let pose = &state["camera"];
+        assert!(close(&pose["distance"], 15000.0), "{pose}");
+        assert!(close(&pose["yaw_deg"], 90.0), "{pose}");
+        assert!(close(&pose["pitch_deg"], 60.0), "{pose}");
+        assert_eq!(state["camera_target"], json!([5000.5, 0.0, 3000.0]));
+
+        // The free camera starts at the eye of the game camera; off again, the game camera is unchanged.
+        let state = aim(&mut editor, &mut camera, &mut free, json!({"free": true}));
+        assert_eq!(state["free_camera"], true);
+        assert_eq!(free.as_ref().unwrap().position, camera.eye);
+        let state = aim(&mut editor, &mut camera, &mut free, json!({"free": false}));
+        assert_eq!(state["free_camera"], false);
+        assert!(close(&state["camera"]["pitch_deg"], 60.0));
+
+        // At the limits of the game camera the pose stays within them (despite the rounding of f32), so the keys
+        // still turn and pitch it.
+        for (distance, pitch) in [(11000.0, 20.0), (30000.0, 20.0), (11000.0, 80.0)] {
+            for yaw in [-135.0, -45.0, 0.0, 30.0, 90.0, 170.0] {
+                let request = json!({"distance": distance, "pitch_deg": pitch, "yaw_deg": yaw});
+                let state = aim(&mut editor, &mut camera, &mut free, request.clone());
+                assert!(
+                    camera.is_valid_eye(camera.eye),
+                    "{request}: {}",
+                    state["camera"]
+                );
+                assert!(
+                    close(&state["camera"]["distance"], distance),
+                    "{request}: {}",
+                    state["camera"]
+                );
+            }
+        }
+        assert!(camera.yaw(0.05));
+
+        // Outside this map (8,192 world units, 64 tiles), beyond the limits of the game camera.
+        for (camera, part) in [
+            (json!({"target": [8200.0, 10.0]}), "outside the map"),
+            (json!({"tile": [64, 0]}), "outside the map"),
+            (json!({"distance": 100.0}), "distance"),
+            (json!({"pitch_deg": 5.0}), "pitch_deg"),
+        ] {
+            let message = err(&mut editor, line(camera.clone()));
+            assert!(message.contains(part), "{camera}: {message}");
+        }
+        // The match of a test play has its own camera.
+        editor.test = Some(crate::test_play::TestStatus {
+            slot: 0,
+            kind: opennml_document::TestPlayKind::Map,
+            paused: true,
+            speed: 10,
+            fog_off: false,
+            steps: 0,
+            checksum: 0,
+            slots: Vec::new(),
+            texture: egui::TextureId::Managed(0),
+        });
+        let message = err(&mut editor, line(json!({"tile": [3, 4]})));
+        assert!(message.contains("test play"), "{message}");
     }
 }

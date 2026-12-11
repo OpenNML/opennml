@@ -31,11 +31,11 @@ pub fn fnv1a64(bytes: &[u8]) -> u64 {
 }
 
 /// Size to which an image `size` is scaled down for a longest side of at most `max_size` (the aspect ratio stays,
-/// every side at least 1).
+/// every side at least 1); `max_size` 0 is the full size.
 pub fn fit_size(size: (u32, u32), max_size: Option<u32>) -> (u32, u32) {
     let longest = size.0.max(size.1);
     match max_size {
-        Some(max) if longest > max => {
+        Some(max) if max > 0 && longest > max => {
             let scale =
                 |side: u32| ((u64::from(side) * u64::from(max)) / u64::from(longest)).max(1) as u32;
             (scale(size.0), scale(size.1))
@@ -109,6 +109,10 @@ mod tests {
         assert_eq!(fit_size((400, 100), Some(1000)), (400, 100));
         assert_eq!(fit_size((3072, 1728), Some(1280)), (1280, 720));
         assert_eq!(fit_size((5000, 2), Some(100)), (100, 1));
+        // `max_size` 0 is the full size, as in the viewer MCP.
+        assert_eq!(fit_size((3072, 1728), Some(0)), (3072, 1728));
+        let zero = png_data(&img, Some(0)).unwrap();
+        assert_eq!((zero.png_width, zero.png_height), (400, 100));
     }
 
     #[test]

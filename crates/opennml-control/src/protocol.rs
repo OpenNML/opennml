@@ -86,7 +86,9 @@ use crate::keys::check_key;
 /// `pipette` and `walkability_overlay`, the editor query kinds `ground_textures`, `tint_colors`, `terrain_at`,
 /// `terrain_raster`, `walkability`, `water` and `random_map_choices`, `editor_overlay`, and `editor_new_level` (an
 /// empty level or a level from a random map).
-pub const PROTOCOL_VERSION: u32 = 54;
+/// 55 = editor camera: `editor_camera` and the editor `state` with `camera`; `screenshot` takes `max_size` 0 as the
+/// full size.
+pub const PROTOCOL_VERSION: u32 = 55;
 
 /// Error message of the control channel when the viewer no longer accepts commands (event loop
 /// ended); after that it closes the connection.
@@ -305,7 +307,7 @@ pub enum Command {
         frame_ms: f64,
     },
     /// Current frame as PNG (Base64), optionally with overlay; with `max_size` the PNG is
-    /// scaled down (longest side at most `max_size`), the checksum applies to the full image.
+    /// scaled down (longest side at most `max_size`, 0 = full size), the checksum applies to the full image.
     Screenshot {
         #[serde(default)]
         overlay: bool,
@@ -866,6 +868,10 @@ pub enum Command {
     EditorOverlay {
         walkability: bool,
     },
+    /// Level editor only: set the camera of the map view ([`crate::EditorCamera`]: target as ground point or tile,
+    /// distance, yaw, pitch, free camera); the fields left out stay. An error without a level and during a test play
+    /// (the match has its own camera). Response: the editor `state` (`camera`, `camera_target`, `free_camera`).
+    EditorCamera(crate::EditorCamera),
     /// Level editor only: start a test play of the working state, without saving; `slot` is the player's slot
     /// (default: the first human player of the level); with `paused` the match waits at step 0 (for
     /// `editor_test_step`: the window runs a running match on in real time). Response: the report of
@@ -930,9 +936,6 @@ impl Command {
                 }
                 Ok(())
             }
-            Self::Screenshot {
-                max_size: Some(0), ..
-            } => Err("max_size = 0 invalid: at least 1 pixel".into()),
             Self::UiClick { .. }
             | Self::UiKey { .. }
             | Self::UiOpen { .. }
@@ -1227,7 +1230,8 @@ impl Command {
             | Self::EditorSave { .. }
             | Self::EditorTestStart { .. }
             | Self::EditorTestStep { .. }
-            | Self::EditorTestSet { .. } => crate::editor::validate(self),
+            | Self::EditorTestSet { .. }
+            | Self::EditorCamera(_) => crate::editor::validate(self),
             Self::ScriptState {
                 log: Some(log), ..
             } if *log > MAX_SCRIPT_LOG_STEPS => Err(format!(
@@ -2080,7 +2084,8 @@ mod tests {
             max_size,
             pointer: false,
         };
-        assert!(shot(Some(0)).validate().unwrap_err().contains("max_size"));
+        // 0 = full size (as `max_size` of the viewer MCP).
+        assert_eq!(shot(Some(0)).validate(), Ok(()));
         assert_eq!(shot(Some(1)).validate(), Ok(()));
         assert_eq!(shot(None).validate(), Ok(()));
         let quality = |shadow, particles, terrain| Command::SetQuality {
@@ -2377,7 +2382,7 @@ mod tests {
                 .contains("0, 1, 3 or 7")
         );
         assert_eq!(view(None, Some(0)).validate(), Ok(()), "0 = overlay off");
-        assert_eq!(PROTOCOL_VERSION, 54);
+        assert_eq!(PROTOCOL_VERSION, 55);
     }
 
     #[test]
@@ -3041,8 +3046,9 @@ mod tests {
         // 53 = editor surface (`duplicate_objects`, `rotate_objects` with `position`, editor state);
         // 54 = editor terrain (`set_height_rect`, `brush_stroke`, `set_water`,
         // `set_steepness_limit`, `set_texture_rect`, `set_tint_rect`, `editor_mode`, ground textures, tint colors,
-        // terrain query kinds, `editor_overlay`, `editor_new_level` with `empty` and `random_map`).
-        assert_eq!(PROTOCOL_VERSION, 54);
+        // terrain query kinds, `editor_overlay`, `editor_new_level` with `empty` and `random_map`);
+        // 55 = editor camera (`editor_camera`, editor state with `camera`, `screenshot` with `max_size` 0).
+        assert_eq!(PROTOCOL_VERSION, 55);
     }
 
     fn ki_command(action: KiAction) -> Command {

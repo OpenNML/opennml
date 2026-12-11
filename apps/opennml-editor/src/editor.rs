@@ -50,6 +50,8 @@ pub enum Action {
     ToggleFreeCamera,
     /// Move the game camera to look at the ground point `[x, z]` (a finding of the check was chosen).
     LookAt([f32; 2]),
+    /// Set the cameras of the map to this pose (`editor_camera`, [`crate::camera::set`]).
+    Camera(crate::camera::CameraPose),
     /// Start a test play of the working state with the player on the slot (`None`: the first human player).
     StartTestPlay(Option<u8>),
     /// Pause, speed, fog, slot or end of the running test play.
@@ -107,6 +109,9 @@ pub struct Editor {
     pub free_camera: bool,
     /// Point the game camera looks at (mirrors the map view, for the control channel); `None` without a map.
     pub camera_target: Option<[f32; 3]>,
+    /// Pose of the game camera: distance, pitch, yaw, target and eye (mirrors the map view, for the control channel);
+    /// `None` without a map.
+    pub camera: Option<opennml_control::CameraState>,
     /// Direction the camera of the map looks along on the ground (unit vector `[x, z]`, mirrors the map view, for the
     /// offset of copies); `None` without a map.
     pub camera_forward: Option<[f32; 2]>,
@@ -169,6 +174,7 @@ impl Editor {
             status: None,
             free_camera: false,
             camera_target: None,
+            camera: None,
             camera_forward: None,
             selection: BTreeSet::new(),
             hidden: BTreeSet::new(),
