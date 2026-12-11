@@ -189,10 +189,52 @@ pub fn panel(editor: &mut Editor, ui: &mut egui::Ui) -> Vec<Action> {
 
 #[cfg(test)]
 mod tests {
+    use opennml_document::Origin;
     use opennml_rda::GameVersion;
     use opennml_ui::own_texts;
 
     use super::ids;
+    use crate::testkit::pass;
+
+    /// Width of the right bar after `passes` passes of the surface of `editor` in `ctx`.
+    fn right_bar_width(
+        ctx: &egui::Context,
+        editor: &mut crate::editor::Editor,
+        passes: usize,
+    ) -> f32 {
+        for _ in 0..passes {
+            pass(ctx, editor, Vec::new());
+        }
+        egui::PanelState::load(ctx, egui::Id::new(crate::editor::RIGHT_BAR))
+            .expect("the right bar was shown")
+            .size()
+            .x
+    }
+
+    /// A click on a finding selects its object and moves the camera there; the right bar keeps its width (on kamp0-1
+    /// the first finding is a tree under the water level, whose details show its yields as properties: rows wider
+    /// than the bar in German).
+    #[test]
+    fn a_click_on_a_finding_keeps_the_width_of_the_right_bar() {
+        let dir = tempfile::tempdir().unwrap();
+        let Some(mut editor) = crate::testkit::editor(dir.path()) else {
+            return;
+        };
+        editor.texts.version = GameVersion::German;
+        let level = "data/levels/tutorial0-1/kamp0-1.lvl";
+        editor.open(&Origin::Original(level.into())).unwrap();
+        let ctx = egui::Context::default();
+        editor.run_check();
+        let before = right_bar_width(&ctx, &mut editor, 3);
+
+        let findings = editor.check.result.as_ref().unwrap().1.clone();
+        let finding = findings.iter().find(|f| f.object.is_some()).unwrap();
+        let actions = editor.show_finding(finding);
+        assert!(matches!(actions[..], [crate::editor::Action::LookAt(_)]));
+        assert_eq!(editor.selection.len(), 1);
+
+        assert_eq!(right_bar_width(&ctx, &mut editor, 3), before);
+    }
 
     #[test]
     fn every_text_of_the_panel_exists_in_both_languages() {

@@ -102,7 +102,8 @@ pub fn execute(editor: &mut Editor, command: Command) -> Result<Reply, String> {
             editor.new_level_dialog = None;
             editor.save_as = None;
             editor.unsaved = None;
-            summary(editor, vec![Action::Reload])
+            let actions = editor.new_level_actions();
+            summary(editor, actions)
         }
         Command::EditorCommand { command } => {
             let command: opennml_document::Command = serde_json::from_value(command)

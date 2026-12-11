@@ -306,7 +306,8 @@ pub fn show(editor: &mut Editor, ui: &mut egui::Ui) -> Vec<Action> {
         };
     }
     let mut change = None;
-    egui::ScrollArea::vertical().show(ui, |ui| {
+    // Rows wider than the bar (the properties in German) scroll sideways instead of widening the bar.
+    egui::ScrollArea::both().show(ui, |ui| {
         egui::Grid::new("details")
             .num_columns(2)
             .striped(true)

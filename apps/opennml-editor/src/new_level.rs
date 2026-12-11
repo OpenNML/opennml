@@ -197,6 +197,24 @@ impl Editor {
         self.request(Pending::New(level))
     }
 
+    /// What the host does after a new level became the document: build the map view, then move the camera over the
+    /// start position of the lowest slot that has one (a level from a random map: slot 0); without a start position
+    /// (an empty level) the camera stays over the middle of the map. An opened level keeps the start camera of its
+    /// files.
+    pub(crate) fn new_level_actions(&self) -> Vec<Action> {
+        let start = self.doc.as_ref().and_then(|doc| {
+            doc.players()
+                .into_iter()
+                .filter_map(|p| p.start_position.map(|position| (p.slot, position)))
+                .min_by_key(|&(slot, _)| slot)
+        });
+        let mut actions = vec![Action::Reload];
+        if let Some((_, [x, _, z])) = start {
+            actions.push(Action::LookAt([x, z]));
+        }
+        actions
+    }
+
     /// Makes `level` the document (without asking about unsaved changes); a failure keeps the current document,
     /// shows the cause and returns it.
     pub fn new_level(&mut self, level: &NewLevel) -> Result<(), String> {
@@ -571,7 +589,6 @@ mod tests {
         dialog.random.size = 128;
         let actions = editor.create_from_dialog();
 
-        assert_eq!(actions, [Action::Reload]);
         let doc = editor.doc.as_ref().unwrap();
         assert_eq!(doc.origin(), &Origin::New);
         assert_eq!(doc.terrain().dim_x(), 128);
@@ -579,6 +596,12 @@ mod tests {
         assert_eq!(players.len(), 4);
         assert!(players.iter().all(|p| p.start_position.is_some()));
         assert!(!doc.is_modified());
+        // The camera starts over the start position of slot 0, not over the middle of the map (water on Islands).
+        let slot_0 = players.iter().find(|p| p.slot == 0).unwrap();
+        let [x, _, z] = slot_0.start_position.unwrap();
+        assert_eq!(actions, [Action::Reload, Action::LookAt([x, z])]);
+        let middle = doc.terrain().params.width() / 2.0;
+        assert!((x - middle).abs() + (z - middle).abs() > 1000.0, "{x}, {z}");
     }
 
     #[test]
@@ -612,7 +635,10 @@ mod tests {
         let error = crate::control::execute(&mut editor, request(3)).unwrap_err();
         assert!(error.contains("players"), "{error}");
         let reply = crate::control::execute(&mut editor, request(2)).unwrap();
-        assert_eq!(reply.actions, [Action::Reload]);
+        let players = editor.doc.as_ref().unwrap().players();
+        let slot_0 = players.iter().find(|p| p.slot == 0).unwrap();
+        let [x, _, z] = slot_0.start_position.unwrap();
+        assert_eq!(reply.actions, [Action::Reload, Action::LookAt([x, z])]);
         assert_eq!(reply.value["origin"], json!({"new": true}));
         assert_eq!(reply.value["players"], 2);
     }
