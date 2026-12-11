@@ -232,6 +232,7 @@ impl Editor {
         self.test_slot = None;
         self.status = None;
         self.check.result = None;
+        self.check.groups.clear();
     }
 
     /// Shows the dialog "Open level" with the levels of the installation and the user levels folder.

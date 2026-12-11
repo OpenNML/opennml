@@ -2,13 +2,18 @@
 //! on request (button, F7, menu) and before every test play; a click on a finding selects its object and moves the
 //! camera there, or opens its player slot in the level panel. The list belongs to the state it was made for: after a
 //! change it is marked as outdated until the next check.
+//!
+//! The findings stand in groups ([`Document::group_findings`]): one per kind, open at first, and under it one per
+//! object type, closed at first. What the user opens or closes stays so over later checks while the editor runs
+//! (egui keeps it under the kind, or kind and type, not under the place in the list).
 
-use opennml_document::{Document, Finding, Severity};
+use opennml_document::{Document, Finding, FindingKind, KindGroup, Severity, TypeGroup};
 
 use crate::editor::{Action, Editor};
+use crate::texts::Texts;
 
-/// Text IDs of the panel (99 530-99 549; the texts of the findings themselves follow from 99 550 on, their IDs come
-/// from the document: `FindingKind::text_id`).
+/// Text IDs of the panel (99 530-99 549; the texts of the findings themselves follow from 99 550 on, the names of
+/// their kinds from 99 570 on, their IDs come from the document: `FindingKind::text_id`, `FindingKind::name_id`).
 pub mod ids {
     pub const CHECK: i32 = 99_530;
     /// `%s`: errors, `%s`: warnings.
@@ -30,6 +35,8 @@ pub struct CheckPanel {
     pub shown: bool,
     /// The findings of the last check and the revision of the document they belong to.
     pub result: Option<(u64, Vec<Finding>)>,
+    /// The findings of [`CheckPanel::result`] in groups, made with them (while their objects exist).
+    pub groups: Vec<KindGroup>,
 }
 
 impl CheckPanel {
@@ -55,6 +62,7 @@ impl Editor {
             count(&findings, Severity::Error),
             count(&findings, Severity::Warning)
         );
+        self.check.groups = doc.group_findings(&findings);
         self.check.result = Some((doc.revision(), findings));
         self.check.shown = true;
     }
@@ -113,19 +121,21 @@ pub fn panel(editor: &mut Editor, ui: &mut egui::Ui) -> Vec<Action> {
         .result
         .as_ref()
         .is_some_and(|_| editor.check.current(doc).is_none());
-    let findings: Vec<Finding> = editor
+    let findings = editor
         .check
         .result
         .as_ref()
-        .map(|(_, f)| f.clone())
-        .unwrap_or_default();
+        .map_or(&[][..], |(_, findings)| findings.as_slice());
+    let groups = &editor.check.groups;
     let checked = editor.check.result.is_some();
     let mut check = false;
     let mut close = false;
     let mut chosen = None;
+    // About a third of the window high at first.
+    let height = ui.ctx().content_rect().height() / 3.0;
     egui::Panel::bottom("check")
         .resizable(true)
-        .default_size(170.0)
+        .default_size(height)
         .show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.heading(t.get(ids::CHECK));
@@ -133,8 +143,8 @@ pub fn panel(editor: &mut Editor, ui: &mut egui::Ui) -> Vec<Action> {
                     .add(egui::Button::new(t.get(ids::CHECK_LEVEL)).shortcut_text("F7"))
                     .clicked();
                 if checked {
-                    let errors = count(&findings, Severity::Error);
-                    let warnings = count(&findings, Severity::Warning);
+                    let errors = count(findings, Severity::Error);
+                    let warnings = count(findings, Severity::Warning);
                     if findings.is_empty() {
                         ui.label(t.get(ids::NO_FINDINGS));
                     } else {
@@ -160,36 +170,96 @@ pub fn panel(editor: &mut Editor, ui: &mut egui::Ui) -> Vec<Action> {
             egui::ScrollArea::vertical()
                 .auto_shrink([false, false])
                 .show(ui, |ui| {
-                    for (index, finding) in findings.iter().enumerate() {
-                        ui.horizontal(|ui| {
-                            let (label, color) = match finding.severity {
-                                Severity::Error => (ids::ERROR, ui.visuals().error_fg_color),
-                                Severity::Warning => (ids::WARNING, ui.visuals().warn_fg_color),
-                            };
-                            ui.colored_label(color, t.get(label));
-                            let row = ui.selectable_label(false, finding.message(t.version));
-                            if row.clicked() {
-                                chosen = Some(index);
-                            }
-                        });
+                    for group in groups {
+                        kind_group(ui, t, findings, group, &mut chosen);
                     }
                 });
         });
+    let chosen = chosen.and_then(|index| findings.get(index)).cloned();
     if close {
         editor.check.shown = false;
     }
     if check {
         editor.run_check();
     }
-    match chosen.and_then(|index| findings.get(index)) {
-        Some(finding) => editor.show_finding(finding),
+    match chosen {
+        Some(finding) => editor.show_finding(&finding),
         None => Vec::new(),
+    }
+}
+
+/// The group of one kind: its name and number of findings as the head, open at first; under it the findings
+/// without object type, then one group per object type.
+fn kind_group(
+    ui: &mut egui::Ui,
+    t: Texts,
+    findings: &[Finding],
+    group: &KindGroup,
+    chosen: &mut Option<usize>,
+) {
+    let head = format!("{} ({})", t.get(group.kind.name_id()), group.count());
+    let color = severity_color(ui, group.kind.severity());
+    egui::CollapsingHeader::new(egui::RichText::new(head).color(color))
+        .id_salt(("check_kind", group.kind))
+        .default_open(true)
+        .show(ui, |ui| {
+            rows(ui, t, findings, &group.findings, chosen);
+            for of_type in &group.types {
+                type_group(ui, t, findings, group.kind, of_type, chosen);
+            }
+        });
+}
+
+/// The group of one object type under its kind: type name and number of findings as the head, closed at first.
+fn type_group(
+    ui: &mut egui::Ui,
+    t: Texts,
+    findings: &[Finding],
+    kind: FindingKind,
+    group: &TypeGroup,
+    chosen: &mut Option<usize>,
+) {
+    let head = format!("{} ({})", group.name, group.findings.len());
+    egui::CollapsingHeader::new(head)
+        .id_salt(("check_type", kind, group.guid))
+        .default_open(false)
+        .show(ui, |ui| rows(ui, t, findings, &group.findings, chosen));
+}
+
+/// One row per finding of `indices`: its severity and its full text; a click on the text chooses it.
+fn rows(
+    ui: &mut egui::Ui,
+    t: Texts,
+    findings: &[Finding],
+    indices: &[usize],
+    chosen: &mut Option<usize>,
+) {
+    for &index in indices {
+        let finding = &findings[index];
+        ui.horizontal(|ui| {
+            let label = match finding.severity {
+                Severity::Error => ids::ERROR,
+                Severity::Warning => ids::WARNING,
+            };
+            ui.colored_label(severity_color(ui, finding.severity), t.get(label));
+            let row = ui.selectable_label(false, finding.message(t.version));
+            if row.clicked() {
+                *chosen = Some(index);
+            }
+        });
+    }
+}
+
+fn severity_color(ui: &egui::Ui, severity: Severity) -> egui::Color32 {
+    match severity {
+        Severity::Error => ui.visuals().error_fg_color,
+        Severity::Warning => ui.visuals().warn_fg_color,
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use opennml_document::Origin;
+    use opennml_document::{FindingKind, Origin};
     use opennml_rda::GameVersion;
     use opennml_ui::own_texts;
 
@@ -212,8 +282,8 @@ mod tests {
     }
 
     /// A click on a finding selects its object and moves the camera there; the right bar keeps its width (on kamp0-1
-    /// the first finding is a tree under the water level, whose details show its yields as properties: rows wider
-    /// than the bar in German).
+    /// a tree under the water level, whose details show its yields as properties: rows wider than the bar in
+    /// German).
     #[test]
     fn a_click_on_a_finding_keeps_the_width_of_the_right_bar() {
         let dir = tempfile::tempdir().unwrap();
@@ -228,7 +298,10 @@ mod tests {
         let before = right_bar_width(&ctx, &mut editor, 3);
 
         let findings = editor.check.result.as_ref().unwrap().1.clone();
-        let finding = findings.iter().find(|f| f.object.is_some()).unwrap();
+        let finding = findings
+            .iter()
+            .find(|f| f.kind == FindingKind::ObjectUnderWater)
+            .unwrap();
         let actions = editor.show_finding(finding);
         assert!(matches!(actions[..], [crate::editor::Action::LookAt(_)]));
         assert_eq!(editor.selection.len(), 1);
@@ -239,7 +312,8 @@ mod tests {
     #[test]
     fn every_text_of_the_panel_exists_in_both_languages() {
         for version in [GameVersion::German, GameVersion::English] {
-            for id in ids::CHECK..=ids::OUTDATED {
+            let kinds = FindingKind::ALL.iter().map(|kind| kind.name_id());
+            for id in (ids::CHECK..=ids::OUTDATED).chain(kinds) {
                 assert!(own_texts::text(id, version).is_some(), "{id} {version:?}");
             }
         }

@@ -13,6 +13,7 @@ use opennml_world::level::level_paths;
 
 const RIVER: &str = "data/levels/multiplayer/[2players]-tintebariver.lvl";
 const MISSION: &str = "data/levels/kampagne1/kamp1-1/kamp1-1.lvl";
+const TUTORIAL: &str = "data/levels/tutorial0-1/kamp0-1.lvl";
 
 fn installations() -> Vec<PathBuf> {
     let second = std::env::var_os("NML_GAME_DIR_SECOND")
@@ -177,5 +178,66 @@ fn a_map_slot_without_start_position_blocks_the_test_play_until_it_has_one() {
             .unwrap();
         assert!(errors(&doc.check(&vfs)).is_empty());
         assert!(doc.test_play(&vfs, None).is_ok());
+    }
+}
+
+/// On the first tutorial (unchanged) every building on a steep tile comes before every tree under the water level,
+/// although the trees come first in the file. In the panel: one group per kind, under it one group per object type,
+/// sorted by base module (the buildings) and type name (the trees).
+#[test]
+fn on_the_first_tutorial_the_buildings_on_steep_tiles_come_before_the_trees_under_the_water_level()
+{
+    for dir in installations() {
+        let vfs = Vfs::open_game_dir(&dir).unwrap();
+        let doc = Document::open(&vfs, &Origin::Original(TUTORIAL.into())).unwrap();
+        let findings = doc.check(&vfs);
+        let last_steep = findings
+            .iter()
+            .rposition(|f| f.kind == FindingKind::BuildingOnSteepTile)
+            .unwrap();
+        let first_under = findings
+            .iter()
+            .position(|f| f.kind == FindingKind::ObjectUnderWater)
+            .unwrap();
+        assert!(last_steep < first_under, "{}", dir.display());
+
+        let groups = doc.group_findings(&findings);
+        let outline: Vec<_> = groups
+            .iter()
+            .map(|g| {
+                assert!(g.findings.is_empty(), "{g:?}");
+                let types = g.types.iter().map(|t| (t.name.as_str(), t.findings.len()));
+                (g.kind, g.count(), types.collect::<Vec<_>>())
+            })
+            .collect();
+        match game_version(&vfs).unwrap() {
+            GameVersion::German => assert_eq!(
+                outline,
+                [
+                    (
+                        FindingKind::BuildingOnSteepTile,
+                        22,
+                        vec![("Palisade (Wid)", 19), ("Turm (Spa)", 1), ("Turm (Wid)", 2)]
+                    ),
+                    (
+                        FindingKind::ObjectUnderWater,
+                        65,
+                        vec![
+                            ("Abgestorber_Baum_01", 1),
+                            ("Laubbaum_So_groß_01", 9),
+                            ("Laubbaum_So_groß_02", 3),
+                            ("Laubbaum_So_groß_03", 16),
+                            ("Laubbaum_So_klein_01", 5),
+                            ("Laubbaum_So_klein_02", 18),
+                            ("Laubbaum_So_klein_03", 13),
+                        ]
+                    ),
+                ],
+                "{}",
+                dir.display()
+            ),
+            // Not measured: only the German installation was available.
+            GameVersion::English => {}
+        }
     }
 }

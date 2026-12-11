@@ -12,6 +12,8 @@
 //!   level or on a steep tile, an object under the water level whose type neither stands on the water nor swims, a
 //!   building on a steep tile, an object more than 1000 units above or below the terrain.
 
+mod groups;
+
 use std::collections::BTreeSet;
 use std::fmt;
 
@@ -28,6 +30,8 @@ use crate::command::{ObjectId, START_POSITION_GUID};
 use crate::document::Document;
 use crate::owner::SLOTS;
 use crate::test_play::{TestPlayError, TestPlayKind};
+
+pub use groups::{KindGroup, TypeGroup};
 
 /// Language of the rules loaded for the check. It selects only the language file for the speech lengths of the
 /// scripts; the language selection of the installation takes precedence, and a missing file only leaves the lengths
@@ -46,7 +50,7 @@ pub enum Severity {
 
 /// What a finding is about. Each kind has one text ([`FindingKind::text_id`]); its placeholders are filled from
 /// [`Finding::args`] in order.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FindingKind {
     /// The level loader or the rules reject the file set. Args: the cause.
@@ -70,12 +74,12 @@ pub enum FindingKind {
     DeletedScriptName,
     /// An object belongs to a slot that has no player. Args: object id, type name, slot.
     OwnerWithoutPlayer,
-    /// The terrain under a start position lies below the water level. Args: slot.
+    /// The terrain under a start position lies below the water level. Args: slot, depth (whole units, rounded up).
     StartPositionUnderWater,
     /// A start position lies on a steep tile (the classification of the walkability). Args: slot.
     StartPositionSteep,
     /// The terrain under an object lies below the water level (the game sets the object on it), and its type neither
-    /// stands on the water nor swims. Args: object id, type name.
+    /// stands on the water nor swims. Args: object id, type name, depth (whole units, rounded up).
     ObjectUnderWater,
     /// A building lies on a steep tile. Args: object id, type name.
     BuildingOnSteepTile,
@@ -127,7 +131,30 @@ impl FindingKind {
         }
     }
 
-    /// Every kind, in the order the check lists them.
+    /// ID of the name of the kind (the head of its group in the panel of the check) among the own texts of the
+    /// editor.
+    pub fn name_id(self) -> i32 {
+        match self {
+            Self::LevelRejected => 99_570,
+            Self::MatchRejected => 99_571,
+            Self::NoPlayers => 99_572,
+            Self::DuplicateSlot => 99_573,
+            Self::NoStartPosition => 99_574,
+            Self::MapWithoutStartPositions => 99_575,
+            Self::OutsideMap => 99_576,
+            Self::UnknownType => 99_577,
+            Self::DeletedScriptName => 99_578,
+            Self::OwnerWithoutPlayer => 99_579,
+            Self::StartPositionUnderWater => 99_580,
+            Self::StartPositionSteep => 99_581,
+            Self::BuildingOnSteepTile => 99_582,
+            Self::FarFromTerrain => 99_583,
+            Self::ObjectUnderWater => 99_584,
+        }
+    }
+
+    /// Every kind, in the order the check lists them: the errors first, then the warnings from the level as a whole
+    /// down to single objects, the objects under the water level last (on the original levels by far the most).
     pub const ALL: [Self; 15] = [
         Self::LevelRejected,
         Self::MatchRejected,
@@ -141,10 +168,18 @@ impl FindingKind {
         Self::OwnerWithoutPlayer,
         Self::StartPositionUnderWater,
         Self::StartPositionSteep,
-        Self::ObjectUnderWater,
         Self::BuildingOnSteepTile,
         Self::FarFromTerrain,
+        Self::ObjectUnderWater,
     ];
+
+    /// Position of the kind in [`FindingKind::ALL`].
+    pub fn rank(self) -> usize {
+        Self::ALL
+            .iter()
+            .position(|&kind| kind == self)
+            .expect("every kind is in ALL")
+    }
 }
 
 /// One finding of the check. Serialized as the editor's control channel gives it.
@@ -202,8 +237,8 @@ impl fmt::Display for Finding {
 }
 
 impl Document {
-    /// Checks the working state: errors first, then warnings, each in the order of [`FindingKind::ALL`] and within a
-    /// kind in slot or file order. `vfs` is the VFS the document was opened from; it stays unchanged.
+    /// Checks the working state: the findings in the order of [`FindingKind::ALL`] (errors first), within a kind in
+    /// slot or file order. `vfs` is the VFS the document was opened from; it stays unchanged.
     pub fn check(&self, vfs: &Vfs) -> Vec<Finding> {
         let mut findings = Vec::new();
         findings.extend(self.rejection(vfs));
@@ -211,7 +246,7 @@ impl Document {
         findings.extend(self.object_findings());
         findings.extend(self.terrain_findings());
         findings.extend(self.deleted_script_names());
-        findings.sort_by_key(|f| f.severity != Severity::Error);
+        findings.sort_by_key(|f| f.kind.rank());
         findings
     }
 
@@ -315,9 +350,7 @@ impl Document {
         let mut orphaned = Vec::new();
         for object in self.objects() {
             let id = object.id;
-            let type_name = self
-                .type_name(object.guid)
-                .map_or_else(|| object.guid.to_string(), str::to_string);
+            let type_name = self.type_label(object.guid);
             let [x, _, z] = object.position;
             if x < 0.0 || x >= width || z < 0.0 || z >= depth {
                 outside.push(
@@ -372,16 +405,16 @@ impl Document {
                 let Some(slot) = object.owner else {
                     continue;
                 };
-                let finding = |kind| {
-                    Finding::new(kind, vec![slot.to_string()])
-                        .object(id)
-                        .slot(slot)
+                let finding = |kind, mut args: Vec<String>| {
+                    args.insert(0, slot.to_string());
+                    Finding::new(kind, args).object(id).slot(slot)
                 };
                 if ground < water_level {
-                    start_under_water.push(finding(FindingKind::StartPositionUnderWater));
+                    let depth = depth(water_level, ground);
+                    start_under_water.push(finding(FindingKind::StartPositionUnderWater, depth));
                 }
                 if self.steep_at(x, z) {
-                    start_steep.push(finding(FindingKind::StartPositionSteep));
+                    start_steep.push(finding(FindingKind::StartPositionSteep, Vec::new()));
                 }
                 continue;
             }
@@ -391,18 +424,21 @@ impl Document {
             let Some(class) = self.type_class(object.guid) else {
                 continue;
             };
-            let type_name = self
-                .type_name(object.guid)
-                .map_or_else(|| object.guid.to_string(), str::to_string);
-            let finding =
-                |kind| Finding::new(kind, vec![id.0.to_string(), type_name.clone()]).object(id);
+            let type_name = self.type_label(object.guid);
+            let finding = |kind, more: Vec<String>| {
+                let args = [id.0.to_string(), type_name.clone()]
+                    .into_iter()
+                    .chain(more);
+                Finding::new(kind, args.collect()).object(id)
+            };
             if (y - ground).abs() > FAR_FROM_TERRAIN {
-                far.push(finding(FindingKind::FarFromTerrain));
+                far.push(finding(FindingKind::FarFromTerrain, Vec::new()));
             } else if ground < water_level && !self.belongs_under_water(object.guid, &class) {
-                under_water.push(finding(FindingKind::ObjectUnderWater));
+                let depth = depth(water_level, ground);
+                under_water.push(finding(FindingKind::ObjectUnderWater, depth));
             }
             if class.base == Some(BaseModule::Building) && self.steep_at(x, z) {
-                steep_buildings.push(finding(FindingKind::BuildingOnSteepTile));
+                steep_buildings.push(finding(FindingKind::BuildingOnSteepTile, Vec::new()));
             }
         }
         start_under_water
@@ -412,6 +448,12 @@ impl Document {
             .chain(steep_buildings)
             .chain(far)
             .collect()
+    }
+
+    /// Name of type `guid` in the findings: its name in the project file, else the GUID.
+    fn type_label(&self, guid: u32) -> String {
+        self.type_name(guid)
+            .map_or_else(|| guid.to_string(), str::to_string)
     }
 
     /// May an object of type `guid` (class `class`) stand under the water level? Types standing on the water
@@ -476,6 +518,13 @@ impl fmt::Display for BlockedBy<'_> {
             messages.join(" ")
         )
     }
+}
+
+/// The argument "depth" of a finding under the water level: the water level minus the terrain height, rounded up to
+/// whole units, at least 1 (the terrain lies below the water level).
+fn depth(water_level: f32, ground: f32) -> Vec<String> {
+    let depth = (water_level - ground).ceil().max(1.0);
+    vec![format!("{depth:.0}")]
 }
 
 /// Distance of an object from the terrain beyond which the game does not find the terrain under it and puts it at
