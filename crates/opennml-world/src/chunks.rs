@@ -6,7 +6,11 @@ use std::collections::{BTreeSet, HashMap};
 use image::{GrayImage, Luma, Rgba, RgbaImage};
 use opennml_formats::prj::Project;
 
-use crate::terrain::Terrain;
+use crate::terrain::{GridRect, Terrain};
+
+/// How far the transitions of a ground texture reach into the neighbouring tiles (in tiles): a texel blends the 3 x 3
+/// tiles around it with a falloff of 1.75 tiles.
+pub const BLEND_REACH: usize = 2;
 
 /// A ground texture in the alpha pass with the block-local tiles (`a * C + b`, `a` = x) on
 /// which it is drawn.
@@ -51,6 +55,32 @@ impl Terrain {
     pub fn chunk_origin(&self, chunk: usize) -> (usize, usize) {
         let c = self.chunk_size();
         ((c * chunk) % self.dim_x(), c * ((c * chunk) / self.dim_x()))
+    }
+
+    /// Blocks whose textures (base texture, alpha maps, tile lists) blend a tile of `tiles`, ascending: a block reads
+    /// its tiles and a border of one tile, and the transitions between textures reach [`BLEND_REACH`] tiles.
+    pub fn chunks_with_tiles(&self, tiles: GridRect) -> Vec<usize> {
+        let c = self.chunk_size();
+        let (columns, rows) = (self.dim_x() / c, self.dim_z() / c);
+        let tiles = tiles.grow(BLEND_REACH, self.dim_x() - 1, self.dim_z() - 1);
+        (tiles.z0 / c..=tiles.z1 / c)
+            .flat_map(|row| (tiles.x0 / c..=tiles.x1 / c).map(move |column| row * columns + column))
+            .filter(|&chunk| chunk < columns * rows)
+            .collect()
+    }
+
+    /// Blocks holding a grid point of `points`, ascending. A block holds the `(C + 1)²` grid points from its origin;
+    /// grid points on a block edge belong to both blocks.
+    pub fn chunks_with_points(&self, points: GridRect) -> Vec<usize> {
+        let c = self.chunk_size();
+        let (columns, rows) = (self.dim_x() / c, self.dim_z() / c);
+        let range =
+            |p0: usize, p1: usize, count: usize| p0.saturating_sub(1) / c..=(p1 / c).min(count - 1);
+        range(points.z0, points.z1, rows)
+            .flat_map(|row| {
+                range(points.x0, points.x1, columns).map(move |column| row * columns + column)
+            })
+            .collect()
     }
 }
 
@@ -276,6 +306,51 @@ mod tests {
         assert_eq!((terrain.chunk_size(), terrain.chunk_count()), (16, 4));
         assert_eq!(terrain.chunk_origin(1), (16, 0));
         assert_eq!(terrain.chunk_origin(2), (0, 16));
+    }
+
+    #[test]
+    fn grid_points_on_a_block_edge_belong_to_both_blocks() {
+        let (terrain, _) = test_terrain(32, |_, _| 3);
+        // Blocks 0 (0, 0), 1 (16, 0), 2 (0, 16), 3 (16, 16); each holds 17 x 17 grid points.
+        assert_eq!(
+            terrain.chunks_with_points(GridRect::new(3, 3, 15, 15)),
+            vec![0]
+        );
+        assert_eq!(
+            terrain.chunks_with_points(GridRect::new(16, 3, 16, 3)),
+            vec![0, 1]
+        );
+        assert_eq!(
+            terrain.chunks_with_points(GridRect::new(15, 16, 32, 32)),
+            vec![0, 1, 2, 3]
+        );
+        assert_eq!(
+            terrain.chunks_with_points(GridRect::new(17, 32, 32, 32)),
+            vec![3]
+        );
+    }
+
+    #[test]
+    fn a_changed_tile_rebuilds_the_blocks_its_transitions_reach() {
+        let (terrain, _) = test_terrain(48, |_, _| 3);
+        // Blocks of 16 tiles: 3 x 3, block 4 = tiles 16-31 in both directions.
+        assert_eq!(
+            terrain.chunks_with_tiles(GridRect::new(20, 20, 27, 27)),
+            vec![4]
+        );
+        assert_eq!(
+            terrain.chunks_with_tiles(GridRect::point(17, 20)),
+            vec![3, 4]
+        );
+        assert_eq!(
+            terrain.chunks_with_tiles(GridRect::point(30, 30)),
+            vec![4, 5, 7, 8]
+        );
+        assert_eq!(terrain.chunks_with_tiles(GridRect::point(0, 47)), vec![6]);
+        assert_eq!(
+            terrain.chunks_with_tiles(GridRect::new(0, 0, 47, 47)),
+            (0..9).collect::<Vec<_>>()
+        );
     }
 
     #[test]

@@ -2,6 +2,7 @@
 //! A new kind is one variant of [`Query`] and one arm in [`answer`]; the protocol and the MCP server pass every
 //! kind through unchanged (`docs/viewer-control.md`, section "Editor (`editor_*`)").
 
+use opennml_document::terrain_query::Walkability;
 use opennml_document::{Document, ObjectId, ObjectInfo, Origin, Severity};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -13,7 +14,8 @@ use crate::editor::Editor;
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Query {
     /// The surface: title, open dialog, status line, selection, camera (free camera on, target of the game camera),
-    /// active owner and placing mode.
+    /// active owner and placing mode, editor mode, terrain tool, brush, the brush stroke being dragged and the size
+    /// of the level.
     Editor,
     /// The open level: origin, name, unsaved changes, next undo and redo, counts, files.
     Document,
@@ -57,6 +59,26 @@ pub enum Query {
     /// The check of the working state: counts of errors and warnings, the findings (errors first) with severity,
     /// kind, text ID, arguments, object, slot and the text in the language of the editor. Runs the check anew.
     Check,
+    /// The terrain at the world position `x`, `z`: height, the tile with its ground texture and walkability, the
+    /// nearest grid point with its tint.
+    TerrainAt { x: f32, z: f32 },
+    /// Heights, ground textures and tints of the tiles `rect` `[x0, z0, x1, z1]` (inclusive, at most 4096 tiles):
+    /// textures per tile, heights and tints of the grid points around them.
+    TerrainRaster { rect: [u32; 4] },
+    /// Walkability of the tiles `rect` `[x0, z0, x1, z1]` (inclusive, at most 16384 tiles): one letter per tile in
+    /// rows, the legend and the count per class.
+    Walkability { rect: [u32; 4] },
+    /// Water values (the fields of `set_water`) and steepness limit of the level.
+    Water,
+    /// The ground textures of the project file (for `set_texture_rect` and the texture brush) in the order of the
+    /// palette: by group (`TEX_GROUP_ID`), in a group by name; with `TEX_BITS`.
+    GroundTextures,
+    /// The colors of the project file (for `set_tint_rect` and the tint brush) in the order of the palette (by
+    /// `COLOR_GUID`), with their `COLOR_DIFFUSE` as RGB.
+    TintColors,
+    /// What `editor_new_level` with `random_map` takes on this installation: the names of the map types, landscapes
+    /// and times of day in index order, and the sizes with their highest player count. Needs no open level.
+    RandomMapChoices,
 }
 
 /// An object as the queries give it: the document's view plus the name of its type.
@@ -165,6 +187,71 @@ pub fn answer(editor: &Editor, query: Value) -> Result<Value, String> {
             to_value(properties)?
         }
         Query::Check => check(editor, doc()?)?,
+        Query::TerrainAt { x, z } => {
+            let doc = doc()?;
+            let at = doc.terrain_at(x, z).map_err(|e| e.to_string())?;
+            let mut value = to_value(&at)?;
+            value["texture_name"] = json!(
+                doc.project_textures()
+                    .get(&at.texture)
+                    .map(|t| t.name.as_str())
+            );
+            value
+        }
+        Query::TerrainRaster { rect } => {
+            to_value(doc()?.terrain_raster(rect).map_err(|e| e.to_string())?)?
+        }
+        Query::Walkability { rect } => {
+            let rows = doc()?.walkability(rect).map_err(|e| e.to_string())?;
+            walkability(rect, &rows)
+        }
+        Query::Water => {
+            let doc = doc()?;
+            let mut value = to_value(doc.water_values())?;
+            value["steepness_limit"] = json!(doc.steepness_limit());
+            value
+        }
+        Query::GroundTextures => {
+            let textures = doc()?.project_textures();
+            // The palette first, in its order, then the other textures by name.
+            let mut order = crate::ground_texture::palette(textures);
+            let mut others: Vec<(u32, String)> = textures
+                .values()
+                .filter(|t| !crate::ground_texture::in_palette(t))
+                .map(|t| (t.guid, t.name.clone()))
+                .collect();
+            others.sort_by(|a, b| (&a.1, a.0).cmp(&(&b.1, b.0)));
+            order.extend(others);
+            let rows: Vec<Value> = order
+                .into_iter()
+                .filter_map(|(guid, _)| textures.get(&guid))
+                .map(|t| {
+                    let palette = crate::ground_texture::in_palette(t);
+                    json!({"guid": t.guid, "name": t.name, "group": t.group, "bits": t.bits, "palette": palette})
+                })
+                .collect();
+            json!({"textures": rows})
+        }
+        Query::TintColors => {
+            let rows: Vec<Value> = doc()?
+                .project_colors()
+                .values()
+                .map(|c| json!({"guid": c.guid, "name": c.name, "rgb": c.rgb()}))
+                .collect();
+            json!({"colors": rows})
+        }
+        Query::RandomMapChoices => {
+            let choices = opennml_document::new_level::random_map_choices(&editor.vfs)
+                .map_err(|e| e.to_string())?;
+            let mut value = to_value(choices)?;
+            value["sizes"] = opennml_document::new_level::SIZES
+                .iter()
+                .map(|&size| {
+                    json!({"size": size, "max_players": opennml_document::new_level::max_players(size)})
+                })
+                .collect();
+            value
+        }
     };
     Ok(value)
 }
@@ -191,6 +278,26 @@ fn check(editor: &Editor, doc: &Document) -> Result<Value, String> {
     }))
 }
 
+/// Result of `editor_query` `walkability`: the rows as letters, the legend and the count per class.
+fn walkability(rect: [u32; 4], rows: &[Vec<Walkability>]) -> Value {
+    let legend: serde_json::Map<String, Value> = Walkability::ALL
+        .iter()
+        .map(|w| (w.letter().to_string(), json!(w.name())))
+        .collect();
+    let counts: serde_json::Map<String, Value> = Walkability::ALL
+        .iter()
+        .map(|w| {
+            let n = rows.iter().flatten().filter(|&t| t == w).count();
+            (w.name().to_string(), json!(n))
+        })
+        .collect();
+    let rows: Vec<String> = rows
+        .iter()
+        .map(|row| row.iter().map(|w| w.letter()).collect())
+        .collect();
+    json!({"rect": rect, "legend": legend, "counts": counts, "rows": rows})
+}
+
 /// Error of every query and command that needs an open level.
 pub const NO_LEVEL: &str = "no level open (editor_open first)";
 
@@ -206,6 +313,8 @@ pub fn editor_state(editor: &Editor) -> Value {
         Some("save_as")
     } else if editor.open_dialog.is_some() {
         Some("open")
+    } else if editor.new_level_dialog.is_some() {
+        Some("new_level")
     } else {
         None
     };
@@ -232,6 +341,24 @@ pub fn editor_state(editor: &Editor) -> Value {
                 .map(|e| e.name.as_str()),
             "rotation": p.rotation_deg,
         })),
+        "mode": editor.mode,
+        "tool": editor.terrain_tools.tool,
+        "brush": editor.terrain_tools.brush,
+        "texture": editor.terrain_tools.texture,
+        "tint": editor.terrain_tools.tint,
+        "pipette": editor.terrain_tools.pipette,
+        "stroke": editor.stroke.as_ref().map(|s| json!({
+            "tool": s.tool(),
+            "points": s.points().len(),
+        })),
+        "walkability_overlay": editor.walkability.shown,
+        "level_size": editor.doc.as_ref().map(|doc| {
+            let terrain = doc.terrain();
+            json!({
+                "tiles": [terrain.dim_x(), terrain.dim_z()],
+                "world": [terrain.params.width(), terrain.params.depth()],
+            })
+        }),
     })
 }
 
@@ -240,6 +367,7 @@ pub fn document_summary(editor: &Editor, doc: &Document) -> Value {
     let origin = match doc.origin() {
         Origin::Original(path) => json!({"original": path}),
         Origin::Own(name) => json!({"own": name}),
+        Origin::New => json!({"new": true}),
     };
     let files: Vec<Value> = doc
         .file_set()

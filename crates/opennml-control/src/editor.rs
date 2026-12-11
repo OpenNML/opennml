@@ -1,8 +1,8 @@
 //! Commands of the level editor `opennml-editor` (`editor_*`, `docs/viewer-control.md`, section "Editor
-//! (`editor_*`)"): open a level, query, run a document command, undo, redo, save, close, and the test play of the
-//! working state (`editor_test_*`: start, steps, report, settings, end). Document commands and
-//! queries travel as JSON objects and are read only by the editor, so new document commands and query kinds need no
-//! change of the protocol.
+//! (`editor_*`)"): open a level, query, run a document command, undo, redo, save, close, switch the editor mode and
+//! its overlay, and the test play of the working state (`editor_test_*`: start, steps, report, settings, end).
+//! Document commands and queries travel as JSON objects and are read only by the editor, so new document commands and
+//! query kinds need no change of the protocol.
 
 use serde::{Deserialize, Serialize};
 
@@ -19,6 +19,42 @@ pub enum EditorAnswer {
     Discard,
     /// Close the dialog, nothing else happens.
     Cancel,
+}
+
+/// What the editor works on (`editor_mode`, the switch at the start of its toolbar). Placing belongs to `objects`;
+/// `terrain` shapes the terrain with brushes; `scenario` is shown but locked (it comes later).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum EditorMode {
+    #[default]
+    Objects,
+    Terrain,
+    Scenario,
+}
+
+/// How `editor_new_level` makes a level (its `level`), with the field `kind`. The editor checks the values (sizes,
+/// textures, indexes) against the installation.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum NewLevelSpec {
+    /// An empty level: `size` tiles along each edge (64, 128 or 256), every tile ground texture `base_texture`
+    /// (`TEX_GUID`), every grid point at `height`, the water at `water_level`.
+    Empty {
+        size: u32,
+        base_texture: u32,
+        height: f32,
+        water_level: f32,
+    },
+    /// The map of the game's random map generator: `seed` text, `size` tiles, `terrain` (map type), `landscape` and
+    /// `daytime` as indexes into the lists of `randommaptypes.ini`, `players` player slots.
+    RandomMap {
+        seed: String,
+        size: u32,
+        terrain: usize,
+        landscape: usize,
+        daytime: usize,
+        players: u32,
+    },
 }
 
 /// Most steps one `editor_test_step` runs (1,000 game seconds).
@@ -146,6 +182,164 @@ mod tests {
                 command: json!({"op": "duplicate_objects", "objects": [3, 4], "dx": 48.0, "dz": 48.0}),
             },
         );
+        round_trip(
+            json!({"id": 7, "cmd": "editor_command",
+                   "command": {"op": "set_water", "level": -12.5, "max_alpha": 200, "use_texture": true}}),
+            Command::EditorCommand {
+                command: json!({"op": "set_water", "level": -12.5, "max_alpha": 200, "use_texture": true}),
+            },
+        );
+        round_trip(
+            json!({"id": 7, "cmd": "editor_command",
+                   "command": {"op": "set_steepness_limit", "limit": 0.7}}),
+            Command::EditorCommand {
+                command: json!({"op": "set_steepness_limit", "limit": 0.7}),
+            },
+        );
+        round_trip(
+            json!({"id": 7, "cmd": "editor_command",
+                   "command": {"op": "set_height_rect", "rect": [0, 0, 16, 8], "height": 42.5}}),
+            Command::EditorCommand {
+                command: json!({"op": "set_height_rect", "rect": [0, 0, 16, 8], "height": 42.5}),
+            },
+        );
+        round_trip(
+            json!({"id": 7, "cmd": "editor_command",
+                   "command": {"op": "brush_stroke", "tool": {"kind": "flatten", "height": 120.0},
+                               "brush": {"radius": 3.0, "strength": 0.5, "falloff": 0.5},
+                               "points": [[100.0, 200.0], [356.0, 200.0]]}}),
+            Command::EditorCommand {
+                command: json!({"op": "brush_stroke", "tool": {"kind": "flatten", "height": 120.0},
+                                "brush": {"radius": 3.0, "strength": 0.5, "falloff": 0.5},
+                                "points": [[100.0, 200.0], [356.0, 200.0]]}),
+            },
+        );
+        round_trip(
+            json!({"id": 7, "cmd": "editor_command",
+                   "command": {"op": "set_texture_rect", "rect": [0, 0, 15, 7], "guid": 12}}),
+            Command::EditorCommand {
+                command: json!({"op": "set_texture_rect", "rect": [0, 0, 15, 7], "guid": 12}),
+            },
+        );
+        round_trip(
+            json!({"id": 7, "cmd": "editor_command",
+                   "command": {"op": "brush_stroke", "tool": {"kind": "texture", "guid": 12},
+                               "brush": {"radius": 2.0, "strength": 1.0, "falloff": 0.0},
+                               "points": [[100.0, 200.0]]}}),
+            Command::EditorCommand {
+                command: json!({"op": "brush_stroke", "tool": {"kind": "texture", "guid": 12},
+                                "brush": {"radius": 2.0, "strength": 1.0, "falloff": 0.0},
+                                "points": [[100.0, 200.0]]}),
+            },
+        );
+        round_trip(
+            json!({"id": 7, "cmd": "editor_query", "query": {"kind": "ground_textures"}}),
+            Command::EditorQuery {
+                query: json!({"kind": "ground_textures"}),
+            },
+        );
+        for color in [json!(21), json!(null)] {
+            round_trip(
+                json!({"id": 7, "cmd": "editor_command",
+                       "command": {"op": "set_tint_rect", "rect": [0, 0, 16, 8], "color": color}}),
+                Command::EditorCommand {
+                    command: json!({"op": "set_tint_rect", "rect": [0, 0, 16, 8], "color": color}),
+                },
+            );
+            round_trip(
+                json!({"id": 7, "cmd": "editor_command",
+                       "command": {"op": "brush_stroke", "tool": {"kind": "tint", "color": color},
+                                   "brush": {"radius": 2.0, "strength": 1.0, "falloff": 0.0},
+                                   "points": [[100.0, 200.0]]}}),
+                Command::EditorCommand {
+                    command: json!({"op": "brush_stroke", "tool": {"kind": "tint", "color": color},
+                                    "brush": {"radius": 2.0, "strength": 1.0, "falloff": 0.0},
+                                    "points": [[100.0, 200.0]]}),
+                },
+            );
+        }
+        round_trip(
+            json!({"id": 7, "cmd": "editor_query", "query": {"kind": "tint_colors"}}),
+            Command::EditorQuery {
+                query: json!({"kind": "tint_colors"}),
+            },
+        );
+        for (name, mode) in [
+            ("objects", EditorMode::Objects),
+            ("terrain", EditorMode::Terrain),
+            ("scenario", EditorMode::Scenario),
+        ] {
+            round_trip(
+                json!({"id": 7, "cmd": "editor_mode", "mode": name}),
+                Command::EditorMode { mode },
+            );
+        }
+        round_trip(
+            json!({"id": 7, "cmd": "editor_new_level",
+                   "level": {"kind": "empty", "size": 128, "base_texture": 6, "height": 100.0,
+                             "water_level": -10.0},
+                   "discard": true}),
+            Command::EditorNewLevel {
+                level: NewLevelSpec::Empty {
+                    size: 128,
+                    base_texture: 6,
+                    height: 100.0,
+                    water_level: -10.0,
+                },
+                discard: true,
+            },
+        );
+        round_trip(
+            json!({"id": 7, "cmd": "editor_new_level",
+                   "level": {"kind": "random_map", "seed": "Islands", "size": 128, "terrain": 3,
+                             "landscape": 4, "daytime": 1, "players": 4},
+                   "discard": false}),
+            Command::EditorNewLevel {
+                level: NewLevelSpec::RandomMap {
+                    seed: "Islands".into(),
+                    size: 128,
+                    terrain: 3,
+                    landscape: 4,
+                    daytime: 1,
+                    players: 4,
+                },
+                discard: false,
+            },
+        );
+        // A level without its kind or with a field of the wrong type is no request.
+        for level in [
+            json!({"size": 128}),
+            json!({"kind": "flat", "size": 128}),
+            json!({"kind": "empty", "size": "big", "base_texture": 6, "height": 0.0, "water_level": 0.0}),
+            json!({"kind": "random_map", "seed": "Islands", "size": 128, "terrain": 3, "landscape": 4,
+                   "daytime": 0}),
+        ] {
+            let line = json!({"id": 7, "cmd": "editor_new_level", "level": level});
+            assert!(serde_json::from_value::<Request>(line).is_err(), "{level}");
+        }
+        round_trip(
+            json!({"id": 7, "cmd": "editor_query", "query": {"kind": "random_map_choices"}}),
+            Command::EditorQuery {
+                query: json!({"kind": "random_map_choices"}),
+            },
+        );
+        for walkability in [true, false] {
+            round_trip(
+                json!({"id": 7, "cmd": "editor_overlay", "walkability": walkability}),
+                Command::EditorOverlay { walkability },
+            );
+        }
+        for query in [
+            json!({"kind": "terrain_at", "x": 1000.5, "z": 640.0}),
+            json!({"kind": "terrain_raster", "rect": [0, 0, 63, 63]}),
+            json!({"kind": "walkability", "rect": [10, 20, 30, 40]}),
+            json!({"kind": "water"}),
+        ] {
+            round_trip(
+                json!({"id": 7, "cmd": "editor_query", "query": query.clone()}),
+                Command::EditorQuery { query },
+            );
+        }
         round_trip(json!({"id": 7, "cmd": "editor_undo"}), Command::EditorUndo);
         round_trip(json!({"id": 7, "cmd": "editor_redo"}), Command::EditorRedo);
         round_trip(
@@ -309,6 +503,15 @@ mod tests {
                 command: json!({"op": "delete_objects", "objects": [1]}),
             },
             Command::EditorSave { name: None },
+            Command::EditorNewLevel {
+                level: NewLevelSpec::Empty {
+                    size: 64,
+                    base_texture: 5,
+                    height: 0.0,
+                    water_level: 0.0,
+                },
+                discard: false,
+            },
             Command::EditorUndo,
             Command::EditorClose,
         ];

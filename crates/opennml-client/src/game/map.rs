@@ -46,7 +46,7 @@ use opennml_world::math::{
 };
 use opennml_world::rand::MsvcRand;
 use opennml_world::shadows::{Aabb, TileMask, instance_box, mesh_box, object_in_view};
-use opennml_world::terrain::FogFactors;
+use opennml_world::terrain::{FogFactors, Terrain, TerrainChange};
 use opennml_world::visibility::{Frustum, TerrainQuadtree};
 use opennml_world::weather::{WEATHER_SEED, Weather};
 
@@ -843,6 +843,40 @@ fn effect_moves(
     (owned, carriers)
 }
 
+/// New locations of the own effects after an edit of the level's objects without a simulation (editor), per old
+/// object ([`EffectWorld::remap_objects`]): an object continued by a new one (`sources[new] = Some(old)`, the same
+/// object of the level) keeps its effects if it kept type and model. `None` if the ambient objects (surf, fish,
+/// eagles: effects of the world, not of an object) changed: then all effects start anew.
+fn level_effect_moves(
+    old: &[opennml_world::level::PlacedObject],
+    new: &[opennml_world::level::PlacedObject],
+    sources: &[Option<usize>],
+) -> Option<Vec<Option<usize>>> {
+    use opennml_world::level::ObjectClass;
+    let ambient = |list: &[opennml_world::level::PlacedObject]| -> Vec<(u32, Vec3, Vec3)> {
+        list.iter()
+            .filter(|o| o.class == ObjectClass::Ambient)
+            .map(|o| (o.guid, o.position, o.rotation))
+            .collect()
+    };
+    if ambient(old) != ambient(new) {
+        return None;
+    }
+    let mut owned = vec![None; old.len()];
+    for (to, &source) in sources.iter().enumerate() {
+        let (Some(from), Some(b)) = (source, new.get(to)) else {
+            continue;
+        };
+        if let Some(a) = old.get(from)
+            && a.class != ObjectClass::Ambient
+            && (a.guid, &a.model) == (b.guid, &b.model)
+        {
+            owned[from] = Some(to);
+        }
+    }
+    Some(owned)
+}
+
 /// ID and owner of the game objects of an object list (comparison before the rebuild).
 fn sim_keys(objects: &[opennml_world::level::PlacedObject]) -> Vec<(Option<u32>, Option<i32>)> {
     objects.iter().map(|o| (o.sim_id, o.player)).collect()
@@ -1310,21 +1344,25 @@ impl MapView {
     }
 
     /// Map without a simulation (editor): takes over the objects of `scene`, the same level after an edit of its
-    /// objects. The `.wld`, placed objects and start points of the scene replace the current ones; models, shadows
-    /// and the effects of the objects are built anew. Terrain, light, weather and camera stay.
+    /// objects. The `.wld`, placed objects and start points of the scene replace the current ones; models and shadows
+    /// are built anew. `sources` names for each object of `scene` the current object it continues (the same object
+    /// of the level, `None` for a new one): their effects run on ([`level_effect_moves`]), as in a match; vanished
+    /// objects release theirs, new ones get them as on placement. If an ambient object changed, all effects start
+    /// anew. Terrain, light, weather and camera stay.
     pub fn replace_level_objects(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         vfs: &Vfs,
         scene: LevelScene,
+        sources: &[Option<usize>],
     ) {
         debug_assert!(
             self.sim.is_none(),
             "objects of a match come from its simulation"
         );
         self.scene.world = scene.world;
-        self.scene.objects = scene.objects;
+        let old = std::mem::replace(&mut self.scene.objects, scene.objects);
         self.scene.start_points = scene.start_points;
         self.renderer
             .set_objects(vfs, &self.scene, &mut self.models);
@@ -1339,7 +1377,90 @@ impl MapView {
         self.entry_of = entry_index(&self.renderer);
         self.object_of = sim_index(&self.scene.objects);
         self.sim_starts = vec![None; self.renderer.entries().len()];
-        self.set_particles_quality(vfs, self.particles_quality);
+        match level_effect_moves(&old, &self.scene.objects, sources) {
+            Some(owned) => self.keep_level_effects(vfs, &owned),
+            None => self.set_particles_quality(vfs, self.particles_quality),
+        }
+    }
+
+    /// The effects after an edit of the level's objects (editor): those of the continued objects move to their new
+    /// place in the list (`owned[old]`, [`EffectWorld::remap_objects`]) and keep running, the other objects get
+    /// theirs as on placement ([`populate_object`]). Ambient effects stay.
+    fn keep_level_effects(&mut self, vfs: &Vfs, owned: &[Option<usize>]) {
+        self.effects.remap_objects(owned, owned);
+        self.effect_boxes = std::mem::take(&mut self.effect_boxes)
+            .into_iter()
+            .filter_map(|(o, b)| Some((owned.get(o).copied().flatten()?, b)))
+            .collect();
+        let mut continued = vec![false; self.scene.objects.len()];
+        for &to in owned.iter().flatten() {
+            continued[to] = true;
+        }
+        for (index, _) in continued.iter().enumerate().filter(|(_, c)| !**c) {
+            populate_object(
+                &mut self.effects,
+                &self.scene,
+                index,
+                &self.effect_list,
+                vfs,
+                &mut self.models,
+                self.particles_quality,
+                true,
+            );
+        }
+        self.add_effect_boxes(vfs);
+    }
+
+    /// Map without a simulation (editor): takes the change `change` of the level's terrain over from `source`, the
+    /// same level's terrain after the change (the editor document's, `opennml_document::Document::terrain`), with
+    /// the light of this view ([`Terrain::apply_change`]), then [`MapView::terrain_changed`]. Objects that moved with
+    /// the terrain come with [`MapView::replace_level_objects`] (which also sets their shadows on the new terrain).
+    pub fn apply_terrain_change(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        source: &Terrain,
+        change: &TerrainChange,
+    ) {
+        debug_assert!(self.sim.is_none(), "the terrain of a match does not change");
+        self.scene.terrain.apply_change(source, change);
+        self.terrain_changed(device, queue, change);
+    }
+
+    /// Loads the ground textures `guids` of the level's project that the renderer does not have yet (e.g. water
+    /// textures chosen in the editor, before [`MapView::apply_terrain_change`] or a preview with them).
+    pub fn load_ground_textures(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        vfs: &Vfs,
+        guids: &[u32],
+    ) {
+        self.renderer
+            .load_ground_textures(device, queue, vfs, &self.scene.project, guids);
+    }
+
+    /// After `scene.terrain` changed by `change` (e.g. the editor patched it for a preview with
+    /// [`Terrain::set_heights`]): the quadtree of the terrain is built anew, the renderer rewrites the affected
+    /// blocks and builds the water anew ([`SceneRenderer::update_terrain`]). Camera, light and weather stay; object
+    /// shadows stay until the objects are set again.
+    pub fn terrain_changed(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        change: &TerrainChange,
+    ) {
+        if change.is_empty() {
+            return;
+        }
+        self.quadtree = TerrainQuadtree::new(&self.scene.terrain);
+        self.renderer.update_terrain(
+            device,
+            queue,
+            &self.scene.terrain,
+            &self.scene.project,
+            change,
+        );
     }
 
     /// Sets `ParticlesQuality` and recreates the effects as if the map were reloaded
@@ -2896,6 +3017,18 @@ impl MapView {
             .set_world_decals(device, queue, vfs, &self.scene.terrain, decals);
     }
 
+    /// Tile overlay of the level editor on the terrain of the map: one RGBA color per tile in file order (alpha 0 =
+    /// none), empty = no overlay. Kept until set again and follows terrain changes ([`MapView::terrain_changed`]).
+    pub fn set_tile_overlay(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        colors: &[[u8; 4]],
+    ) {
+        self.renderer
+            .set_tile_overlay(device, queue, &self.scene.terrain, colors);
+    }
+
     /// Number of decals without an object of the last [`MapView::set_world_decals`].
     pub fn world_decal_count(&self) -> usize {
         self.renderer.world_decal_count()
@@ -3608,6 +3741,40 @@ mod tests {
         assert_eq!(owned, [Some(0), None, Some(2), Some(1)]);
         // World effects look for their carrier via the ID: no longer after the change of owner.
         assert_eq!(carriers, [Some(0), None, None, Some(1)]);
+    }
+
+    /// After an edit in the editor (objects without IDs of a simulation) the effects stay with the objects the edit
+    /// continues, also when they move up in the list or move on the map; an object with another model gets new
+    /// ones. A changed ambient object starts all effects anew.
+    #[test]
+    fn effects_stay_with_the_objects_an_edit_continues() {
+        use opennml_world::level::ObjectClass;
+        let object = |guid: u32| {
+            let mut o = placed(None, Some(0));
+            o.guid = guid;
+            o
+        };
+        let mut surf = object(9);
+        surf.class = ObjectClass::Ambient;
+        let old = [object(1), surf.clone(), object(2), object(3), object(4)];
+        let mut moved = object(3);
+        moved.position = Vec3::new(500.0, 0.0, 500.0);
+        let mut remodelled = object(4);
+        remodelled.model = "y.rdo".into();
+        // 1 deleted, 3 moved, 4 with another model, 5 new.
+        let new = [surf.clone(), object(2), moved, remodelled, object(5)];
+        let sources = [Some(1), Some(2), Some(3), Some(4), None];
+        assert_eq!(
+            level_effect_moves(&old, &new, &sources),
+            Some(vec![None, None, Some(1), Some(2), None])
+        );
+        let mut surf_moved = surf;
+        surf_moved.position = Vec3::ONE;
+        let new = [surf_moved, object(2), object(3), object(4)];
+        assert_eq!(
+            level_effect_moves(&old, &new, &[Some(1), Some(2), Some(3), Some(4)]),
+            None
+        );
     }
 
     // QUIRK D-263: kept

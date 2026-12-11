@@ -34,6 +34,7 @@ pub mod ids {
     pub const NO_MATCH: i32 = 99_669;
     pub const ROW_HINT: i32 = 99_670;
     pub const CLEAR_SEARCH: i32 = 99_671;
+    pub const NO_OBJECTS: i32 = 99_672;
 }
 
 /// ID of the search field of the outliner.
@@ -149,6 +150,18 @@ pub struct Outline<'a> {
 }
 
 impl Outline<'_> {
+    /// The message the outliner shows instead of rows (the level has no objects, or the search finds none), `None`
+    /// if it has rows.
+    pub fn empty_message(&self) -> Option<i32> {
+        if !self.lines.is_empty() {
+            None
+        } else if self.objects == 0 {
+            Some(ids::NO_OBJECTS)
+        } else {
+            Some(ids::NO_MATCH)
+        }
+    }
+
     /// The objects of the rows of the group `key`, in order (none without such a group).
     pub fn rows_of_group(&self, key: GroupKey) -> Vec<ObjectId> {
         let rows = self
@@ -356,8 +369,8 @@ pub fn show(editor: &mut Editor, ui: &mut egui::Ui) -> Vec<Action> {
         }
     });
     ui.separator();
-    if outline.lines.is_empty() {
-        ui.weak(t.get(ids::NO_MATCH));
+    if let Some(message) = outline.empty_message() {
+        ui.weak(t.get(message));
         return Vec::new();
     }
     let Some(level) = editor.level.as_ref() else {
@@ -848,17 +861,90 @@ mod tests {
         assert_eq!(total, 2);
     }
 
+    /// An editor with a new empty level of 64 x 64 tiles.
+    fn empty_level(dir: &std::path::Path) -> Option<Editor> {
+        use opennml_document::new_level::{EmptyLevel, NewLevel, project_textures};
+        let mut editor = crate::testkit::editor(dir)?;
+        let textures = project_textures(&editor.vfs).unwrap();
+        let level = NewLevel::Empty(EmptyLevel {
+            size: 64,
+            base_texture: *textures.keys().next().unwrap(),
+            height: 0.0,
+            water_level: -10.0,
+        });
+        editor.new_level(&level).unwrap();
+        Some(editor)
+    }
+
+    /// Height of the outliner's part of the right bar after `passes` passes of the surface of `editor` in `ctx`.
+    fn outliner_height(ctx: &egui::Context, editor: &mut Editor, passes: usize) -> f32 {
+        for _ in 0..passes {
+            crate::testkit::pass(ctx, editor, Vec::new());
+        }
+        egui::PanelState::load(ctx, egui::Id::new("outliner"))
+            .expect("the outliner was shown")
+            .size()
+            .y
+    }
+
+    /// The outliner of an empty level is as high as that of a level with objects, and stays so when objects come:
+    /// their rows show.
+    #[test]
+    fn the_outliner_of_an_empty_level_keeps_its_height_when_objects_come() {
+        let dir = tempfile::tempdir().unwrap();
+        let Some(mut editor) = empty_level(dir.path()) else {
+            return;
+        };
+        let ctx = egui::Context::default();
+        outliner_height(&ctx, &mut editor, 3);
+        for slot in 0..2 {
+            editor.execute(opennml_document::Command::SetStartPosition {
+                slot,
+                x: 1000.0 + 500.0 * slot as f32,
+                z: 1000.0,
+            });
+        }
+        let empty_first = outliner_height(&ctx, &mut editor, 3);
+        // Nothing creeps from pass to pass.
+        assert_eq!(outliner_height(&ctx, &mut editor, 3), empty_first);
+
+        let river_dir = tempfile::tempdir().unwrap();
+        let mut river = river(river_dir.path()).unwrap();
+        let river_ctx = egui::Context::default();
+        assert_eq!(empty_first, outliner_height(&river_ctx, &mut river, 3));
+    }
+
+    /// Without objects the outliner says that the level has none; "no object matches" only answers a search.
+    #[test]
+    fn an_empty_level_has_its_own_message_in_the_outliner() {
+        let dir = tempfile::tempdir().unwrap();
+        let Some(mut editor) = empty_level(dir.path()) else {
+            return;
+        };
+        assert_eq!(
+            editor.outline().unwrap().empty_message(),
+            Some(ids::NO_OBJECTS)
+        );
+        editor.outliner.search = "palm".into();
+        assert_eq!(
+            editor.outline().unwrap().empty_message(),
+            Some(ids::NO_OBJECTS)
+        );
+
+        let river_dir = tempfile::tempdir().unwrap();
+        let mut river = river(river_dir.path()).unwrap();
+        assert_eq!(river.outline().unwrap().empty_message(), None);
+        river.outliner.search = "no such type".into();
+        assert_eq!(
+            river.outline().unwrap().empty_message(),
+            Some(ids::NO_MATCH)
+        );
+    }
+
     /// Every text of the outliner exists in both languages.
     #[test]
     fn every_outliner_text_exists_in_both_languages() {
-        for version in [GameVersion::German, GameVersion::English] {
-            for id in ids::OUTLINER..=ids::CLEAR_SEARCH {
-                assert!(
-                    opennml_ui::own_texts::text(id, version).is_some(),
-                    "{id} {version:?}"
-                );
-            }
-        }
+        crate::texts::assert_texts_exist(ids::OUTLINER..=ids::NO_OBJECTS);
         let english = Texts {
             version: GameVersion::English,
         };

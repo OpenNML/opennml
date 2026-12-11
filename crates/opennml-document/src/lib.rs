@@ -9,21 +9,26 @@
 //! `.ldg` and the level script `.abl`, plus the dialog scripts the level script starts (action 39,
 //! `<folder>/<name>.abl`).
 
+pub mod brush;
 pub mod catalog;
 pub mod check;
 pub mod command;
 mod document;
 pub mod name;
+pub mod new_level;
 pub mod owner;
 pub mod palette;
+pub mod terrain_query;
 mod test_play;
 pub mod user_levels;
 
 pub use catalog::ObjectProperty;
 pub use check::{Finding, FindingKind, Severity};
-pub use command::{Command, CommandError, MoveObject, ObjectId, ObjectInfo, RotateObject};
+pub use command::{
+    Command, CommandError, MoveObject, ObjectId, ObjectInfo, RotateObject, WaterValues,
+};
 pub use command::{LevelDefaults, NATIONS, Resource, Resources, START_POSITION_GUID, Season};
-pub use document::{Document, NamedFile, Origin, PlayerInfo, SaveError};
+pub use document::{Document, NEW_LEVEL_NAME, NamedFile, Origin, PlayerInfo, SaveError};
 pub use owner::NEUTRAL;
 pub use palette::{EntryKind, Palette, PaletteEntry};
 pub use test_play::{TestPlay, TestPlayError, TestPlayKind};

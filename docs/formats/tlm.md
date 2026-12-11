@@ -134,6 +134,13 @@ one weather particle (snow/rain) per tile.
 winding (or swap the indexes `i0, i2, i1` or `front_face`); the diagonal stays the same grid connection. `opennml-render`
 (wgpu) does **not** mirror but renders in the original left-handed system.
 
+## Editing
+
+The level editor of OpenNML writes only the GUIDs of the tiles it paints (`set_texture_rect`, the texture brush);
+every other value keeps its bytes. It paints only textures of the project file. A tile enters the base texture and
+the alpha maps of its block and of every block whose border of one tile it lies in; the editor builds the blocks
+within 2 tiles of a painted tile anew, so the transitions look as in the game at once.
+
 ## Coordinate system and units
 
 As in [hlm.md](hlm.md): tile `(x, z)` begins at `(x * SIZE_X, z * SIZE_Z)`, left-handed, y up. In the top view +x lies

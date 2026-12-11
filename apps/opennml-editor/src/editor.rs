@@ -4,10 +4,13 @@
 
 use std::collections::BTreeSet;
 
+use opennml_control::EditorMode;
 use opennml_document::user_levels::own_levels;
 use opennml_document::{Command, Document, ObjectId, Origin};
+use opennml_formats::wld::TerrainParams;
 use opennml_rda::Vfs;
 use opennml_world::level::level_paths;
+use opennml_world::terrain::TerrainChange;
 
 use crate::check_panel::CheckPanel;
 use crate::level_view::LevelView;
@@ -35,6 +38,14 @@ pub enum Action {
     Reload,
     /// The objects of the document changed (command, undo, redo) or objects were hidden or shown: show them anew.
     ObjectsChanged,
+    /// The terrain of the document changed by a command, undo or redo: take the change over from
+    /// `Document::terrain` into the map view and rebuild what it affects. Comes before the [`Action::ObjectsChanged`]
+    /// of the same change (objects on the terrain moved with it).
+    TerrainChanged(TerrainChange),
+    /// Show a brush stroke being dragged in the map view, or the document's terrain again where a discarded stroke
+    /// changed it ([`crate::terrain`]); the document stays. A command at the release follows with
+    /// [`Action::TerrainChanged`].
+    PreviewStroke(crate::terrain::StrokePreview),
     /// Switch between the game camera and the free camera.
     ToggleFreeCamera,
     /// Move the game camera to look at the ground point `[x, z]` (a finding of the check was chosen).
@@ -43,15 +54,21 @@ pub enum Action {
     StartTestPlay(Option<u8>),
     /// Pause, speed, fog, slot or end of the running test play.
     TestPlay(TestAction),
+    /// Show the map with the water values and the steepness limit of these parameters, a preview while a field of
+    /// the level panel is edited ([`crate::water`]); the document stays. A later [`Action::TerrainChanged`] of the
+    /// command takes the values from the document.
+    PreviewWater(TerrainParams),
     /// End the program.
     Quit,
 }
 
 /// What waits for the answer to the warning about unsaved changes.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub enum Pending {
     Quit,
     Open(Origin),
+    /// Make a new level ([`crate::new_level`]).
+    New(opennml_document::new_level::NewLevel),
 }
 
 /// The dialog "Open level".
@@ -80,6 +97,8 @@ pub struct Editor {
     pub level: Option<LevelView>,
     pub open_dialog: Option<OpenDialog>,
     pub save_as: Option<SaveAsDialog>,
+    /// The dialog "New level".
+    pub new_level_dialog: Option<crate::new_level::NewLevelDialog>,
     /// Warning about unsaved changes, with what follows after it.
     pub unsaved: Option<Pending>,
     /// Last message (saved, error).
@@ -101,8 +120,20 @@ pub struct Editor {
     pub details_panel: crate::details::DetailsPanel,
     /// Panel of the players, start positions and level defaults.
     pub players: PlayersPanel,
+    /// The number field of the water or the steepness limit being edited ([`crate::water`]).
+    pub water_edit: Option<crate::water::WaterEdit>,
     /// Player names as text IDs resolved (`29081 RED`): the texts of the installation.
     game_texts: Option<opennml_ui::assets::Texts>,
+    /// What the editor works on: objects (placing, selecting, moving) or the terrain (brushes).
+    pub mode: EditorMode,
+    /// Tool and brush of the editor mode terrain.
+    pub terrain_tools: crate::terrain::TerrainTools,
+    /// The brush stroke being dragged on the map; `None` otherwise.
+    pub stroke: Option<crate::terrain::Stroke>,
+    /// The overlay "walkability" of the editor mode terrain.
+    pub walkability: crate::walkability::WalkabilityOverlay,
+    /// The palette of the ground textures in the left panel (its preview images).
+    pub texture_palette: crate::ground_texture::TexturePalette,
     /// The placing mode: the type the next click on the map places; `None` while selecting.
     pub placing: Option<crate::placing::Placing>,
     /// The place menu of the toolbar.
@@ -133,6 +164,7 @@ impl Editor {
             level: None,
             open_dialog: None,
             save_as: None,
+            new_level_dialog: None,
             unsaved: None,
             status: None,
             free_camera: false,
@@ -143,7 +175,13 @@ impl Editor {
             outliner: Default::default(),
             details_panel: Default::default(),
             players: PlayersPanel::default(),
+            water_edit: None,
             game_texts,
+            mode: EditorMode::default(),
+            terrain_tools: Default::default(),
+            stroke: None,
+            walkability: Default::default(),
+            texture_palette: Default::default(),
             placing: None,
             place_menu: Default::default(),
             active_owner: opennml_document::owner::NEUTRAL,
@@ -160,16 +198,7 @@ impl Editor {
     pub fn open(&mut self, origin: &Origin) -> Result<(), String> {
         match Document::open(&self.vfs, origin) {
             Ok(doc) => {
-                self.doc = Some(doc);
-                self.prepare_level();
-                self.selection.clear();
-                self.hidden.clear();
-                self.players = PlayersPanel::default();
-                self.placing = None;
-                self.reset_active_owner();
-                self.test_slot = None;
-                self.status = None;
-                self.check.result = None;
+                self.take_document(doc);
                 Ok(())
             }
             Err(error) => {
@@ -178,6 +207,25 @@ impl Editor {
                 Err(cause)
             }
         }
+    }
+
+    /// Makes `doc` the document (opened or new): selection, hidden objects, panels, placing, stroke, test slot,
+    /// status and check start anew.
+    pub(crate) fn take_document(&mut self, doc: Document) {
+        self.doc = Some(doc);
+        self.prepare_level();
+        self.refresh_walkability();
+        self.selection.clear();
+        self.hidden.clear();
+        self.players = PlayersPanel::default();
+        self.water_edit = None;
+        self.placing = None;
+        // The map is built anew.
+        self.stroke = None;
+        self.reset_active_owner();
+        self.test_slot = None;
+        self.status = None;
+        self.check.result = None;
     }
 
     /// Shows the dialog "Open level" with the levels of the installation and the user levels folder.
@@ -218,15 +266,19 @@ impl Editor {
                 Ok(()) => vec![Action::Reload],
                 Err(_) => Vec::new(),
             },
+            Pending::New(level) => match self.new_level(&level) {
+                Ok(()) => vec![Action::Reload],
+                Err(_) => Vec::new(),
+            },
         }
     }
 
-    /// Saves an own level under its name; an original level opens "Save level as".
+    /// Saves an own level under its name; an original or new level opens "Save level as".
     fn save(&mut self, then: Option<Pending>) -> Vec<Action> {
         let Some(doc) = &mut self.doc else {
             return Vec::new();
         };
-        if matches!(doc.origin(), Origin::Original(_)) {
+        if matches!(doc.origin(), Origin::Original(_) | Origin::New) {
             self.show_save_as(then);
             return Vec::new();
         }
@@ -331,16 +383,31 @@ impl Editor {
 
     /// After a change of the document (command, undo, redo): the view of the level is prepared anew, the selection
     /// and the hidden objects keep only objects that still exist (undo brings a deleted object back visible), an
-    /// active owner without player falls to neutral.
+    /// active owner without player falls to neutral. The map view shows the objects anew, and before that takes
+    /// over a change of the terrain ([`Action::TerrainChanged`]). A stroke still being dragged ends without a command.
+    /// Every path that changes the document (surface, control channel) ends here.
     pub fn objects_changed(&mut self) -> Vec<Action> {
+        let mut actions = self.cancel_stroke();
+        let terrain = self
+            .doc
+            .as_mut()
+            .map(Document::take_terrain_change)
+            .unwrap_or_default();
         self.prepare_level();
+        if crate::walkability::classifies_anew(&terrain) {
+            self.refresh_walkability();
+        }
         self.keep_active_owner();
         if let Some(level) = &self.level {
             self.selection.retain(|&id| level.object(id).is_some());
             self.hidden.retain(|&id| level.object(id).is_some());
         }
         self.status = None;
-        vec![Action::ObjectsChanged]
+        if !terrain.is_empty() {
+            actions.push(Action::TerrainChanged(terrain));
+        }
+        actions.push(Action::ObjectsChanged);
+        actions
     }
 
     /// Prepares what the panels show of the document anew ([`LevelView`]); every change of the document calls it.
@@ -428,8 +495,12 @@ impl Editor {
     }
 
     /// A click on the map: on object `hit` (or on none). With `add` (Ctrl/Shift held) the object joins or leaves the
-    /// selection, otherwise it becomes the selection; a click on no object without `add` clears it.
+    /// selection, otherwise it becomes the selection; a click on no object without `add` clears it. In the editor mode
+    /// terrain clicks hit no objects.
     pub fn click(&mut self, hit: Option<ObjectId>, add: bool) {
+        if self.mode == EditorMode::Terrain {
+            return;
+        }
         match (hit, add) {
             (Some(id), true) => {
                 if !self.selection.remove(&id) {
@@ -446,16 +517,27 @@ impl Editor {
 
     /// Is a dialog open (the map takes no input then; opening one ends placing)?
     pub fn dialog_open(&self) -> bool {
-        self.open_dialog.is_some() || self.save_as.is_some() || self.unsaved.is_some()
+        self.open_dialog.is_some()
+            || self.save_as.is_some()
+            || self.unsaved.is_some()
+            || self.new_level_dialog.is_some()
     }
 
     /// Window title ([`window_title`]).
     pub fn title(&self) -> String {
+        let name = self.doc.as_ref().map(|doc| self.level_name(doc));
         window_title(
-            self.doc
-                .as_ref()
-                .map(|doc| (doc.base_name(), doc.is_modified())),
+            name.as_deref()
+                .zip(self.doc.as_ref().map(Document::is_modified)),
         )
+    }
+
+    /// Name of the level as the surface shows it: its base name, "New level" before a new level is saved.
+    pub fn level_name(&self, doc: &Document) -> String {
+        match doc.origin() {
+            Origin::New => self.texts.get(crate::new_level::ids::NEW_LEVEL),
+            _ => doc.base_name().to_string(),
+        }
     }
 
     /// Display name of a player: a leading text ID resolved with the texts of the installation.
@@ -492,6 +574,7 @@ impl Editor {
             self.no_level_hint(ui);
         }
         actions.extend(self.open_dialog_ui(ui.ctx()));
+        actions.extend(self.new_level_dialog_ui(ui.ctx()));
         actions.extend(self.save_as_ui(ui.ctx()));
         actions.extend(self.unsaved_ui(ui.ctx()));
         actions
@@ -500,7 +583,7 @@ impl Editor {
     /// Ctrl+O, Ctrl+S, Ctrl+Shift+S, F2, F5 (test play), F7 (check) (not while a dialog is open).
     fn shortcuts(&mut self, ctx: &egui::Context) -> Vec<Action> {
         use egui::{Key, KeyboardShortcut, Modifiers};
-        if self.open_dialog.is_some() || self.save_as.is_some() || self.unsaved.is_some() {
+        if self.dialog_open() {
             return Vec::new();
         }
         let save_as = KeyboardShortcut::new(Modifiers::COMMAND | Modifiers::SHIFT, Key::S);
@@ -533,13 +616,15 @@ impl Editor {
             self.run_check();
         }
         actions.extend(self.edit_shortcuts(ctx));
+        self.terrain_shortcuts(ctx);
         actions
     }
 
     /// Ctrl+Z, Ctrl+Y and Ctrl+Shift+Z, and while no text field has the focus Ctrl+D (duplicate), Delete, R and
-    /// Shift+R (rotate the selection by [`ROTATE_STEP`], while placing the object to be placed) and Escape (ends
-    /// setting a start position on the map, else placing, else clears the selection). While placing or setting a start
-    /// position Escape ends it also if a text field has the focus (not while a menu is open: Escape closes it).
+    /// Shift+R (rotate the selection by [`ROTATE_STEP`], while placing the object to be placed) and Escape (discards
+    /// a brush stroke being dragged, else ends setting a start position on the map, else placing, else clears the
+    /// selection). While dragging a stroke, placing or setting a start position Escape ends it also if a text field
+    /// has the focus (not while a menu is open: Escape closes it).
     fn edit_shortcuts(&mut self, ctx: &egui::Context) -> Vec<Action> {
         use egui::{Key, KeyboardShortcut, Modifiers};
         if self.doc.is_none() {
@@ -554,7 +639,9 @@ impl Editor {
         if !typing && ctx.input_mut(|i| i.consume_shortcut(&duplicate)) {
             return self.duplicate_selection();
         }
-        let ends_mode = (self.placing.is_some() || self.players.placing_start.is_some())
+        let ends_mode = (self.placing.is_some()
+            || self.players.placing_start.is_some()
+            || self.stroke.is_some())
             && !egui::Popup::is_any_open(ctx);
         let (redo_shift, undo, redo, delete, right, left, escape) = ctx.input_mut(|i| {
             let mut key = |modifiers, key| !typing && i.consume_key(modifiers, key);
@@ -594,8 +681,13 @@ impl Editor {
             Some(degrees) => actions.extend(self.rotate_selection(degrees)),
             None => {}
         }
-        // One Escape ends one thing: setting a start position first, else placing, else the selection.
-        if escape && self.players.placing_start.take().is_none() && self.placing.take().is_none() {
+        // One Escape ends one thing: a stroke first, then setting a start position, else placing, else the selection.
+        if escape && self.stroke.is_some() {
+            actions.extend(self.cancel_stroke());
+        } else if escape
+            && self.players.placing_start.take().is_none()
+            && self.placing.take().is_none()
+        {
             self.selection.clear();
         }
         actions
@@ -607,6 +699,10 @@ impl Editor {
         egui::Panel::top("menu").show(ui, |ui| {
             egui::MenuBar::new().ui(ui, |ui| {
                 ui.menu_button(t.get(texts::FILE), |ui| {
+                    let new_level = t.get(crate::new_level::ids::NEW_LEVEL_MENU);
+                    if ui.button(new_level).clicked() {
+                        self.show_new_level_dialog();
+                    }
                     if ui.button(t.get(texts::OPEN_LEVEL_MENU)).clicked() {
                         self.show_open_dialog();
                     }
@@ -723,8 +819,8 @@ impl Editor {
         actions
     }
 
-    /// The toolbar under the menu: save, undo and redo, "+ Place" and the active owner, test play and check, enabled
-    /// like their menu entries.
+    /// The toolbar under the menu: the switch of the editor mode, save, undo and redo, in the editor mode objects
+    /// "+ Place" and the active owner, test play and check, enabled like their menu entries.
     fn toolbar(&mut self, ui: &mut egui::Ui) -> Vec<Action> {
         let t = self.texts;
         let doc = self.doc.as_ref();
@@ -735,7 +831,8 @@ impl Editor {
         egui::Panel::top("toolbar").show(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.spacing_mut().button_padding = egui::vec2(8.0, 3.0);
-                // The switch between objects, terrain and scenario comes first here later.
+                actions.extend(self.mode_switch(ui));
+                ui.separator();
                 let button = |ui: &mut egui::Ui, enabled: bool, id: i32, hint: String| {
                     ui.add_enabled(enabled, egui::Button::new(t.get(id)))
                         .on_hover_text(hint)
@@ -772,8 +869,10 @@ impl Editor {
                     actions.extend(self.redo());
                 }
                 ui.separator();
-                self.place_tools(ui);
-                ui.separator();
+                if self.mode == EditorMode::Objects {
+                    self.place_tools(ui);
+                    ui.separator();
+                }
                 let start = format!("{} (F5)", t.get(texts::START_TEST_PLAY));
                 if button(ui, has_doc, texts::TEST_PLAY, start) {
                     actions.push(Action::StartTestPlay(self.test_slot));
@@ -804,6 +903,9 @@ impl Editor {
                     .size_range(120.0..=(height - 120.0).max(120.0))
                     .show(ui, |ui| {
                         actions.extend(crate::outliner::show(self, ui));
+                        // The panel keeps the size of its content: without rows (an empty level) it would shrink
+                        // to the message and stay that small when rows come.
+                        ui.set_min_height(ui.max_rect().height());
                     });
                 actions.extend(crate::details::show(self, ui));
             });
@@ -836,11 +938,21 @@ impl Editor {
         };
         let t = self.texts;
         let mut player_command = None;
+        let mut water_input = None;
+        let mut walkability_clicked = false;
+        let water_edit = self.water_edit;
+        let textures: Vec<(u32, String)> = doc
+            .project_textures()
+            .values()
+            .map(|texture| (texture.guid, texture.name.clone()))
+            .collect();
         let placing_start = self.players.placing_start;
         let origin = match doc.origin() {
             Origin::Original(path) => t.fill(texts::ORIGINAL_LEVEL, &[path]),
             Origin::Own(_) => t.get(texts::OWN_LEVEL),
+            Origin::New => t.get(crate::new_level::ids::NOT_SAVED_YET),
         };
+        let level_name = self.level_name(doc);
         egui::Panel::left("level")
             .default_size(300.0)
             .show(ui, |ui| {
@@ -848,7 +960,7 @@ impl Editor {
                     ui.heading(t.get(texts::LEVEL));
                     egui::Grid::new("level_info").num_columns(2).show(ui, |ui| {
                         ui.label(t.get(texts::NAME));
-                        ui.strong(doc.base_name());
+                        ui.strong(&level_name);
                         ui.end_row();
                     });
                     ui.label(origin);
@@ -856,7 +968,32 @@ impl Editor {
                         ui.colored_label(ui.visuals().warn_fg_color, t.get(texts::UNSAVED_STATUS));
                     }
                     ui.separator();
-                    player_command = players::section(ui, t, &level.players, &mut self.players);
+                    // The editor mode terrain shows its tools here instead of the players.
+                    match self.mode {
+                        EditorMode::Terrain => {
+                            crate::terrain::section(
+                                ui,
+                                t,
+                                &mut self.terrain_tools,
+                                &mut self.texture_palette,
+                                &self.vfs,
+                                crate::terrain::Palettes {
+                                    textures: doc.project_textures(),
+                                    colors: doc.project_colors(),
+                                },
+                            );
+                            ui.add_space(4.0);
+                            walkability_clicked =
+                                crate::walkability::section(ui, t, &mut self.walkability.shown);
+                        }
+                        _ => {
+                            player_command =
+                                players::section(ui, t, &level.players, &mut self.players);
+                        }
+                    }
+                    ui.separator();
+                    water_input =
+                        crate::water::section(ui, t, &doc.terrain().params, &textures, water_edit);
                     ui.separator();
                     ui.heading(t.get(texts::FILES));
                     egui::Grid::new("files").striped(true).show(ui, |ui| {
@@ -872,14 +1009,24 @@ impl Editor {
                     }
                 });
             });
+        if walkability_clicked {
+            self.refresh_walkability();
+        }
         // Setting a start position on the map ends placing.
         if self.players.placing_start.is_some() && self.players.placing_start != placing_start {
             self.cancel_placing();
         }
-        match player_command {
+        let mut actions = match player_command {
             Some(command) => self.execute(command),
             None => Vec::new(),
-        }
+        };
+        actions.extend(match water_input {
+            Some(crate::water::WaterInput::Edit(field, value)) => self.edit_water(field, value),
+            Some(crate::water::WaterInput::Finish) => self.finish_water_edit(),
+            Some(crate::water::WaterInput::Execute(command)) => self.execute(command),
+            None => Vec::new(),
+        });
+        actions
     }
 
     fn no_level_hint(&self, ui: &mut egui::Ui) {
@@ -966,14 +1113,18 @@ impl Editor {
         };
         let t = self.texts;
         let check = doc.check_name(&self.vfs, &dialog.name);
-        let original = matches!(doc.origin(), Origin::Original(_));
+        let hint = match doc.origin() {
+            Origin::Original(_) => Some(texts::ORIGINAL_NEEDS_NAME),
+            Origin::New => Some(crate::new_level::ids::NEW_NEEDS_NAME),
+            Origin::Own(_) => None,
+        };
         let mut save = false;
         let mut close = false;
         let response = egui::Modal::new(egui::Id::new("save_as")).show(ctx, |ui| {
             ui.set_width(420.0);
             ui.heading(t.get(texts::SAVE_LEVEL_AS));
-            if original {
-                ui.label(t.get(texts::ORIGINAL_NEEDS_NAME));
+            if let Some(hint) = hint {
+                ui.label(t.get(hint));
             }
             ui.label(t.get(texts::OWN_LEVEL_NAME));
             let edit = ui.text_edit_singleline(&mut dialog.name);

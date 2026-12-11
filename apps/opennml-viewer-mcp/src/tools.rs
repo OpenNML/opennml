@@ -18,7 +18,8 @@ use tokio::sync::Mutex;
 use crate::launch::{Profile, Program};
 use crate::session::Session;
 use crate::tools_editor::{
-    EditorCloseParams, EditorCommandParams, EditorOpenParams, EditorQueryParams, EditorSaveParams,
+    EditorCloseParams, EditorCommandParams, EditorModeParams, EditorNewLevelParams,
+    EditorOpenParams, EditorOverlayParams, EditorQueryParams, EditorSaveParams,
     EditorScreenshotParams, EditorStartParams, EditorTestSetParams, EditorTestStartParams,
     EditorTestStepParams,
 };
@@ -1143,7 +1144,22 @@ impl ViewerServer {
     }
 
     #[tool(
-        description = "Queries the editor: query = {\"kind\": ...} with editor (surface: title, dialog, status, selection, camera_target = point the game camera looks at, active_owner = owner of placed objects 0-7 or 8 neutral, placing = type waiting to be placed or null), document (origin, modified, undo/redo, counts, files), objects (filters ids, guid, area [x0, z0, x1, z1], limit; default limit 200; total = number found), players (with resources and start_position), level_defaults (resources, season), palette (types to place: filters nation, category, name, entry object/start_position/ambient, limit; default limit 200), catalog (guid: properties of a type with kind, range or options and default), properties (id: properties of an object with default and value) or check (the check of the working state: errors and warnings with kind, object or slot and message; errors block the test play). Further kinds pass through to the editor; an unknown kind is an error that lists the kinds the editor knows. Result as JSON."
+        description = "Creates a new level in the editor without a file: level = {\"kind\": \"empty\", \"size\": 64/128/256 tiles, \"base_texture\": TEX_GUID of a ground texture (editor_query ground_textures), \"height\": start height of every grid point, \"water_level\"}: light, fog, shadow and the other terrain values come from a typical original level; no players and objects (editor_query check names what is missing for playing). Or level = {\"kind\": \"random_map\", \"seed\": text of 1-30 characters, \"size\": 64/128/256, \"terrain\", \"landscape\", \"daytime\": indexes into the names of editor_query random_map_choices, \"players\": 2 to 2/4/8 by size}: the map of the game's random map generator with heights, ground textures, objects, one player and start position per slot, light and shadow of the time of day; the same values give the same level. It has no name until editor_save with a name; then it is an own level. Refused while the open level has unsaved changes unless discard is true. Result: the document (origin {\"new\": true}) as JSON."
+    )]
+    async fn editor_new_level(
+        &self,
+        Parameters(p): Parameters<EditorNewLevelParams>,
+    ) -> Result<CallToolResult, McpError> {
+        let command = match crate::tools_editor::new_level_command(&p) {
+            Ok(command) => command,
+            Err(message) => return Ok(failure(message)),
+        };
+        let mut session = self.session.lock().await;
+        Ok(reply(crate::tools_editor::run(&mut session, command).await))
+    }
+
+    #[tool(
+        description = "Queries the editor: query = {\"kind\": ...} with editor (surface: title, dialog, status, selection, camera_target = point the game camera looks at, active_owner = owner of placed objects 0-7 or 8 neutral, placing = type waiting to be placed or null), document (origin, modified, undo/redo, counts, files), objects (filters ids, guid, area [x0, z0, x1, z1], limit; default limit 200; total = number found), players (with resources and start_position), level_defaults (resources, season), palette (types to place: filters nation, category, name, entry object/start_position/ambient, limit; default limit 200), catalog (guid: properties of a type with kind, range or options and default), properties (id: properties of an object with default and value), check (the check of the working state: errors and warnings with kind, object or slot and message; errors block the test play), terrain_at (x, z: height, tile with texture and walkability, nearest grid point with tint), terrain_raster (rect = [x0, z0, x1, z1] tiles inclusive, at most 4096: textures, heights and tints of the grid points around them), walkability (rect of tiles, at most 16384: rows of letters . walkable, ^ steep, ~ shallow water, = deep water, x not buildable, counts), water (the set_water fields and steepness_limit), ground_textures (the ground textures of the project: guid, name, group, bits, palette = shown in the editor's palette), tint_colors (the colors of the project for tints: guid, name, rgb) or random_map_choices (no level needed: names of the map types, landscapes and times of day in index order and the sizes with their highest player count, for editor_new_level random_map). Further kinds pass through to the editor; an unknown kind is an error that lists the kinds the editor knows. Result as JSON."
     )]
     async fn editor_query(
         &self,
@@ -1155,7 +1171,7 @@ impl ViewerServer {
     }
 
     #[tool(
-        description = "Executes a document command in the editor, one step of the history like a change in the surface: command = {\"op\": \"move_objects\", \"objects\": [{\"id\", \"x\", \"z\"}]} (the height follows the terrain), rotate_objects ([{\"id\", \"rotation_y\", \"position\"?}], radians; an object with position [x, z] also moves there, the height follows the terrain), delete_objects ([ids]), duplicate_objects (objects = [ids], dx, dz: copies moved on the ground, without script names, not for start positions), place_object (guid from the palette, x, z, rotation_y, owner 0-7 or 8 neutral), set_start_position (slot, x, z), set_object_property (objects, property = guid of the catalog, value as text), reset_object_property (objects, property), set_owner (objects, owner), add_player (slot, name, nation, kind), remove_player (slot), set_player (slot, name/nation/kind), set_start_resource (slot, resource wood/food/gold, amount), set_level_resource (resource, amount), set_season (summer_day/summer_night/winter_day/winter_night). Further ops pass through to the editor; an unknown op is an error that lists the commands the editor knows. The change shows in the window at once. Result: the document plus changed = the named and the created objects afterwards."
+        description = "Executes a document command in the editor, one step of the history like a change in the surface: command = {\"op\": \"move_objects\", \"objects\": [{\"id\", \"x\", \"z\"}]} (the height follows the terrain), rotate_objects ([{\"id\", \"rotation_y\", \"position\"?}], radians; an object with position [x, z] also moves there, the height follows the terrain), delete_objects ([ids]), duplicate_objects (objects = [ids], dx, dz: copies moved on the ground, without script names, not for start positions), place_object (guid from the palette, x, z, rotation_y, owner 0-7 or 8 neutral), set_start_position (slot, x, z), set_object_property (objects, property = guid of the catalog, value as text), reset_object_property (objects, property), set_owner (objects, owner), add_player (slot, name, nation, kind), remove_player (slot), set_player (slot, name/nation/kind), set_start_resource (slot, resource wood/food/gold, amount), set_level_resource (resource, amount), set_season (summer_day/summer_night/winter_day/winter_night), set_water (any of level = water level, max_depth 1-100000, min_alpha and max_alpha 0-255, use_texture, base_texture and refraction_texture = TEX_GUID of the project, texture_tiling 1-1000; objects standing on the water go along with the water level), set_steepness_limit (limit 0-1: a tile whose mean normal points up by at most this is steep), set_height_rect (rect = [x0, z0, x1, z1] grid points inclusive, 0 to the map size in tiles; height: every grid point of the rect gets it; objects standing on the terrain follow it, ships not below the water level), set_texture_rect (rect = [x0, z0, x1, z1] tiles inclusive, 0 to the map size in tiles - 1; guid = ground texture from editor_query ground_textures: every tile of the rect gets it, transitions as in the game), set_tint_rect (rect = [x0, z0, x1, z1] grid points inclusive, 0 to the map size in tiles; color = guid from editor_query tint_colors or null for no tint: every grid point of the rect gets it, null removes tints), brush_stroke (tool = {\"kind\": \"raise\"/\"lower\"/\"smooth\"}, {\"kind\": \"flatten\", \"height\"}, {\"kind\": \"texture\", \"guid\"} (paints every tile whose center the brush covers) or {\"kind\": \"tint\", \"color\"} (color guid or null: tints every grid point the brush covers), brush = {\"radius\" in tiles up to 32, \"strength\" over 0 to 1, \"falloff\" 0 to 1}, points = [[x, z], ...] in world units: one stroke like a drag with the mouse, stamped every quarter radius along the points; raise/lower move a grid point by up to 64 units per stamp, smooth evens it out with its neighbours, flatten moves them toward height by strength x weight; objects on the terrain follow it). Further ops pass through to the editor; an unknown op is an error that lists the commands the editor knows. The change shows in the window at once. Result: the document plus changed = the named and the created objects afterwards."
     )]
     async fn editor_command(
         &self,
@@ -1234,6 +1250,32 @@ impl ViewerServer {
     }
 
     #[tool(
+        description = "Switches the editor mode like the switch at the start of the editor's toolbar: mode = objects (placing, selecting, moving objects) or terrain (brushes shape the terrain and paint ground textures and tints; clicks in the window hit no objects); scenario is locked (an error). Ends placing and a brush stroke being dragged in the window; the selection stays. Brush strokes and the other document commands work in every mode (editor_command). Result: the state of the surface as editor_query editor (mode, tool, brush, stroke, level_size)."
+    )]
+    async fn editor_mode(
+        &self,
+        Parameters(p): Parameters<EditorModeParams>,
+    ) -> Result<CallToolResult, McpError> {
+        let command = crate::tools_editor::mode_command(&p);
+        let mut session = self.session.lock().await;
+        Ok(reply(crate::tools_editor::run(&mut session, command).await))
+    }
+
+    #[tool(
+        description = "Switches the overlay walkability of the editor mode terrain on or off, like its switch in the editor's left panel: the window colors the tiles half transparent as walkable, steep, shallow water, deep water or not buildable (the simulation's classification of the tiles: highest corner against the water level, steepness limit, texture bits), drawn in the editor mode terrain and kept up to date after every command, undo and redo. The values themselves: editor_query walkability. Result: the state of the surface as editor_query editor (walkability_overlay)."
+    )]
+    async fn editor_overlay(
+        &self,
+        Parameters(p): Parameters<EditorOverlayParams>,
+    ) -> Result<CallToolResult, McpError> {
+        let command = Command::EditorOverlay {
+            walkability: p.walkability,
+        };
+        let mut session = self.session.lock().await;
+        Ok(reply(crate::tools_editor::run(&mut session, command).await))
+    }
+
+    #[tool(
         description = "Starts a test play of the level as it is in the editor, without saving: the match loads the working state through the memory layer like a match from a file and runs embedded in the editor window with the game UI. slot = the player's slot (default: the first human player); the other slots follow their type. A map plays in free play without its level script, a scenario (level script with victory or defeat) like a campaign level with its script. The window runs the match in real time; paused = true starts it paused at step 0, so that editor_test_step gives exactly the steps asked for. Errors of the check of the level (editor_query check) block it: the error names them. Result: the report as editor_test_report."
     )]
     async fn editor_test_start(
@@ -1305,8 +1347,8 @@ impl ServerHandler for ViewerServer {
                 "Controls the opennml-viewer (No Man's Land) through its control channel: viewer_start, \
                  then viewer_time pause and viewer_input with step actions for bit-exact \
                  repeatable checks; viewer_state and viewer_screenshot for reading values. \
-                 The level editor: editor_start (or editor_attach), then editor_open, editor_query, \
-                 editor_command, editor_undo, editor_redo, editor_save, editor_screenshot; test play with \
+                 The level editor: editor_start (or editor_attach), then editor_open or editor_new_level, editor_query, \
+                 editor_command, editor_undo, editor_redo, editor_save, editor_screenshot, editor_mode, editor_overlay; test play with \
                  editor_test_start, editor_test_step, editor_test_report, editor_test_set, editor_test_end. \
                  Description: docs/viewer-control.md.",
             )
@@ -2534,6 +2576,7 @@ mod tests {
             "editor_start",
             "editor_attach",
             "editor_open",
+            "editor_new_level",
             "editor_query",
             "editor_command",
             "editor_undo",
@@ -2541,6 +2584,8 @@ mod tests {
             "editor_save",
             "editor_screenshot",
             "editor_close",
+            "editor_mode",
+            "editor_overlay",
             "editor_test_start",
             "editor_test_step",
             "editor_test_report",
@@ -2565,6 +2610,18 @@ mod tests {
             .unwrap();
         assert_eq!(result.is_error, Some(false));
         server.editor_undo().await.unwrap();
+        let result = server
+            .editor_mode(Parameters(EditorModeParams {
+                mode: crate::tools_editor::ModeParam::Terrain,
+            }))
+            .await
+            .unwrap();
+        assert_eq!(result.is_error, Some(false));
+        let result = server
+            .editor_overlay(Parameters(EditorOverlayParams { walkability: true }))
+            .await
+            .unwrap();
+        assert_eq!(result.is_error, Some(false));
         // Checked before sending: a command without op does not reach the editor.
         let result = server
             .editor_command(Parameters(EditorCommandParams {
@@ -2585,6 +2642,10 @@ mod tests {
                 Command::Hello,
                 Command::EditorCommand { command },
                 Command::EditorUndo,
+                Command::EditorMode {
+                    mode: opennml_control::EditorMode::Terrain
+                },
+                Command::EditorOverlay { walkability: true },
                 Command::Screenshot {
                     overlay: false,
                     max_size: Some(SCREENSHOT_MAX_SIZE),

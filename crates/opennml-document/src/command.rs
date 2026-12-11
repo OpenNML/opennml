@@ -5,6 +5,8 @@
 
 use serde::{Deserialize, Serialize};
 
+use crate::brush::{Brush, BrushTool};
+
 /// Identity of an object of the open document. Objects get the ids `0, 1, ...` in file order when the document is
 /// opened; an id stays with its object through edits, undo and redo, and is never given to another object of the
 /// same document. Reopening a level numbers its objects afresh.
@@ -104,6 +106,70 @@ pub enum Command {
     SetLevelResource { resource: Resource, amount: u32 },
     /// Sets the season and time of day of the level.
     SetSeason { season: Season },
+    /// Sets the given water values of the level (`[TERRAIN] WATER_*`), one or several in one step. Objects that
+    /// stood on the water ([`crate::Document::ground_height`] of a type standing on the water, before the command
+    /// within 0.5 units) go along with the water level, not below the terrain; all other objects stay. Values the
+    /// level has already change nothing ([`CommandError::NothingToChange`]).
+    SetWater(WaterValues),
+    /// Sets the steepness limit of the level (`[TERRAIN] PATH_NORMAL`, 0 to 1): a tile whose mean normal points up
+    /// by at most this much is steep.
+    SetSteepnessLimit { limit: f32 },
+    /// Sets the height of all grid points in `rect` (`[x0, z0, x1, z1]`, inclusive, grid points `0..=DIM_X` x
+    /// `0..=DIM_Z`) to `height`. Objects on the terrain follow it ([`crate::Document::ground_height`] before the
+    /// command within 0.5 units): to the new terrain height, types standing on the water not below the water level;
+    /// all other objects stay. The `.hlm` gets the normals of the game's formula for the changed grid points and the
+    /// grid points around them; every other record keeps its bytes. A rect whose grid points have this height
+    /// already changes nothing ([`CommandError::NothingToChange`]).
+    SetHeightRect { rect: [u32; 4], height: f32 },
+    /// Sets the ground texture of all tiles in `rect` (`[x0, z0, x1, z1]`, inclusive, tiles `0..DIM_X` x `0..DIM_Z`)
+    /// to `guid` (`TEX_GUID` of the project file, else [`CommandError::UnknownTexture`]) in the `.tlm`. A rect whose
+    /// tiles have this texture already changes nothing ([`CommandError::NothingToChange`]).
+    SetTextureRect { rect: [u32; 4], guid: u32 },
+    /// Sets the tint of all grid points in `rect` (`[x0, z0, x1, z1]`, inclusive, grid points `0..=DIM_X` x
+    /// `0..=DIM_Z`) to `color` (`COLOR_GUID` of the project file, else [`CommandError::UnknownColor`]; `None` = no
+    /// tint, `0xFFFFFFFF` in the file) in the `.hlm`; positions and normals keep their bytes. A rect whose grid
+    /// points have this tint already changes nothing ([`CommandError::NothingToChange`]).
+    SetTintRect { rect: [u32; 4], color: Option<u32> },
+    /// A stroke of a brush through `points` (world positions `[x, z]`), stamped at a fixed spacing along them
+    /// ([`crate::brush`]): the result depends on the line, not on how densely its points lie. A height tool changes
+    /// the heights of the grid points it hits; objects on the terrain follow them and the `.hlm` gets its normals as
+    /// with [`Command::SetHeightRect`]. [`BrushTool::Texture`] gives every tile whose center a stamp hits its texture
+    /// (as [`Command::SetTextureRect`]), [`BrushTool::Tint`] every grid point a stamp hits its tint (as
+    /// [`Command::SetTintRect`]). A stroke that hits nothing or changes nothing changes nothing
+    /// ([`CommandError::NothingToChange`]).
+    BrushStroke {
+        tool: BrushTool,
+        brush: Brush,
+        points: Vec<[f32; 2]>,
+    },
+}
+
+/// Water values of a level for [`Command::SetWater`]; `None` keeps a value. Serialized without the `None` fields:
+/// `{"level":-10.0,"max_depth":600}`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+pub struct WaterValues {
+    /// Water level (`WATER_LEVEL`): the one height up to which the level stands under water.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub level: Option<f32>,
+    /// Depth at which the water alpha reaches its maximum (`WATER_MAXDEPTH`, 1-100000).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_depth: Option<i32>,
+    /// Smallest and largest water alpha (`WATER_MINALPHA`, `WATER_MAXALPHA`, 0-255).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub min_alpha: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_alpha: Option<i32>,
+    /// Draw the water with its textures (`WATER_USETEXTURE`); both textures must be in the project file then.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub use_texture: Option<bool>,
+    /// Water textures (`WATER_BASE_TEXTUREGUID`, `WATER_REFRACTION_TEXTUREGUID`): `TEX_GUID` of the project file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_texture: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refraction_texture: Option<u32>,
+    /// Tiles per repetition of the water textures (`WATER_TEXTURETILING`, 1-1000).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub texture_tiling: Option<i32>,
 }
 
 /// Nations of `PLAYER_PLAYER` in the order of the game (`dropdown.ini`, list 0).
@@ -261,6 +327,18 @@ impl Command {
         }
     }
 
+    /// "Add player" with the defaults of the editor: the player named `name` on `slot` gets the nation and type of
+    /// `last`, the last player of the level (the block the new player is copied from), else the first nation and
+    /// type 0 (human).
+    pub fn add_player(slot: i32, name: String, last: Option<&crate::PlayerInfo>) -> Self {
+        Self::AddPlayer {
+            slot,
+            name,
+            nation: last.map_or_else(|| NATIONS[0].to_string(), |p| p.nation.clone()),
+            kind: last.map_or(0, |p| p.kind),
+        }
+    }
+
     /// The objects the command names, in its order.
     pub fn object_ids(&self) -> Vec<ObjectId> {
         match self {
@@ -276,7 +354,13 @@ impl Command {
             | Self::SetPlayer { .. }
             | Self::SetStartResource { .. }
             | Self::SetLevelResource { .. }
-            | Self::SetSeason { .. } => Vec::new(),
+            | Self::SetSeason { .. }
+            | Self::SetWater(_)
+            | Self::SetSteepnessLimit { .. }
+            | Self::SetHeightRect { .. }
+            | Self::SetTextureRect { .. }
+            | Self::SetTintRect { .. }
+            | Self::BrushStroke { .. } => Vec::new(),
             Self::SetObjectProperty { objects, .. }
             | Self::ResetObjectProperty { objects, .. }
             | Self::SetOwner { objects, .. } => objects.clone(),
@@ -369,8 +453,37 @@ pub enum CommandError {
     /// A text the `.lvl` cannot hold (`"`, line break, a character outside cp1252).
     #[error("the level file cannot hold the text \"{0}\"")]
     InvalidText(String),
+    /// A value of `[TERRAIN]` outside what the command takes: field of the command, value, allowed range.
+    #[error("{field} does not take the value {value} (allowed: {allowed})")]
+    InvalidTerrainValue {
+        field: String,
+        value: String,
+        allowed: String,
+    },
+    /// A texture (`TEX_GUID`) that is not in the project file of the level.
+    #[error("texture {0} is not in the project file")]
+    UnknownTexture(u32),
+    /// A tint color (`COLOR_GUID`) that is not in the project file of the level.
+    #[error("color {0} is not in the project file")]
+    UnknownColor(u32),
     #[error("the command changes nothing")]
     NothingToChange,
+    /// A rectangle `[x0, z0, x1, z1]` that is empty or reaches outside the map (`0..=max_x` x `0..=max_z`).
+    #[error("rect {rect:?} is not within 0-{max_x} x 0-{max_z} with x0 <= x1 and z0 <= z1")]
+    InvalidRect {
+        rect: [u32; 4],
+        max_x: u32,
+        max_z: u32,
+    },
+    /// A brush with a value outside its range ([`Brush`]).
+    #[error(
+        "the brush needs a radius of more than 0 and at most {} tiles, a strength of more than 0 and at most 1 and a falloff of 0 to 1",
+        crate::brush::MAX_RADIUS
+    )]
+    InvalidBrush,
+    /// A brush stroke that needs more than `max` stamps (too long for its radius).
+    #[error("the stroke needs more than {max} stamps: shorter, or with a larger brush")]
+    TooManyStamps { max: u32 },
     /// The file does not have the layout the command needs (e.g. no `[RESOURCES]` block).
     #[error("{0}")]
     File(String),

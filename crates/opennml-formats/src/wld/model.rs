@@ -1,7 +1,10 @@
 //! Lossless file model of a `.wld`: every line with its line ending, the `[OBJECT]` blocks as editable units.
 //! [`WldFile::to_bytes`] returns the input byte for byte; edits rewrite only the lines they concern.
 
-use super::{World, WorldObject, parse_object, parse_world};
+use super::{
+    FogParams, ObjectLight, ShadowParams, TerrainParams, World, WorldObject, parse_object,
+    parse_world,
+};
 use crate::FormatError;
 use crate::abl::LineEnd;
 use crate::lines::{Line, Quote, format_value, split_lines, write_lines};
@@ -244,8 +247,14 @@ impl Item {
 /// End of the `[OBJECT]` block starting at `start`, if it is written one statement per line: `[OBJECT]`, `{`, ...,
 /// `}`.
 fn object_end(lines: &[Line], start: usize) -> Option<usize> {
+    block_end(lines, start, "[OBJECT]")
+}
+
+/// End of the block `head` (e.g. `[TERRAIN]`) starting at `start`, if it is written one statement per line: `head`,
+/// `{`, ..., `}`.
+fn block_end(lines: &[Line], start: usize, head: &str) -> Option<usize> {
     let head = matches!(tokens(&lines[start].text).as_slice(),
-        [Token::Word(k)] if k.eq_ignore_ascii_case("[OBJECT]"));
+        [Token::Word(k)] if k.eq_ignore_ascii_case(head));
     if !head || tokens(&lines.get(start + 1)?.text) != [Token::Open] {
         return None;
     }
@@ -359,6 +368,79 @@ impl WldFile {
             objects,
             style,
         }
+    }
+
+    /// A world file without areas, cameras and objects, as for a new level: `WORLDFILE V1.08e`, `[TERRAIN]` with every
+    /// key in the order and grouping of the original files (including the editor's `BUILD_AREA_NORMAL 0.000000`,
+    /// which the game skips), `[LIGHT]`, `[SHADOW]` and `[FOG]` (`FOG_START`/`FOG_END` only if given). CRLF, one tab
+    /// per level, floats `%f`. Objects added later take the style of the original files.
+    pub fn new(
+        terrain: &TerrainParams,
+        light: &ObjectLight,
+        shadow: &ShadowParams,
+        fog: &FogParams,
+    ) -> WldFile {
+        let t = terrain;
+        let floats = |v: [f32; 3]| v.map(float).join(" ");
+        let ints = |v: [i32; 3]| v.map(|i| i.to_string()).join(" ");
+        let mut lines = vec![
+            "WORLDFILE V1.08e".to_string(),
+            String::new(),
+            "[TERRAIN]".into(),
+            "{".into(),
+            format!("\tTERRAIN_DIM_X {}", t.dim_x),
+            format!("\tTERRAIN_DIM_Z {}", t.dim_z),
+            format!("\tTERRAIN_SIZE_X {}", t.size_x as i32),
+            format!("\tTERRAIN_SIZE_Z {}", t.size_z as i32),
+            String::new(),
+            format!("\tLIGHT_POSITION {}", floats(t.light_position)),
+            format!("\tLIGHT_COLOR {}", ints(t.light_color)),
+            format!("\tLIGHT_INTENSITY {}", t.light_intensity),
+            String::new(),
+            format!("\tWATER_LEVEL {}", float(t.water_level)),
+            format!("\tWATER_USETEXTURE {}", u8::from(t.water_use_texture)),
+            format!("\tWATER_BASE_TEXTUREGUID {}", t.water_base_texture),
+            format!(
+                "\tWATER_REFRACTION_TEXTUREGUID {}",
+                t.water_refraction_texture
+            ),
+            format!("\tWATER_TEXTURETILING {}", t.water_texture_tiling),
+            format!("\tWATER_MAXDEPTH {}", t.water_max_depth),
+            format!("\tWATER_MINALPHA {}", t.water_min_alpha),
+            format!("\tWATER_MAXALPHA {}", t.water_max_alpha),
+            String::new(),
+            format!("\tPATH_NORMAL {}", float(t.path_normal)),
+            String::new(),
+            format!("\tBUILD_AREA_NORMAL {}", float(0.0)),
+            String::new(),
+            format!("\tCHUNK_SIZE {}", t.chunk_size),
+            format!("\tTEXTURE_BASE_XSIZE {}", t.texture_base_size[0]),
+            format!("\tTEXTURE_BASE_YSIZE {}", t.texture_base_size[1]),
+            format!("\tTEXTURE_ALPHA_XSIZE {}", t.texture_alpha_size[0]),
+            format!("\tTEXTURE_ALPHA_YSIZE {}", t.texture_alpha_size[1]),
+            format!("\tTEXTURE_TILING {}", t.texture_tiling),
+            "}".into(),
+            "[LIGHT]".into(),
+            "{".into(),
+            format!("\tLIGHT_POSITION {}", floats(light.position)),
+            format!("\tLIGHT_COLOR {}", ints(light.color)),
+            format!("\tLIGHT_INTENSITY {}", light.intensity),
+            "}".into(),
+            "[SHADOW]".into(),
+            "{".into(),
+            format!("\tSHADOW_LIGHT_POSITION {}", floats(shadow.light_position)),
+            format!("\tSHADOW_INTENSITY {}", shadow.intensity),
+            "}".into(),
+            "[FOG]".into(),
+            "{".into(),
+            format!("\tFOG_COLOR {}", ints(fog.color)),
+        ];
+        lines.extend(fog.start.map(|v| format!("\tFOG_START {}", float(v))));
+        lines.extend(fog.end.map(|v| format!("\tFOG_END {}", float(v))));
+        lines.push("}".into());
+        let mut text = lines.join("\r\n");
+        text.push_str("\r\n");
+        WldFile::parse(text.as_bytes())
     }
 
     /// Writes the file; without edits byte-identical to the input of [`WldFile::parse`].
@@ -537,6 +619,83 @@ impl WldFile {
             .position(|&s| s == removed.slot)
             .expect("restored object")
     }
+
+    /// The lines of the `[TERRAIN]` block (for undo of [`WldFile::set_terrain_value`]); `None` if the file has no
+    /// `[TERRAIN]` block written one statement per line at the top level (all shipped files have one).
+    pub fn terrain_block(&self) -> Option<TerrainBlock> {
+        let (slot, start, end) = self.terrain_lines()?;
+        Some(TerrainBlock {
+            lines: self.items[slot].lines()[start..=end].to_vec(),
+        })
+    }
+
+    /// Puts the lines of a `[TERRAIN]` block from [`WldFile::terrain_block`] in place of the current ones (undo) and
+    /// returns these. Panics if the file has no `[TERRAIN]` block.
+    pub fn replace_terrain_block(&mut self, block: TerrainBlock) -> TerrainBlock {
+        let (slot, start, end) = self.terrain_lines().expect("a [TERRAIN] block");
+        let lines = self.items[slot]
+            .lines_mut()
+            .splice(start..=end, block.lines)
+            .collect();
+        TerrainBlock { lines }
+    }
+
+    /// Sets `key` of the `[TERRAIN]` block (e.g. `WATER_LEVEL`, case as in the file) to `value`, one word written as
+    /// given (floats `%f` like the original editor: `-10.000000`). Only that line changes; a missing key is appended
+    /// before the closing brace of the block, indented like its keys. An error if the file has no `[TERRAIN]` block
+    /// ([`WldFile::terrain_block`]) or `value` is no word.
+    pub fn set_terrain_value(&mut self, key: &str, value: &str) -> Result<(), FormatError> {
+        let value = format_value(value, Quote::Word)?;
+        let (slot, start, end) = self
+            .terrain_lines()
+            .ok_or_else(|| FormatError::Invalid("the world file has no [TERRAIN] block".into()))?;
+        let (line_end, unit) = (self.style.end, self.style.unit.clone());
+        let lines = self.items[slot].lines_mut();
+        let block = &lines[start..=end];
+        let depths = depths(block);
+        // Lines 2.. up to the closing brace are the content of the block.
+        let content = 2..block.len() - 1;
+        if let Some(k) = content
+            .clone()
+            .find(|&k| depths[k] == 1 && is_key(&block[k].text, key))
+        {
+            let text = replace_args(&block[k].text, &value);
+            lines[start + k].text = text;
+        } else {
+            let indent = content.rev().find(|&k| depths[k] == 1).map_or_else(
+                || format!("{}{unit}", indent_of(&block[0].text)),
+                |k| indent_of(&block[k].text).to_string(),
+            );
+            lines.insert(
+                end,
+                Line {
+                    text: format!("{indent}{key} {value}"),
+                    end: line_end,
+                },
+            );
+        }
+        Ok(())
+    }
+
+    /// Item and first and last line (inclusive) of the `[TERRAIN]` block.
+    fn terrain_lines(&self) -> Option<(usize, usize, usize)> {
+        // Items begin at the top level: objects are split off there.
+        self.items.iter().enumerate().find_map(|(slot, item)| {
+            let Item::Raw(lines) = item else {
+                return None;
+            };
+            let depths = depths(lines);
+            (0..lines.len())
+                .filter(|&i| depths[i] == 0)
+                .find_map(|i| block_end(lines, i, "[TERRAIN]").map(|end| (slot, i, end)))
+        })
+    }
+}
+
+/// The lines of the `[TERRAIN]` block of a `.wld`, from `[TERRAIN]` to the closing `}` ([`WldFile::terrain_block`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TerrainBlock {
+    lines: Vec<Line>,
 }
 
 fn object_slots(items: &[Item]) -> Vec<usize> {
@@ -971,6 +1130,71 @@ mod tests {
         }
     }
 
+    /// The head of `[2players]-battlebeach.wld` (before its first object), as the original editor wrote it.
+    const BATTLEBEACH_HEAD: &str = "WORLDFILE V1.08e\r\n\r\n[TERRAIN]\r\n{\r\n\
+        \tTERRAIN_DIM_X 64\r\n\tTERRAIN_DIM_Z 64\r\n\tTERRAIN_SIZE_X 128\r\n\tTERRAIN_SIZE_Z 128\r\n\r\n\
+        \tLIGHT_POSITION 800.000000 400.000000 -1300.000000\r\n\tLIGHT_COLOR 255 241 193\r\n\tLIGHT_INTENSITY 20\r\n\r\n\
+        \tWATER_LEVEL 0.000000\r\n\tWATER_USETEXTURE 1\r\n\tWATER_BASE_TEXTUREGUID 34\r\n\
+        \tWATER_REFRACTION_TEXTUREGUID 35\r\n\tWATER_TEXTURETILING 8\r\n\tWATER_MAXDEPTH 500\r\n\
+        \tWATER_MINALPHA 0\r\n\tWATER_MAXALPHA 250\r\n\r\n\tPATH_NORMAL 0.700000\r\n\r\n\
+        \tBUILD_AREA_NORMAL 0.000000\r\n\r\n\tCHUNK_SIZE 16\r\n\tTEXTURE_BASE_XSIZE 8\r\n\tTEXTURE_BASE_YSIZE 8\r\n\
+        \tTEXTURE_ALPHA_XSIZE 32\r\n\tTEXTURE_ALPHA_YSIZE 32\r\n\tTEXTURE_TILING 4\r\n}\r\n\
+        [LIGHT]\r\n{\r\n\tLIGHT_POSITION 800.000000 400.000000 -1300.000000\r\n\tLIGHT_COLOR 255 241 193\r\n\
+        \tLIGHT_INTENSITY 40\r\n}\r\n\
+        [SHADOW]\r\n{\r\n\tSHADOW_LIGHT_POSITION 400.000000 1300.000000 -400.000000\r\n\tSHADOW_INTENSITY 128\r\n}\r\n\
+        [FOG]\r\n{\r\n\tFOG_COLOR 0 0 0\r\n\tFOG_START 2000.000000\r\n\tFOG_END 2500.000000\r\n}\r\n";
+
+    #[test]
+    fn a_new_world_file_has_the_layout_of_the_original_files() {
+        let terrain = TerrainParams {
+            dim_x: 64,
+            dim_z: 64,
+            size_x: 128.0,
+            size_z: 128.0,
+            light_position: [800.0, 400.0, -1300.0],
+            light_color: [255, 241, 193],
+            light_intensity: 20,
+            water_level: 0.0,
+            water_use_texture: true,
+            water_base_texture: 34,
+            water_refraction_texture: 35,
+            water_texture_tiling: 8,
+            water_max_depth: 500,
+            water_min_alpha: 0,
+            water_max_alpha: 250,
+            path_normal: 0.7,
+            chunk_size: 16,
+            texture_base_size: [8, 8],
+            texture_alpha_size: [32, 32],
+            texture_tiling: 4,
+        };
+        let light = ObjectLight {
+            position: [800.0, 400.0, -1300.0],
+            color: [255, 241, 193],
+            intensity: 40,
+        };
+        let shadow = ShadowParams {
+            light_position: [400.0, 1300.0, -400.0],
+            intensity: 128,
+        };
+        let fog = FogParams {
+            color: [0, 0, 0],
+            start: Some(2000.0),
+            end: Some(2500.0),
+        };
+
+        let file = WldFile::new(&terrain, &light, &shadow, &fog);
+
+        assert_eq!(text(&file), BATTLEBEACH_HEAD);
+        let world = file.runtime().unwrap();
+        assert_eq!(world.terrain, terrain);
+        assert_eq!(world.light, Some(light));
+        assert_eq!(world.shadow, Some(shadow));
+        assert_eq!(world.fog, Some(fog));
+        assert!(world.areas.is_empty() && world.cameras.is_empty());
+        assert_eq!(file.object_count(), 0);
+    }
+
     #[test]
     fn runtime_view_equals_the_reader() {
         let file = WldFile::parse(SAMPLE.as_bytes());
@@ -1213,6 +1437,50 @@ mod tests {
         assert!(file.set_object_config(0, 14, "1\"2", None).is_err());
         assert!(file.set_object_config(0, 14, "1", Some("a\r\nb")).is_err());
         assert!(file.set_object_config(0, 14, "\u{4E2D}", None).is_err());
+        assert_eq!(text(&file), SAMPLE);
+    }
+
+    #[test]
+    fn terrain_values_rewrite_their_line_and_missing_keys_are_appended() {
+        let mut file = WldFile::parse(SAMPLE.as_bytes());
+        let before = file.terrain_block().unwrap();
+        file.set_terrain_value("WATER_LEVEL", "25.500000").unwrap();
+        file.set_terrain_value("path_normal", "0.500000").unwrap();
+        let expected = SAMPLE
+            .replace(
+                "\tWATER_LEVEL -10.000000\r\n",
+                "\tWATER_LEVEL 25.500000\r\n",
+            )
+            .replace("\tPATH_NORMAL 0.700000\r\n", "\tPATH_NORMAL 0.500000\r\n");
+        assert_eq!(text(&file), expected);
+        let terrain = file.runtime().unwrap().terrain;
+        assert_eq!((terrain.water_level, terrain.path_normal), (25.5, 0.5));
+
+        // A key the block does not have yet goes before its closing brace, indented like the keys.
+        let mut file = WldFile::parse(b"WORLDFILE V1.08e\r\n[TERRAIN]\r\n{\r\n\tTERRAIN_DIM_X 16\r\n\tTERRAIN_DIM_Z 16\r\n}\r\n[OBJECT]\r\n{\r\n\tOBJ_GUID 1\r\n\tOBJ_POSITION 0 0 0\r\n}\r\n");
+        file.set_terrain_value("WATER_MAXDEPTH", "300").unwrap();
+        assert_eq!(
+            text(&file),
+            "WORLDFILE V1.08e\r\n[TERRAIN]\r\n{\r\n\tTERRAIN_DIM_X 16\r\n\tTERRAIN_DIM_Z 16\r\n\tWATER_MAXDEPTH 300\r\n}\r\n[OBJECT]\r\n{\r\n\tOBJ_GUID 1\r\n\tOBJ_POSITION 0 0 0\r\n}\r\n"
+        );
+        assert_eq!(file.object(0).unwrap().guid, 1);
+
+        // Undo: the block from before puts the bytes back.
+        let mut file = WldFile::parse(SAMPLE.as_bytes());
+        file.set_terrain_value("WATER_LEVEL", "1.000000").unwrap();
+        file.set_terrain_value("WATER_NEW_KEY", "1").unwrap();
+        file.replace_terrain_block(before);
+        assert_eq!(text(&file), SAMPLE);
+    }
+
+    #[test]
+    fn terrain_values_need_a_terrain_block_and_a_word() {
+        let mut file = WldFile::parse(b"WORLDFILE V1.08e\r\n[FOG]\r\n{\r\n}\r\n");
+        assert!(file.terrain_block().is_none());
+        assert!(file.set_terrain_value("WATER_LEVEL", "1.0").is_err());
+        let mut file = WldFile::parse(SAMPLE.as_bytes());
+        assert!(file.set_terrain_value("WATER_LEVEL", "1 2").is_err());
+        assert!(file.set_terrain_value("WATER_LEVEL", "").is_err());
         assert_eq!(text(&file), SAMPLE);
     }
 

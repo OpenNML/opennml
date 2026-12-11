@@ -2536,6 +2536,7 @@ impl App {
                 return Err("Network commands exist only in opennml-game (--host/--join)".into());
             }
             Command::EditorOpen { .. }
+            | Command::EditorNewLevel { .. }
             | Command::EditorQuery { .. }
             | Command::EditorCommand { .. }
             | Command::EditorUndo
@@ -2543,6 +2544,8 @@ impl App {
             | Command::EditorSave { .. }
             | Command::EditorClose
             | Command::EditorDialog { .. }
+            | Command::EditorMode { .. }
+            | Command::EditorOverlay { .. }
             | Command::EditorTestStart { .. }
             | Command::EditorTestStep { .. }
             | Command::EditorTestReport

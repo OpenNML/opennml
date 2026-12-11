@@ -404,14 +404,7 @@ mod tests {
     /// Every text of hiding and the context menu exists in both languages.
     #[test]
     fn every_hiding_text_exists_in_both_languages() {
-        for version in [GameVersion::German, GameVersion::English] {
-            for id in super::ids::HIDE..=super::ids::HIDDEN_COUNT {
-                assert!(
-                    opennml_ui::own_texts::text(id, version).is_some(),
-                    "{id} {version:?}"
-                );
-            }
-        }
+        crate::texts::assert_texts_exist(super::ids::HIDE..=super::ids::HIDDEN_COUNT);
         let german = Texts {
             version: GameVersion::German,
         };

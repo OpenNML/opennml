@@ -9,6 +9,7 @@ mod gpu;
 pub mod markers;
 pub mod marks;
 pub mod objects;
+pub mod overlay;
 pub mod pick;
 pub mod pointer;
 pub mod scene;

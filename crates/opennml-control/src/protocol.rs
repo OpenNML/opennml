@@ -80,7 +80,13 @@ use crate::keys::check_key;
 /// close, dialog answer) and its test play `editor_test_*` (start, steps, report, settings, end).
 /// 53 = editor surface: document command `duplicate_objects`, `rotate_objects` with an optional `position` per
 /// object (turn about a center in one step), and the editor `state` with `active_owner` and `placing`.
-pub const PROTOCOL_VERSION: u32 = 53;
+/// 54 = editor terrain: document commands `set_height_rect`, `brush_stroke`, `set_water` and
+/// `set_steepness_limit`, `set_texture_rect`, `set_tint_rect` and the texture and tint tools of `brush_stroke`;
+/// `editor_mode`, the editor `state` with `mode`, `tool`, `brush`, `stroke`, `level_size`, `texture`, `tint`,
+/// `pipette` and `walkability_overlay`, the editor query kinds `ground_textures`, `tint_colors`, `terrain_at`,
+/// `terrain_raster`, `walkability`, `water` and `random_map_choices`, `editor_overlay`, and `editor_new_level` (an
+/// empty level or a level from a random map).
+pub const PROTOCOL_VERSION: u32 = 54;
 
 /// Error message of the control channel when the viewer no longer accepts commands (event loop
 /// ended); after that it closes the connection.
@@ -813,6 +819,14 @@ pub enum Command {
         #[serde(default)]
         discard: bool,
     },
+    /// Level editor only: make a new level without a file, from `level` ([`crate::NewLevelSpec`]: `empty` or
+    /// `random_map`). It has no name until it is saved with a name. With unsaved changes the editor refuses unless
+    /// `discard` is set.
+    EditorNewLevel {
+        level: crate::NewLevelSpec,
+        #[serde(default)]
+        discard: bool,
+    },
     /// Level editor only: a query of the editor or its document, an object with the field `kind`
     /// (`{"kind": "objects", "ids": [3]}`); read by the editor, the kinds are in `docs/viewer-control.md`.
     EditorQuery {
@@ -840,6 +854,17 @@ pub enum Command {
     /// Level editor only: answer the warning about unsaved changes (`cancel` also closes the other dialogs).
     EditorDialog {
         answer: crate::EditorAnswer,
+    },
+    /// Level editor only: switch the editor mode as the switch of the toolbar does (`objects`, `terrain`; `scenario`
+    /// is locked); ends placing and a running brush stroke. Response: the editor `state`.
+    EditorMode {
+        mode: crate::EditorMode,
+    },
+    /// Level editor only: switch the overlay "walkability" of the editor mode terrain on or off, as its switch in
+    /// the left panel does (it colors the tiles as walkable, steep, shallow water, deep water or not buildable).
+    /// Response: the editor `state`.
+    EditorOverlay {
+        walkability: bool,
     },
     /// Level editor only: start a test play of the working state, without saving; `slot` is the player's slot
     /// (default: the first human player of the level); with `paused` the match waits at step 0 (for
@@ -1196,6 +1221,7 @@ impl Command {
             }
             Self::KiState { .. } | Self::KiCommand { .. } => validate_ki(self),
             Self::EditorOpen { .. }
+            | Self::EditorNewLevel { .. }
             | Self::EditorQuery { .. }
             | Self::EditorCommand { .. }
             | Self::EditorSave { .. }
@@ -2351,7 +2377,7 @@ mod tests {
                 .contains("0, 1, 3 or 7")
         );
         assert_eq!(view(None, Some(0)).validate(), Ok(()), "0 = overlay off");
-        assert_eq!(PROTOCOL_VERSION, 53);
+        assert_eq!(PROTOCOL_VERSION, 54);
     }
 
     #[test]
@@ -3012,8 +3038,11 @@ mod tests {
         // O-331); 44 = lobby, search and run time in the network match; 45 = menu level;
         // 46 = network savegames; 47 = replays; 48 = 3D pointer;
         // 49 = sound driver; 50 = host migration; 51 = game data check; 52 = level editor (`editor_*`);
-        // 53 = editor surface (`duplicate_objects`, `rotate_objects` with `position`, editor state).
-        assert_eq!(PROTOCOL_VERSION, 53);
+        // 53 = editor surface (`duplicate_objects`, `rotate_objects` with `position`, editor state);
+        // 54 = editor terrain (`set_height_rect`, `brush_stroke`, `set_water`,
+        // `set_steepness_limit`, `set_texture_rect`, `set_tint_rect`, `editor_mode`, ground textures, tint colors,
+        // terrain query kinds, `editor_overlay`, `editor_new_level` with `empty` and `random_map`).
+        assert_eq!(PROTOCOL_VERSION, 54);
     }
 
     fn ki_command(action: KiAction) -> Command {

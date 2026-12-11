@@ -3,12 +3,12 @@
 //! losing a start position - block the test play. Checks the first installation and, if set, the second one
 //! (`NML_GAME_DIR_SECOND`).
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 
 use opennml_document::{Command, Document, Finding, FindingKind, Origin, Severity, TestPlayError};
-use opennml_rda::Vfs;
-use opennml_rda::testutil::corpus_game_dir;
+use opennml_rda::testutil::{corpus_game_dir, game_version};
+use opennml_rda::{GameVersion, Vfs};
 use opennml_world::level::level_paths;
 
 const RIVER: &str = "data/levels/multiplayer/[2players]-tintebariver.lvl";
@@ -36,13 +36,16 @@ fn no_original_level_has_errors() {
         let mut unknown_types = BTreeSet::new();
         let mut unknown_objects = 0;
         let mut maps_without_start_positions = Vec::new();
+        // Warnings about the terrain: per kind the number of findings and of levels with one.
+        let mut terrain: BTreeMap<String, (usize, BTreeSet<String>)> = BTreeMap::new();
         for lvl in level_paths(&vfs) {
             let doc = Document::open(&vfs, &Origin::Original(lvl.clone())).unwrap();
             let findings = doc.check(&vfs);
             assert!(errors(&findings).is_empty(), "{lvl}: {findings:#?}");
             // The only warnings: objects of the project types 0 (barrel) and 1 (rock), which have no entry in
-            // `property.ini` - the game leaves them out; and levels that would play as a map (their level script
-            // decides neither victory nor defeat) without any start position.
+            // `property.ini` - the game leaves them out; levels that would play as a map (their level script
+            // decides neither victory nor defeat) without any start position; and terrain that gets objects into
+            // trouble (counted below).
             for finding in &findings {
                 match finding.kind {
                     FindingKind::UnknownType => {
@@ -51,6 +54,15 @@ fn no_original_level_has_errors() {
                     }
                     FindingKind::MapWithoutStartPositions => {
                         maps_without_start_positions.push(lvl.clone());
+                    }
+                    FindingKind::ObjectUnderWater
+                    | FindingKind::BuildingOnSteepTile
+                    | FindingKind::FarFromTerrain
+                    | FindingKind::StartPositionUnderWater
+                    | FindingKind::StartPositionSteep => {
+                        let entry = terrain.entry(format!("{:?}", finding.kind)).or_default();
+                        entry.0 += 1;
+                        entry.1.insert(lvl.clone());
                     }
                     _ => panic!("{lvl}: {finding:?}"),
                 }
@@ -81,6 +93,32 @@ fn no_original_level_has_errors() {
             "{}: 20 barrels, 47 rocks",
             dir.display()
         );
+        let terrain: BTreeMap<&str, (usize, usize)> = terrain
+            .iter()
+            .map(|(kind, (count, levels))| (kind.as_str(), (*count, levels.len())))
+            .collect();
+        eprintln!(
+            "{}: terrain warnings (findings, levels): {terrain:?}",
+            dir.display()
+        );
+        match game_version(&vfs).unwrap() {
+            // No start position under the water level or on a steep tile, no object more than 1000 units away
+            // from the terrain. Under the water level: 413 trees (mostly on shores, less than 56.25 deep), 9 units
+            // and animals (cannons, an infantryman, pumas, horses) and 5 buildings (the canoe places of the Pri,
+            // whose project type lacks `OBJ_ONWATER` unlike the Wid's, the landing stages of the menu levels, a
+            // palisade). Buildings on steep tiles: 22 walls and towers of the first tutorial, 6 in four missions.
+            GameVersion::German => assert_eq!(
+                terrain,
+                BTreeMap::from([
+                    ("BuildingOnSteepTile", (28, 5)),
+                    ("ObjectUnderWater", (427, 24))
+                ]),
+                "{}",
+                dir.display()
+            ),
+            // Not measured: only the German installation was available.
+            GameVersion::English => {}
+        }
     }
 }
 

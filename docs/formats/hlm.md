@@ -36,7 +36,7 @@ record `i` belongs to the grid point `x = i mod (DIM_X + 1)`, `z = i div (DIM_X 
 | Offset | Type | Name | Meaning |
 |---|---|---|---|
 | `0x00` | `f32[3]` | `position` | `(x, y, z)` in world units; `x = SIZE_X * column`, `z = SIZE_Z * row` (exact in all 910,807 points), `y` = height |
-| `0x0C` | `f32[3]` | `normal` | Grid point normal (pointing up, not normalized); in the shipped data exactly equal to the game's formula, but the game recomputes it anyway (see below) |
+| `0x0C` | `f32[3]` | `normal` | Grid point normal (pointing up, not normalized); in the shipped data equal to the game's formula (to within 2e-7), but the game recomputes it anyway (see below) |
 | `0x18` | `u32` | `unknown_18` | 0 in the shipped data (4 exceptions with garbage values); read by the game, no use found |
 | `0x1C` | `u32` | `unknown_1c` | like `unknown_18` (4 exceptions) |
 | `0x20` | `u32` | `color_guid` | `COLOR_GUID` from the project file ([prj.md](prj.md)) or `0xFFFFFFFF` = no color (white) |
@@ -81,8 +81,14 @@ heights).
   <= `PATH_NORMAL` (steep tile).
 - Check: levels with the editor default light (`kamp2-10` in `kamp1-6`, `oxdebug`: `LIGHT_POSITION 0 1 0`,
   `LIGHT_INTENSITY 100`) give the neutral factor `f = 1` with `n = (0,1,0)`.
-- The normals stored in the file are **exactly** these grid point normals (all 910,807 points equal to within 1e-4,
-  checked by script); the editor therefore uses the same formula.
+- The normals stored in the file are these grid point normals (all 910,807 points equal to within 2e-7; 740,066 of
+  them bit-identical to the `f32` computation of `opennml_world::terrain`, the others differ in the last bits); the
+  editor therefore uses the same formula. The level editor of OpenNML writes the normal of a grid point only when its
+  height or the height of a neighbour that shares a triangle with it changes; all other records keep their bytes.
+- Tints: the level editor of OpenNML writes `color_guid` only for the grid points it tints (`set_tint_rect`, the tint
+  brush), with a `COLOR_GUID` of the project file or `0xFFFFFFFF` to remove the tint; position, normal and the
+  unknown fields of these records keep their bytes. A tint changes only the `lit_color` of its grid point, so the
+  editor recomputes that and nothing else. 16 of the 55 shipped levels use tints.
 
 ## Coordinate system and units
 
@@ -102,7 +108,7 @@ heights).
 
 | Area | Size | Reason |
 |---|---|---|
-| `normal` (`0x0C`) | 12 per point | read, but recomputed with the same value before any use in the lighting; in the shipped data equal to the game's grid point normal to within 1e-4 at all 910,807 points |
+| `normal` (`0x0C`) | 12 per point | read, but recomputed with the same value before any use in the lighting; in the shipped data equal to the game's grid point normal to within 2e-7 at all 910,807 points |
 | `unknown_18`, `unknown_1c` | 8 per point | read, no read access found in the terrain code (building the render chunks copies only position and the lit color); values 0 in the shipped data except for 4 points each |
 
 ## Validation

@@ -9,8 +9,10 @@ mod details;
 mod editor;
 mod frame;
 mod gizmo;
+mod ground_texture;
 mod hiding;
 mod level_view;
+mod new_level;
 mod outliner;
 mod outliner_menu;
 mod performance;
@@ -19,12 +21,16 @@ mod players;
 mod preview;
 mod query;
 mod script;
+mod terrain;
 mod test_panel;
 mod test_play;
 #[cfg(test)]
 mod testkit;
 mod texts;
+mod tint;
 mod view;
+mod walkability;
+mod water;
 
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
@@ -113,6 +119,8 @@ enum Language {
 enum ShotDialog {
     /// "Open level"
     Open,
+    /// "New level"
+    NewLevel,
     /// "Save level as"
     SaveAs,
     /// The warning about unsaved changes when closing
@@ -145,11 +153,12 @@ fn screenshot(
     let (device, queue, _) = headless_device(backend)?;
     let format = CAPTURE_FORMAT;
     let mut pane = match &editor.doc {
-        Some(_) => Some(MapPane::build(
+        Some(doc) => Some(MapPane::build(
             &device,
             &queue,
             format,
             &editor.vfs,
+            doc,
             editor.map_scene()?,
             &view_options(size.0),
         )?),
@@ -157,6 +166,7 @@ fn screenshot(
     };
     match dialog {
         Some(ShotDialog::Open) => editor.show_open_dialog(),
+        Some(ShotDialog::NewLevel) => editor.show_new_level_dialog(),
         Some(ShotDialog::SaveAs) => editor.show_save_as(None),
         Some(ShotDialog::Unsaved) => editor.unsaved = Some(Pending::Quit),
         None => {}

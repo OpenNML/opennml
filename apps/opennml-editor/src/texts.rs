@@ -148,6 +148,20 @@ pub const TEST_SCENARIO: i32 = 99_491;
 pub const TEST_NOT_STARTED: i32 = 99_492;
 pub const TEST_HINT: i32 = 99_493;
 pub const FIRST_HUMAN: i32 = 99_494;
+// Terrain: 99 840-99 869 here and in `crate::terrain::ids` (from 99 853), water 99 870-99 889 (`crate::water::ids`),
+// ground textures 99 900-99 929, the overlay walkability 99 930-99 959, tints 99 960-99 979 (their modules).
+// Commands on the terrain: 99 840-99 849.
+pub const SET_HEIGHT_RECT_COMMAND: i32 = 99_840;
+/// `%s`: the rectangle, the largest x and z.
+pub const INVALID_RECT: i32 = 99_841;
+/// `%s`: the texture GUID (water textures, texture brush and rectangle).
+pub const UNKNOWN_TEXTURE: i32 = 99_842;
+// Brush strokes: 99 850-99 852.
+pub const BRUSH_STROKE_COMMAND: i32 = 99_850;
+/// `%s`: the largest radius.
+pub const INVALID_BRUSH: i32 = 99_851;
+/// `%s`: the most stamps of a stroke.
+pub const TOO_MANY_STAMPS: i32 = 99_852;
 
 /// The texts of one language.
 #[derive(Debug, Clone, Copy)]
@@ -183,6 +197,7 @@ impl Texts {
     pub fn save_error(&self, error: &SaveError) -> String {
         let cause = match error {
             SaveError::NameRequired => self.get(ORIGINAL_NEEDS_NAME),
+            SaveError::NewLevelNeedsName => self.get(crate::new_level::ids::NEW_NEEDS_NAME),
             SaveError::Name(error) => self.name_error(error),
             SaveError::NoUserFolder => self.get(NO_USER_FOLDER),
             SaveError::Io { .. } => error.to_string(),
@@ -208,6 +223,12 @@ impl Texts {
             Command::SetStartResource { .. } => SET_START_RESOURCE_COMMAND,
             Command::SetLevelResource { .. } => SET_LEVEL_RESOURCE_COMMAND,
             Command::SetSeason { .. } => SET_SEASON_COMMAND,
+            Command::SetHeightRect { .. } => SET_HEIGHT_RECT_COMMAND,
+            Command::SetTextureRect { .. } => crate::ground_texture::ids::SET_TEXTURE_RECT_COMMAND,
+            Command::SetTintRect { .. } => crate::tint::ids::SET_TINT_RECT_COMMAND,
+            Command::BrushStroke { .. } => BRUSH_STROKE_COMMAND,
+            Command::SetWater(_) => crate::water::ids::SET_WATER_COMMAND,
+            Command::SetSteepnessLimit { .. } => crate::water::ids::SET_STEEPNESS_LIMIT_COMMAND,
         })
     }
 
@@ -281,6 +302,27 @@ impl Texts {
                 &[&object.to_string(), &property.to_string()],
             ),
             CommandError::UnknownKind(kind) => self.fill(ids::UNKNOWN_KIND, &[&kind.to_string()]),
+            CommandError::InvalidRect { rect, max_x, max_z } => self.fill(
+                INVALID_RECT,
+                &[&format!("{rect:?}"), &max_x.to_string(), &max_z.to_string()],
+            ),
+            CommandError::InvalidBrush => self.fill(
+                INVALID_BRUSH,
+                &[&opennml_document::brush::MAX_RADIUS.to_string()],
+            ),
+            CommandError::TooManyStamps { max } => self.fill(TOO_MANY_STAMPS, &[&max.to_string()]),
+            CommandError::InvalidTerrainValue {
+                field,
+                value,
+                allowed,
+            } => self.fill(
+                crate::water::ids::INVALID_TERRAIN_VALUE,
+                &[field, value, allowed],
+            ),
+            CommandError::UnknownTexture(guid) => self.fill(UNKNOWN_TEXTURE, &[&guid.to_string()]),
+            CommandError::UnknownColor(guid) => {
+                self.fill(crate::tint::ids::UNKNOWN_COLOR, &[&guid.to_string()])
+            }
             // A file without the layout a command needs: the cause names the file and the block.
             CommandError::File(cause) => cause.clone(),
         }
@@ -297,6 +339,16 @@ impl Texts {
     }
 }
 
+/// Asserts that every text of `ids` exists in both languages (the test of each module's texts).
+#[cfg(test)]
+pub(crate) fn assert_texts_exist(ids: impl IntoIterator<Item = i32>) {
+    for id in ids {
+        for version in [GameVersion::German, GameVersion::English] {
+            assert!(own_texts::text(id, version).is_some(), "{id} {version:?}");
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -304,20 +356,19 @@ mod tests {
     /// Every ID of the editor has a text in both languages, the placeholders as documented here.
     #[test]
     fn every_editor_text_exists_in_both_languages() {
-        for version in [GameVersion::German, GameVersion::English] {
-            let players = (NONE..=SET_SEASON_COMMAND).chain(NO_FREE_SLOT..=PLAYERS_HINT);
-            // 99 212 is free (no text).
-            for id in (FILE..=PLAYERS)
+        let players = (NONE..=SET_SEASON_COMMAND).chain(NO_FREE_SLOT..=PLAYERS_HINT);
+        // 99 212 is free (no text).
+        assert_texts_exist(
+            (FILE..=PLAYERS)
                 .chain(NATION..=DELETE_OBJECTS)
                 .chain(DUPLICATE..=DUPLICATE_OBJECTS)
                 .chain(NO_NATION..=SET_START_POSITION)
                 .chain([NO_PREVIEW])
                 .chain(players)
                 .chain(TEST_PLAY..=FIRST_HUMAN)
-            {
-                assert!(own_texts::text(id, version).is_some(), "{id} {version:?}");
-            }
-        }
+                .chain(SET_HEIGHT_RECT_COMMAND..=UNKNOWN_TEXTURE)
+                .chain(BRUSH_STROKE_COMMAND..=TOO_MANY_STAMPS),
+        );
         let texts = Texts {
             version: GameVersion::English,
         };
@@ -335,6 +386,11 @@ mod tests {
         assert_eq!(
             german.save_error(&SaveError::NameRequired),
             "Das Level konnte nicht gespeichert werden: Ein Originallevel wird als eigenes Level unter neuem Namen \
+             gespeichert."
+        );
+        assert_eq!(
+            german.save_error(&SaveError::NewLevelNeedsName),
+            "Das Level konnte nicht gespeichert werden: Ein neues Level wird unter einem Namen als eigenes Level \
              gespeichert."
         );
     }

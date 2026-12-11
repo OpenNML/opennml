@@ -1,14 +1,19 @@
 //! Map view of the open document: the scene of the document in the map view of the game, the game camera (keys and
 //! mouse wheel like the viewer) and the free camera (F2: WASD, Q/E, look with the right mouse button held). The
 //! mouse selects objects and drags the selection; the selection is drawn as rings on the map, with the gizmo
-//! ([`opennml_view::gizmo`]) at its center to move it along an axis or freely and to turn it about its center.
+//! ([`opennml_view::gizmo`]) at its center to move it along an axis or freely and to turn it about its center. In the
+//! editor mode terrain the mouse drags brush strokes instead ([`crate::terrain`]); the brush shows as a circle on
+//! the terrain, the overlay walkability ([`crate::walkability`]) colors the tiles.
 
 use std::collections::BTreeMap;
 
 use anyhow::Result;
 use glam::{Affine3A, Vec2, Vec3};
 use opennml_client::game::options::{AspectSetting, Controls, ViewOptions, WeatherSetting};
+use opennml_control::EditorMode;
+use opennml_document::terrain_query::WalkabilityMap;
 use opennml_document::{Command, Document, ObjectId};
+use opennml_formats::wld::TerrainParams;
 use opennml_rda::Vfs;
 use opennml_render::scene::ViewParams;
 use opennml_view::camera::{
@@ -18,9 +23,11 @@ use opennml_view::camera::{
 use opennml_view::gizmo::{Gizmo, GizmoDrag, GizmoEdit, Handle, plane_point, project};
 use opennml_view::map::{MapLoad, MapView};
 use opennml_world::level::LevelScene;
+use opennml_world::terrain::{Terrain, TerrainChange};
 
 use crate::editor::{Action, Editor};
 use crate::players::slot_color;
+use crate::terrain::StrokePreview;
 use crate::test_play::TestSession;
 
 /// Pointer travel (points) from which a press on an object drags it.
@@ -28,6 +35,17 @@ const DRAG_THRESHOLD: f32 = 4.0;
 /// Radius of the selection ring on the ground (world units, a quarter tile).
 const RING_RADIUS: f32 = 32.0;
 const RING_SEGMENTS: usize = 24;
+/// Segments of the brush circle.
+const BRUSH_SEGMENTS: usize = 48;
+
+/// The document's object of each object of `scene` (a scene of `doc`).
+fn object_ids(doc: &Document, scene: &LevelScene) -> Vec<Option<ObjectId>> {
+    scene
+        .objects
+        .iter()
+        .map(|o| doc.object_id(o.index))
+        .collect()
+}
 
 /// View settings of the editor: the level as at its start, without weather (it would hide the objects).
 pub fn view_options(text_width: u32) -> ViewOptions {
@@ -59,6 +77,21 @@ pub struct MapPane {
     gizmo_hover: Option<Handle>,
     /// The drag on a handle of the gizmo.
     gizmo_drag: Option<GizmoDrag>,
+    /// Ground point under the mouse pointer in the editor mode terrain (center of the brush circle).
+    brush_at: Option<Vec3>,
+    /// Pointer position (pixels) of the last point added to the stroke being dragged: a pointer held still adds no
+    /// points, although the ground under it moves with the preview.
+    stroke_cursor: Option<(f64, f64)>,
+    /// The map shows a terrain previewed by a stroke or a water value rather than the document's: the overlay
+    /// walkability classifies the terrain it shows ([`MapPane::update_walkability`]).
+    terrain_previewed: bool,
+    /// Walkability of the previewed terrain, computed when the overlay shows it; `None` after a new preview.
+    preview_walkability: Option<WalkabilityMap>,
+    /// Colors of the overlay walkability per tile for the renderer; empty = no overlay.
+    overlay_colors: Vec<[u8; 4]>,
+    /// The document's object of each object of `map.scene.objects`: a refresh keeps the effects of the objects it
+    /// shows again.
+    object_ids: Vec<Option<ObjectId>>,
 }
 
 /// Dragging the selection with the left mouse button.
@@ -86,16 +119,18 @@ impl Drag {
 }
 
 impl MapPane {
-    /// Builds the map of `scene` (the scene of the document without its hidden objects, [`Editor::map_scene`]) for
-    /// targets of `format`.
+    /// Builds the map of `scene` (the scene of `doc` without its hidden objects, [`Editor::map_scene`]) for targets
+    /// of `format`.
     pub fn build(
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         format: wgpu::TextureFormat,
         vfs: &Vfs,
+        doc: &Document,
         scene: LevelScene,
         view: &ViewOptions,
     ) -> Result<Self> {
+        let object_ids = object_ids(doc, &scene);
         let map = MapView::build(device, queue, format, vfs, MapLoad::from_scene(scene), view)?;
         Ok(Self {
             map,
@@ -114,16 +149,24 @@ impl MapPane {
             place_target: None,
             gizmo_hover: None,
             gizmo_drag: None,
+            brush_at: None,
+            stroke_cursor: None,
+            terrain_previewed: false,
+            preview_walkability: None,
+            overlay_colors: Vec::new(),
+            object_ids,
         })
     }
 
     /// Shows the objects of `scene` anew after a change (command, undo, redo, objects hidden or shown; the scene of
-    /// the document without its hidden objects, [`Editor::map_scene`]); camera and view stay.
+    /// `doc` without its hidden objects, [`Editor::map_scene`]); camera and view stay, and so do the running effects
+    /// of the objects shown before and after the change.
     pub fn refresh_objects(
         &mut self,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         vfs: &Vfs,
+        doc: &Document,
         scene: LevelScene,
     ) {
         // The entries are built anew: the preview of a drag is gone.
@@ -132,7 +175,130 @@ impl MapPane {
         self.gizmo_drag = None;
         self.gizmo_hover = None;
         self.hovered = None;
-        self.map.replace_level_objects(device, queue, vfs, scene);
+        let ids = object_ids(doc, &scene);
+        let before: BTreeMap<ObjectId, usize> = self
+            .object_ids
+            .iter()
+            .enumerate()
+            .filter_map(|(index, id)| Some(((*id)?, index)))
+            .collect();
+        let sources: Vec<Option<usize>> = ids
+            .iter()
+            .map(|id| id.and_then(|id| before.get(&id).copied()))
+            .collect();
+        self.object_ids = ids;
+        self.map
+            .replace_level_objects(device, queue, vfs, scene, &sources);
+    }
+
+    /// Takes the change `change` of the terrain over from `source` (the document's terrain after the change,
+    /// [`opennml_document::Document::terrain`]) and rebuilds what it affects ([`MapView::apply_terrain_change`]);
+    /// camera and view stay. The objects follow with [`MapPane::refresh_objects`].
+    pub fn refresh_terrain(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        vfs: &Vfs,
+        source: &Terrain,
+        change: &TerrainChange,
+    ) {
+        if change.water_params {
+            let params = &source.params;
+            let textures = [params.water_base_texture, params.water_refraction_texture];
+            self.map.load_ground_textures(device, queue, vfs, &textures);
+        }
+        if let Some(tiles) = change.tiles {
+            // A painted texture may be new to the level.
+            let mut textures: Vec<u32> = tiles
+                .points()
+                .filter_map(|(x, z)| source.tile(x, z))
+                .collect();
+            textures.sort_unstable();
+            textures.dedup();
+            self.map.load_ground_textures(device, queue, vfs, &textures);
+        }
+        self.map.apply_terrain_change(device, queue, source, change);
+        self.terrain_previewed = false;
+        self.preview_walkability = None;
+    }
+
+    /// Shows a brush stroke being dragged (or the document's heights again where a discarded stroke changed the
+    /// view): the heights of the terrain, rebuilt through the same path as a command's change
+    /// ([`MapView::terrain_changed`]), and the objects on the terrain of `doc` at the heights the command will give
+    /// them ([`Document::objects_following`]; the models only, shadows follow after the command). A texture stroke
+    /// shows the ground textures of its tiles (blocks rebuilt the same way); a texture new to the level is loaded
+    /// from `vfs` first. A tint stroke shows the lit colors of its grid points (the walkability stays).
+    pub fn preview_stroke(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        vfs: &Vfs,
+        doc: &Document,
+        preview: &StrokePreview,
+    ) {
+        let change = match preview {
+            StrokePreview::Heights(heights) => {
+                self.map.scene.terrain.set_heights(heights.iter().copied())
+            }
+            StrokePreview::Tiles(tiles) => {
+                // The painted texture may be new to the level.
+                let mut textures: Vec<u32> = tiles.iter().filter_map(|&(_, _, t)| t).collect();
+                textures.sort_unstable();
+                textures.dedup();
+                self.map.load_ground_textures(device, queue, vfs, &textures);
+                let change = self.map.scene.terrain.set_tiles(tiles.iter().copied());
+                // The objects stay where they are.
+                self.map.terrain_changed(device, queue, &change);
+                if !change.is_empty() {
+                    // Texture bits mark tiles not buildable.
+                    self.terrain_previewed = true;
+                    self.preview_walkability = None;
+                }
+                return;
+            }
+            StrokePreview::Tints(tints) => {
+                let change = self.map.scene.terrain.set_tints(tints.iter().copied());
+                // The objects stay where they are.
+                self.map.terrain_changed(device, queue, &change);
+                return;
+            }
+        };
+        if !change.is_empty() {
+            self.map.terrain_changed(device, queue, &change);
+            self.terrain_previewed = true;
+            self.preview_walkability = None;
+        }
+        let transforms: BTreeMap<usize, Affine3A> = doc
+            .objects_following(&self.map.scene.terrain)
+            .into_iter()
+            .filter_map(|(id, [_, y, _])| {
+                let k = self.scene_index(doc, id)?;
+                let rise = y - self.map.scene.objects[k].position.y;
+                Some((k, Affine3A::from_translation(Vec3::new(0.0, rise, 0.0))))
+            })
+            .collect();
+        if transforms.is_empty() {
+            self.clear_preview();
+        } else {
+            self.move_entries(&transforms);
+        }
+    }
+
+    /// Shows the water values and the steepness limit of `params` as a preview (a field of the level panel is being
+    /// edited); the next [`MapPane::refresh_terrain`] takes the values of the document again.
+    pub fn preview_water(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        vfs: &Vfs,
+        params: &TerrainParams,
+    ) {
+        let textures = [params.water_base_texture, params.water_refraction_texture];
+        self.map.load_ground_textures(device, queue, vfs, &textures);
+        let change = self.map.scene.terrain.set_water_and_steepness(params);
+        self.map.terrain_changed(device, queue, &change);
+        self.terrain_previewed = true;
+        self.preview_walkability = None;
     }
 
     fn params(&self, size: (u32, u32)) -> ViewParams {
@@ -148,7 +314,8 @@ impl MapPane {
     /// Mouse on the map: hover, click to select (Ctrl or Shift: add or remove), drag the selection with the left
     /// button or a handle of its gizmo (Escape cancels); the move or turn is one command when the button is released.
     /// While placing a click places the type; a right-click (not turning the view) ends placing or setting a start
-    /// position. `size`: pixels of the map.
+    /// position. In the editor mode terrain the mouse drags brush strokes instead ([`MapPane::stroke_pointer`]).
+    /// `size`: pixels of the map.
     pub fn pointer(
         &mut self,
         ctx: &egui::Context,
@@ -157,7 +324,7 @@ impl MapPane {
     ) -> Vec<Action> {
         let ppp = ctx.pixels_per_point();
         let free = !ctx.is_pointer_over_egui() && !editor.dialog_open();
-        let (pos, press, down, add, escape, right_click) = ctx.input(|i| {
+        let (pos, press, down, add, lower, escape, right_click) = ctx.input(|i| {
             (
                 // The last position of the frame, also if the pointer left the window right after it.
                 i.events
@@ -180,6 +347,7 @@ impl MapPane {
                 }),
                 i.pointer.primary_down(),
                 i.modifiers.command || i.modifiers.shift,
+                i.modifiers.shift,
                 i.key_pressed(egui::Key::Escape),
                 // Released without travelling or holding long: a click, not looking around.
                 i.pointer.secondary_clicked(),
@@ -187,9 +355,25 @@ impl MapPane {
         });
         let params = self.params(size);
         let cursor = pos.map(|p| (f64::from(p.x * ppp), f64::from(p.y * ppp)));
+        let mut actions = Vec::new();
         if right_click && free && self.drag.is_none() {
-            editor.right_click_on_map();
+            actions = editor.right_click_on_map();
         }
+        if editor.mode == EditorMode::Terrain {
+            let at = |p: egui::Pos2| (f64::from(p.x * ppp), f64::from(p.y * ppp));
+            actions.extend(self.stroke_pointer(
+                editor,
+                &params,
+                cursor,
+                press.filter(|_| free).map(at),
+                free,
+                down,
+                lower,
+                size,
+            ));
+            return actions;
+        }
+        self.brush_at = None;
         // Placing: a click on the ground places the type, objects are not selected.
         self.place_target = None;
         if editor.placing.is_some() && self.drag.is_none() {
@@ -311,6 +495,51 @@ impl MapPane {
         }
     }
 
+    /// The mouse in the editor mode terrain (`cursor` and `press` in pixels, `press` only over the map, `free`: the
+    /// pointer is over the map): the brush circle follows the ground point under the pointer; a press starts a stroke
+    /// there (`lower`: Shift held), dragging adds the ground points under the pointer, releasing ends the stroke with
+    /// one command. Objects are neither hovered nor selected.
+    #[allow(clippy::too_many_arguments)]
+    fn stroke_pointer(
+        &mut self,
+        editor: &mut Editor,
+        params: &ViewParams,
+        cursor: Option<(f64, f64)>,
+        press: Option<(f64, f64)>,
+        free: bool,
+        down: bool,
+        lower: bool,
+        size: (u32, u32),
+    ) -> Vec<Action> {
+        if self.drag.take().is_some() || self.gizmo_drag.take().is_some() {
+            self.clear_preview();
+        }
+        self.hovered = None;
+        self.place_target = None;
+        self.gizmo_hover = None;
+        // While a stroke runs the circle follows the pointer also over a panel.
+        self.brush_at = cursor
+            .filter(|_| free || editor.stroke.is_some())
+            .and_then(|c| self.map.ground_point(params, c, size));
+        let mut actions = Vec::new();
+        if let Some((p, point)) =
+            press.and_then(|p| Some((p, self.map.ground_point(params, p, size)?)))
+        {
+            actions.extend(editor.press_stroke([point.x, point.z], lower));
+            self.stroke_cursor = Some(p);
+        }
+        if editor.stroke.is_some() {
+            if let (Some(point), true) = (self.brush_at, cursor != self.stroke_cursor) {
+                actions.extend(editor.drag_stroke([point.x, point.z]));
+                self.stroke_cursor = cursor;
+            }
+            if !down {
+                actions.extend(editor.release_stroke());
+            }
+        }
+        actions
+    }
+
     /// A drag on the gizmo: follows the pointer on the plane through the center and shows a preview; at the release
     /// the change becomes one command; Escape (or a selection gone meanwhile) cancels it.
     fn gizmo_pointer(
@@ -356,7 +585,10 @@ impl MapPane {
         size: (u32, u32),
         ppp: f32,
     ) -> Option<Gizmo> {
-        if editor.placing.is_some() || editor.players.placing_start.is_some() {
+        if editor.placing.is_some()
+            || editor.players.placing_start.is_some()
+            || editor.mode == EditorMode::Terrain
+        {
             return None;
         }
         let mut center = editor.gizmo_center()?;
@@ -416,6 +648,12 @@ impl MapPane {
     /// Draws the dragged objects at their targets (the models only; shadows and effects follow after the command).
     fn preview(&mut self, editor: &Editor) {
         let transforms = self.preview_transforms(editor);
+        self.move_entries(&transforms);
+    }
+
+    /// Draws the objects of `transforms` (index in `map.scene.objects` -> transform applied after its world matrix)
+    /// moved, all others where they are; [`MapPane::clear_preview`] puts them back.
+    fn move_entries(&mut self, transforms: &BTreeMap<usize, Affine3A>) {
         let entries = self.map.renderer.entries_mut();
         let base = self
             .preview_base
@@ -500,6 +738,82 @@ impl MapPane {
                 .map(|d| d.handle)
                 .or(self.gizmo_hover);
             gizmo.paint(&painter, highlighted);
+        }
+    }
+
+    /// The brush on the terrain under the mouse pointer in the editor mode terrain: a circle of its radius and,
+    /// thinner, the inner part the falloff leaves at full effect; over water on the water surface. Only within
+    /// `map_area`.
+    pub fn draw_brush(
+        &self,
+        ctx: &egui::Context,
+        editor: &Editor,
+        size: (u32, u32),
+        map_area: egui::Rect,
+    ) {
+        let (EditorMode::Terrain, Some(center)) = (editor.mode, self.brush_at) else {
+            return;
+        };
+        if editor.terrain_tools.pipette {
+            return;
+        }
+        let params = self.params(size);
+        let view_projection = params.projection * params.view;
+        let ppp = ctx.pixels_per_point();
+        let painter = map_painter(ctx, map_area);
+        let terrain = &self.map.scene.terrain;
+        let (tile_x, tile_z) = (terrain.params.size_x, terrain.params.size_z);
+        let circle = |radius: f32, stroke: egui::Stroke| {
+            let points: Option<Vec<egui::Pos2>> = (0..=BRUSH_SEGMENTS)
+                .map(|k| {
+                    let angle = k as f32 / BRUSH_SEGMENTS as f32 * std::f32::consts::TAU;
+                    let x = center.x + angle.cos() * radius * tile_x;
+                    let z = center.z + angle.sin() * radius * tile_z;
+                    let y = terrain.height_at(x, z).max(terrain.params.water_level);
+                    project(view_projection, Vec3::new(x, y, z), size, ppp)
+                })
+                .collect();
+            if let Some(points) = points {
+                painter.add(egui::Shape::line(points, stroke));
+            }
+        };
+        let brush = editor.terrain_tools.brush;
+        let color = egui::Color32::from_rgb(255, 235, 150);
+        circle(brush.radius, egui::Stroke::new(2.0, color));
+        let inner = brush.radius * (1.0 - brush.falloff);
+        if inner > 0.0 && brush.falloff > 0.0 {
+            circle(inner, egui::Stroke::new(1.0, color.gamma_multiply(0.6)));
+        }
+    }
+
+    /// The overlay walkability in the editor mode terrain: every tile filled half transparent in the color of its
+    /// class ([`crate::walkability::color`]), on the terrain or the water surface above it, drawn by the renderer
+    /// with the depth test at the next [`MapPane::render`] ([`MapView::set_tile_overlay`]). It shows the editor's
+    /// walkability of the document; while the map previews a stroke or a water value, that of the previewed terrain.
+    pub fn update_walkability(&mut self, editor: &Editor) {
+        self.overlay_colors.clear();
+        let (EditorMode::Terrain, Some(doc), Some(document)) = (
+            editor.mode,
+            editor.doc.as_ref(),
+            editor.walkability.map.as_ref(),
+        ) else {
+            return;
+        };
+        let terrain = &self.map.scene.terrain;
+        let map = if self.terrain_previewed {
+            self.preview_walkability
+                .get_or_insert_with(|| WalkabilityMap::new(terrain, doc.project_textures()))
+        } else {
+            document
+        };
+        if (map.dim_x, map.dim_z) != (terrain.dim_x(), terrain.dim_z()) {
+            return;
+        }
+        for z in 0..map.dim_z {
+            for x in 0..map.dim_x {
+                self.overlay_colors
+                    .push(crate::walkability::color(map.get(x, z)));
+            }
         }
     }
 
@@ -664,6 +978,7 @@ impl MapPane {
     ) {
         let map = &mut self.map;
         map.update(device, queue, vfs, self.clock_ms, true);
+        map.set_tile_overlay(device, queue, &self.overlay_colors);
         let params = map.view_params(size, aspect(), false, self.clock_ms);
         map.prepare_shadows(device, queue, &params);
         map.prepare_effects(device, queue, vfs, &params, Some(self.clock_ms));
@@ -728,7 +1043,9 @@ pub fn surface(
         let ctx = ui.ctx();
         input = pane.input(ctx, selected);
         actions.extend(pane.pointer(ctx, editor, size));
+        pane.update_walkability(editor);
         pane.draw_selection(ctx, editor, size, map_area);
+        pane.draw_brush(ctx, editor, size, map_area);
         pane.draw_start_positions(ctx, editor, size, map_area);
         crate::performance::draw(ctx, map_area, editor, pane.drawn_objects());
     }
@@ -824,6 +1141,62 @@ mod tests {
             points.iter().all(|&p| area.contains(p)),
             "nothing outside the map area"
         );
+    }
+
+    /// A command keeps the effects of the objects it leaves alone running (the torch flames of the river level burn
+    /// on with their particles); only what it removes or adds changes.
+    #[test]
+    fn a_command_keeps_the_effects_of_the_other_objects_running() {
+        let dir = tempfile::tempdir().unwrap();
+        let Some(mut editor) = crate::testkit::river(dir.path()) else {
+            return;
+        };
+        let Ok((device, queue, _)) =
+            opennml_render::headless_device(opennml_render::BackendChoice::Auto)
+        else {
+            eprintln!("No graphics device - test skipped");
+            return;
+        };
+        let size = (1600, 1000);
+        let scene = editor.map_scene().unwrap();
+        let mut pane = MapPane::build(
+            &device,
+            &queue,
+            opennml_render::CAPTURE_FORMAT,
+            &editor.vfs,
+            editor.doc.as_ref().unwrap(),
+            scene,
+            &view_options(size.0),
+        )
+        .unwrap();
+        for _ in 0..40 {
+            pane.advance(&editor.vfs, FrameInput::default(), size, 25.0);
+        }
+        let before = pane.map.effects.counts();
+        assert!(before.particles > 0, "{before:?}");
+
+        // Delete the first object of the level (a type without effects) and place a palm: the objects after it move
+        // up in the list, a new one joins.
+        let doc = editor.doc.as_ref().unwrap();
+        let first = doc.object_id(0).unwrap();
+        let palm = doc.objects()[0].guid;
+        editor.execute(Command::DeleteObjects {
+            objects: vec![first],
+        });
+        editor.execute(Command::PlaceObject {
+            guid: palm,
+            x: 300.0,
+            z: 300.0,
+            rotation_y: 0.0,
+            owner: 8,
+        });
+        let scene = editor.map_scene().unwrap();
+        let doc = editor.doc.as_ref().unwrap();
+        pane.refresh_objects(&device, &queue, &editor.vfs, doc, scene);
+
+        let after = pane.map.effects.counts();
+        assert_eq!(after.particles, before.particles, "{after:?}");
+        assert_eq!(after.owned, before.owned, "{after:?}");
     }
 
     /// D strafes the free camera to the right, but Ctrl+D duplicates and leaves the camera alone; so do the other

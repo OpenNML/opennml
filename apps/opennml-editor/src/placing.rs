@@ -112,8 +112,12 @@ fn placed_owner(entry: &PaletteEntry, active: i32) -> i32 {
 
 impl Editor {
     /// Starts placing type `guid` with its default rotation; ends setting a start position. `false` (nothing
-    /// changes) without a document, for a type the palette does not have and for the start position.
+    /// changes) without a document, for a type the palette does not have, for the start position and outside the
+    /// editor mode objects.
     pub fn choose_type(&mut self, guid: u32) -> bool {
+        if self.mode != opennml_control::EditorMode::Objects {
+            return false;
+        }
         let Some(entry) = self.doc.as_ref().and_then(|doc| doc.palette().get(guid)) else {
             return false;
         };
@@ -135,11 +139,16 @@ impl Editor {
         self.placing = None;
     }
 
-    /// A right-click on the map (without turning the view): ends placing, or else setting a start position.
-    pub fn right_click_on_map(&mut self) {
+    /// A right-click on the map (without turning the view): discards a brush stroke being dragged (the actions show
+    /// the document's terrain again), or else ends placing, or else setting a start position.
+    pub fn right_click_on_map(&mut self) -> Vec<Action> {
+        if self.stroke.is_some() {
+            return self.cancel_stroke();
+        }
         if self.placing.take().is_none() {
             self.players.placing_start = None;
         }
+        Vec::new()
     }
 
     /// Turns the object to be placed by `degrees` (R, Shift+R).
@@ -550,7 +559,9 @@ mod tests {
                 let escape = key(egui::Key::Escape, egui::Modifiers::NONE);
                 assert!(pass(editor, vec![escape]).is_empty());
             }),
-            ("right-click", Editor::right_click_on_map),
+            ("right-click", |editor| {
+                assert!(editor.right_click_on_map().is_empty())
+            }),
             ("x", Editor::cancel_placing),
             ("dialog", Editor::show_open_dialog),
         ];
@@ -670,14 +681,7 @@ mod tests {
     /// Every text of the place menu and the active owner exists in both languages.
     #[test]
     fn every_place_menu_text_exists_in_both_languages() {
-        for version in [GameVersion::German, GameVersion::English] {
-            for id in super::ids::PLACE..=super::ids::MORE_TYPES {
-                assert!(
-                    opennml_ui::own_texts::text(id, version).is_some(),
-                    "{id} {version:?}"
-                );
-            }
-        }
+        crate::texts::assert_texts_exist(super::ids::PLACE..=super::ids::MORE_TYPES);
         let german = Texts {
             version: GameVersion::German,
         };

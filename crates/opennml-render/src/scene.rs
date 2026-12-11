@@ -8,7 +8,9 @@ use std::ops::Range;
 use std::sync::Arc;
 
 use glam::{Affine3A, Mat4, Vec3};
+use image::RgbaImage;
 use opennml_effects::output::{DrawCommand, EffectFrame, ModelDraw};
+use opennml_formats::prj::Project;
 use opennml_formats::wld::ObjectLight;
 use opennml_rda::Vfs;
 use opennml_world::anim::{Playback, Pose, idle_animation};
@@ -19,16 +21,17 @@ use opennml_world::environment::WeatherKind;
 use opennml_world::level::{LevelScene, ObjectClass};
 use opennml_world::markers::player_rgb;
 use opennml_world::shadows::{Aabb, TileMask, instance_box, shadow_light};
-use opennml_world::terrain::{FogFactors, Terrain};
+use opennml_world::terrain::{FogFactors, Terrain, TerrainChange};
 
 use crate::effects::{EffectPass, EffectPipelines};
 use crate::markers::{GroundMarker, MarkerGpu, MarkerStats, WorldDecal};
 use crate::marks::{GroundMarkGpu, GroundMarkStats};
 use crate::objects::{Cut, Instance, InstanceLook, MeshFilter, ModelLibrary, ObjectRenderer};
+use crate::overlay::TileOverlayGpu;
 use crate::pick::{PickDistances, PickFlags, PickPart, PickRay, has_hitbox, pick_object};
 use crate::shadows::{EntryShadow, MemoryDecal, ShadowGpu, ShadowStats};
 use crate::shared::{DEPTH_FORMAT, FrameUniforms, Shared};
-use crate::terrain::TerrainGpu;
+use crate::terrain::{GroundTextures, TerrainGpu};
 use crate::texture::{GpuTexture, upload_rgba, white};
 use crate::water::{WaterGpu, water_phases};
 use crate::weather::{RAIN_TEXTURE, SNOW_TEXTURE, WeatherGpu};
@@ -397,6 +400,8 @@ pub struct SceneRenderer {
     shadows: ShadowGpu,
     /// Ground markers (selection, target marker, object under the mouse).
     markers: MarkerGpu,
+    /// Tile overlay of the level editor (walkability), drawn after the water.
+    overlay: TileOverlayGpu,
     /// Ground marks of layer 4 (footprints, craters, wheel tracks).
     ground_marks: GroundMarkGpu,
     effect_pipelines: EffectPipelines,
@@ -414,8 +419,15 @@ pub struct SceneRenderer {
     water_use_texture: bool,
     /// Clear color without fog (level: black like `BackColor` 0).
     background: [f32; 3],
-    /// Keeps the ground textures alive (bind groups refer to their views).
-    _ground: HashMap<u32, GpuTexture>,
+    /// The ground textures of the level by `TEX_GUID` (bind groups refer to their views; the water takes its
+    /// textures from here when it is built anew).
+    ground: HashMap<u32, GpuTexture>,
+    /// The same ground textures on the CPU: the base textures of the terrain blocks sample them when the editor
+    /// paints ground textures ([`SceneRenderer::update_terrain`]).
+    ground_images: HashMap<u32, RgbaImage>,
+    /// Placeholder texture and target format, to build the water anew ([`SceneRenderer::update_terrain`]).
+    white: Arc<GpuTexture>,
+    color_format: wgpu::TextureFormat,
 }
 
 impl SceneRenderer {
@@ -448,10 +460,12 @@ impl SceneRenderer {
             &shared,
             color_format,
             &scene.terrain,
-            &scene.project,
-            &images,
-            &ground,
-            &white,
+            &GroundTextures {
+                project: &scene.project,
+                images: &images,
+                ground: &ground,
+                white: &white,
+            },
         );
         let params = &scene.world.terrain;
         let water = WaterGpu::new(
@@ -488,9 +502,10 @@ impl SceneRenderer {
             effects_below: EffectPass::new(device, &shared, color_format),
             effects_above: EffectPass::new(device, &shared, color_format),
             world_models: EffectPass::new(device, &shared, color_format),
-            library: ModelLibrary::new(white),
+            library: ModelLibrary::new(white.clone()),
             shadows: ShadowGpu::new(device, &shared, color_format),
             markers: MarkerGpu::new(device, &shared, color_format),
+            overlay: TileOverlayGpu::new(device, &shared, color_format),
             ground_marks: GroundMarkGpu::new(device, &shared, color_format),
             shared,
             terrain: Some(terrain),
@@ -507,7 +522,10 @@ impl SceneRenderer {
             light: object_light(scene.object_light.as_ref()),
             water_use_texture: params.water_use_texture,
             background: [0.0; 3],
-            _ground: ground,
+            ground,
+            ground_images: images,
+            white,
+            color_format,
         };
         renderer.update(device, queue, vfs, 0.0, false);
         renderer
@@ -542,9 +560,10 @@ impl SceneRenderer {
             effects_below: EffectPass::new(device, &shared, color_format),
             effects_above: EffectPass::new(device, &shared, color_format),
             world_models: EffectPass::new(device, &shared, color_format),
-            library: ModelLibrary::new(white),
+            library: ModelLibrary::new(white.clone()),
             shadows: ShadowGpu::new(device, &shared, color_format),
             markers: MarkerGpu::new(device, &shared, color_format),
+            overlay: TileOverlayGpu::new(device, &shared, color_format),
             ground_marks: GroundMarkGpu::new(device, &shared, color_format),
             shared,
             terrain: None,
@@ -561,7 +580,10 @@ impl SceneRenderer {
             light: object_light(light),
             water_use_texture: false,
             background,
-            _ground: HashMap::new(),
+            ground: HashMap::new(),
+            ground_images: HashMap::new(),
+            white,
+            color_format,
         }
     }
 
@@ -576,6 +598,84 @@ impl SceneRenderer {
             water.update_colors(queue, &scene.terrain, fog);
         }
         self.light = object_light(scene.object_light.as_ref());
+    }
+
+    /// After a change of the level's terrain (level editor; `terrain` is the changed terrain of the scene): rewrites
+    /// the vertex buffers of the affected blocks and the edge skirts ([`TerrainGpu::terrain_changed`]) and, if
+    /// [`TerrainChange::water`], builds the water anew (the set of water tiles may have changed). If ground textures of
+    /// tiles changed ([`TerrainChange::tiles`]), base textures, alpha maps and tile lists of the blocks that blend them
+    /// are built anew with the ground textures of `project` loaded so far ([`SceneRenderer::load_ground_textures`]).
+    /// Without terrain (model browser) nothing happens.
+    pub fn update_terrain(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        terrain: &Terrain,
+        project: &Project,
+        change: &TerrainChange,
+    ) {
+        let Some(gpu) = &mut self.terrain else {
+            return;
+        };
+        gpu.terrain_changed(queue, terrain, change);
+        if let Some(tiles) = change.tiles {
+            let textures = GroundTextures {
+                project,
+                images: &self.ground_images,
+                ground: &self.ground,
+                white: &self.white,
+            };
+            gpu.rebuild_textures(device, queue, &self.shared, terrain, &textures, tiles);
+        }
+        if change.water() {
+            let fog = gpu.fog();
+            let params = &terrain.params;
+            self.water = WaterGpu::new(
+                device,
+                &self.shared,
+                self.color_format,
+                terrain,
+                self.ground.get(&params.water_base_texture),
+                self.ground.get(&params.water_refraction_texture),
+                &self.white,
+            );
+            if let (Some(water), Some(fog)) = (&self.water, fog) {
+                water.update_colors(queue, terrain, Some(fog));
+            }
+            self.water_use_texture = params.water_use_texture;
+        }
+        if change.heights.is_some() || change.water_params {
+            self.overlay.terrain_changed(device, queue, terrain);
+        }
+    }
+
+    /// Loads the ground textures `guids` (`TEX_GUID` of `project`) that are not loaded yet, e.g. water textures the
+    /// level editor chose ([`SceneRenderer::update_terrain`] takes the water textures from them). Unknown GUIDs and
+    /// files that cannot be read are skipped (logged).
+    pub fn load_ground_textures(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        vfs: &Vfs,
+        project: &Project,
+        guids: &[u32],
+    ) {
+        for guid in guids {
+            if self.ground.contains_key(guid) {
+                continue;
+            }
+            let Some(texture) = project.textures.get(guid) else {
+                continue;
+            };
+            match load_texture(vfs, &texture.file) {
+                Ok(image) => {
+                    let gpu = upload_rgba(device, queue, &image, true, "Ground texture");
+                    self.ground.insert(*guid, gpu);
+                    self.ground_images.insert(*guid, image);
+                }
+                Err(e) => log::warn!("Ground texture {guid}: {e:#}"),
+            }
+        }
     }
 
     /// Fog-of-war factors per grid point for terrain and water (`None` = factor 1;
@@ -756,6 +856,19 @@ impl SceneRenderer {
     ) {
         self.markers
             .prepare_world(device, queue, &self.shared, vfs, terrain, decals);
+    }
+
+    /// Tile overlay of the level editor on `terrain` (the terrain of the map): one RGBA color per tile in file order,
+    /// alpha 0 = no quad; empty = no overlay ([`crate::overlay`]). Kept until set again; follows terrain changes
+    /// ([`SceneRenderer::update_terrain`]). Builds its quads only when the colors change.
+    pub fn set_tile_overlay(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        terrain: &Terrain,
+        colors: &[[u8; 4]],
+    ) {
+        self.overlay.set(device, queue, terrain, colors);
     }
 
     /// Number of decals without an object of the last [`SceneRenderer::set_world_decals`].
@@ -1265,6 +1378,8 @@ impl SceneRenderer {
         if let Some(water) = &self.water {
             water.draw(&mut pass, &self.shared, self.water_detail);
         }
+        // The editor's tile overlay lies on the terrain or the water level: after the water, so it shows over it.
+        self.overlay.draw(&mut pass, &self.shared);
         // Step 12 (`RenderObjects(0x88)`, re/renderer): silhouettes of foreign camouflaged units
         // (bit `0x80`) after the water, before the own effects of the objects and layer 1. In the
         // original, silhouette and effects follow per object; a foreign camouflaged unit has no effects.

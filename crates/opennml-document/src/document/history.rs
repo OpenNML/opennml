@@ -56,6 +56,12 @@ pub(super) enum Undo {
     Created(Vec<ObjectId>),
     /// Commands on players and level defaults ([`super::players`]).
     Players(super::players::PlayersUndo),
+    /// Commands on the terrain ([`super::terrain`]).
+    Terrain(super::terrain::TerrainUndo),
+    /// Water and steepness limit ([`super::water`]).
+    Water(super::water::WaterUndo),
+    /// Ground textures of tiles and tints of grid points ([`super::paint`]).
+    Paint(super::paint::PaintUndo),
 }
 
 impl Undo {
@@ -63,7 +69,12 @@ impl Undo {
     fn created(&self) -> Vec<ObjectId> {
         match self {
             Self::Created(ids) => ids.clone(),
-            Self::Blocks(_) | Self::Removed(_) | Self::Players(_) => Vec::new(),
+            Self::Blocks(_)
+            | Self::Removed(_)
+            | Self::Players(_)
+            | Self::Terrain(_)
+            | Self::Water(_)
+            | Self::Paint(_) => Vec::new(),
         }
     }
 }
@@ -198,19 +209,25 @@ impl Document {
     }
 
     /// Height of an object of type `guid` standing at `(x, z)`: the terrain height there (linear on the triangles of
-    /// the tile); types standing on the water (`OBJ_ONWATER`: surf, fish, ships, start positions ...) at least the
-    /// water level. All objects of the original levels but 2 per edition stand at this height.
+    /// the tile); types standing on the water ([`Document::stands_on_water`]: surf, fish, ships, start positions ...)
+    /// at least the water level. All objects of the original levels but 2 per edition stand at this height.
     pub fn ground_height(&self, guid: u32, x: f32, z: f32) -> f32 {
-        let on_water = self
-            .project
-            .objects
-            .get(&guid)
-            .is_some_and(|kind| kind.on_water);
-        let terrain = self.terrain.height_at(x, z);
-        if on_water {
-            terrain.max(self.terrain.params.water_level)
+        self.ground_height_on(&self.terrain, guid, x, z)
+    }
+
+    /// [`Document::ground_height`] on `terrain`, a terrain of the same level (e.g. a preview with other heights).
+    pub(super) fn ground_height_on(
+        &self,
+        terrain: &opennml_world::terrain::Terrain,
+        guid: u32,
+        x: f32,
+        z: f32,
+    ) -> f32 {
+        let height = terrain.height_at(x, z);
+        if self.stands_on_water(guid) {
+            height.max(terrain.params.water_level)
         } else {
-            terrain
+            height
         }
     }
 
@@ -259,6 +276,12 @@ impl Document {
             .collect()
     }
 
+    /// Carries out `command` while the document is being made ([`crate::new_level`]): the same checks and changes as
+    /// [`Document::execute`], but no step of the history and no unsaved change; the level starts so.
+    pub(crate) fn build(&mut self, command: &Command) -> Result<(), CommandError> {
+        self.apply(command, &[]).map(drop)
+    }
+
     /// Carries out `command` and returns how to undo it; checks everything before changing anything. `created`: the
     /// ids of the objects the command created when it was first executed (redo), empty otherwise.
     fn apply(&mut self, command: &Command, created: &[ObjectId]) -> Result<Undo, CommandError> {
@@ -269,6 +292,12 @@ impl Document {
             return self.apply_placing(command, created.first().copied());
         }
         if let Some(result) = self.apply_players(command) {
+            return result;
+        }
+        if let Some(result) = self.apply_terrain(command) {
+            return result;
+        }
+        if let Some(result) = self.apply_water(command) {
             return result;
         }
         let indices = self.indices(&command.object_ids())?;
@@ -328,7 +357,13 @@ impl Document {
             | Command::SetPlayer { .. }
             | Command::SetStartResource { .. }
             | Command::SetLevelResource { .. }
-            | Command::SetSeason { .. } => unreachable!("applied above: {command:?}"),
+            | Command::SetSeason { .. }
+            | Command::SetWater(_)
+            | Command::SetSteepnessLimit { .. }
+            | Command::SetHeightRect { .. }
+            | Command::SetTextureRect { .. }
+            | Command::SetTintRect { .. }
+            | Command::BrushStroke { .. } => unreachable!("applied above: {command:?}"),
             Command::SetObjectProperty {
                 property, value, ..
             } => Ok(Undo::Blocks(self.set_property(&indices, *property, value)?)),
@@ -361,6 +396,9 @@ impl Document {
                 }
             }
             Undo::Players(undo) => self.revert_players(undo),
+            Undo::Terrain(undo) => self.revert_terrain(undo),
+            Undo::Water(undo) => self.revert_water(undo),
+            Undo::Paint(undo) => self.revert_paint(undo),
         }
     }
 }

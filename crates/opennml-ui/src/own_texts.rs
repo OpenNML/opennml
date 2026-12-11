@@ -201,7 +201,7 @@ mod tests {
         assert_eq!(in_range(99_530..99_600), 18, "editor: check");
         assert_eq!(in_range(99_600..99_620), 2, "editor: duplicate");
         assert_eq!(in_range(99_620..99_660), 40, "editor: details");
-        assert_eq!(in_range(99_660..99_700), 12, "editor: outliner");
+        assert_eq!(in_range(99_660..99_700), 13, "editor: outliner");
         assert_eq!(
             in_range(99_700..99_730),
             6,
@@ -213,7 +213,27 @@ mod tests {
             "editor: place menu and active owner"
         );
         assert_eq!(in_range(99_800..99_820), 5, "editor: performance display");
-        assert_eq!(in_range(99_820..99_850), 8, "editor: causes of commands");
+        assert_eq!(in_range(99_820..99_840), 8, "editor: causes of commands");
+        assert_eq!(
+            in_range(99_840..99_870),
+            21,
+            "editor: terrain, brush strokes and the editor mode terrain"
+        );
+        assert_eq!(
+            in_range(99_870..99_890),
+            15,
+            "editor: water and steepness limit"
+        );
+        assert_eq!(in_range(99_900..99_930), 9, "editor: ground textures");
+        assert_eq!(in_range(99_930..99_960), 7, "editor: overlay walkability");
+        assert_eq!(in_range(99_960..99_980), 9, "editor: tints");
+        assert_eq!(in_range(99_980..100_000), 14, "editor: new level");
+        assert_eq!(
+            in_range(100_000..100_020),
+            5,
+            "editor: check of the terrain"
+        );
+        assert_eq!(in_range(100_020..100_050), 16, "editor: random map level");
         assert_eq!(en.len(), de.len());
         for (&(id, de), &(en_id, en)) in de.iter().zip(en) {
             assert_eq!(id, en_id, "same order");

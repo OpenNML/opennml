@@ -53,7 +53,7 @@ the main thread. Request lines are at most 1 MiB long.
 
 | Command | Parameters | Result |
 |---|---|---|
-| `hello` | - | `{"protocol": 53, "pid", "backend", "adapter"}` (backend/adapter `null` as long as the GPU is not ready) |
+| `hello` | - | `{"protocol": 54, "pid", "backend", "adapter"}` (backend/adapter `null` as long as the GPU is not ready) |
 | `key` | `code` (winit spelling, e.g. `ArrowUp`, `KeyB`, `F11`), `action`: `down`/`up`/`tap`, optional `repeat` (only with `down`: that many further press events as automatic repeat; otherwise the error `repeat only with down`) | `null` |
 | `mouse_move` | `x`, `y` (window pixels) | `null` |
 | `mouse_leave` | - | `null` |
@@ -2531,12 +2531,15 @@ panels and dialogs, after two frames so that the panels show the last change; `o
 | Command | Parameters | Result |
 |---|---|---|
 | `editor_open` | `level` (game path of an original `.lvl`) or `own` (base name of an own level), `discard` (default `false`) | the document (below); with unsaved changes an error unless `discard` is `true`. Closes the dialogs of the surface |
+| `editor_new_level` | `level`: object with `kind` (below; a `level` with another kind or a missing or wrong field makes the line invalid), `discard` (default `false`) | makes a new level without a file (protocol 54) and shows it; the document (below, `origin` `{"new": true}`); with unsaved changes an error unless `discard` is `true`. Closes the dialogs of the surface |
 | `editor_query` | `query`: object with `kind` and the parameters of the kind (below) | the answer of the kind |
 | `editor_command` | `command`: a document command in its JSON form (below) | the document plus `changed`: the objects the command names and the object it created, as `objects` gives them (deleted ones are missing) |
 | `editor_undo` / `editor_redo` | - | the document; the error `nothing to undo` / `nothing to redo` |
-| `editor_save` | `name` (optional) | with `name` saved as own level `name` into the user levels folder, without it an own level under its name (an original level: error, it needs a name); the document plus `folder` |
+| `editor_save` | `name` (optional) | with `name` saved as own level `name` into the user levels folder, without it an own level under its name (an original or a new level: error, it needs a name); the document plus `folder` |
 | `editor_close` | - | like the close button of the window: without unsaved changes the editor quits, otherwise it shows the warning about unsaved changes. `{"quit", ...}` plus the fields of `editor_query` `editor` |
-| `editor_dialog` | `answer`: `save`/`discard`/`cancel` | answers the warning: `save` saves (an original level opens "Save level as") and quits, `discard` quits without saving, `cancel` closes the warning; `cancel` also closes the dialogs "Open level" and "Save level as". Result like `editor_close`; error if no warning is open |
+| `editor_dialog` | `answer`: `save`/`discard`/`cancel` | answers the warning: `save` saves (an original level opens "Save level as") and quits, `discard` quits without saving, `cancel` closes the warning; `cancel` also closes the dialogs "Open level", "New level" and "Save level as". Result like `editor_close`; error if no warning is open |
+| `editor_mode` | `mode`: `objects`/`terrain`/`scenario` | switches the editor mode like the switch at the start of the toolbar (protocol 54): `objects` places, selects and moves objects; in `terrain` the mouse drags brush strokes (raise/lower, smooth, flatten, ground texture, tint with the brush of the left panel; one `brush_stroke` per stroke) and clicks hit no objects; `scenario` is locked (error). Ends placing, setting a start position and a stroke being dragged (without a command); the selection stays. Document commands work in every mode. Result: the fields of `editor_query` `editor` |
+| `editor_overlay` | `walkability`: `true`/`false` | switches the overlay "walkability" of the editor mode terrain like its switch in the left panel (protocol 54): the map colors every tile half transparent as walkable, steep, shallow water, deep water or not buildable (`editor_query` `walkability`), kept up to date after every command, undo and redo and, while a brush stroke or a water value is previewed, for the previewed terrain; drawn in the editor mode terrain, it stays switched on over a change of the mode or the level. Result: the fields of `editor_query` `editor` |
 | `editor_test_start` | `slot` (optional, 0-7), `paused` (default `false`) | starts a test play of the working state (below); `slot` is the player's slot, without it the first human player of the level. The window runs the match in real time; with `paused` it waits at step 0, so that `editor_test_step` counts from there. Result: the report. Error if one runs already, the check of the level reports errors (`check` below) or the match cannot start |
 | `editor_test_step` | `steps` (1-20000) | runs the test play exactly `steps` simulation steps without input, also while it is paused (one frame of 50 ms game time per step); the speed of the panel stays. Result: the report |
 | `editor_test_report` | - | the report of the running test play, `{"running": false}` without one |
@@ -2544,6 +2547,38 @@ panels and dialogs, after two frames so that the panels show the last change; `o
 | `editor_test_end` | - | ends the test play; the editor shows the working state again, unchanged. `{"running": false, "steps", "document"}` |
 
 Errors name the cause; commands that need a level answer `no level open (editor_open first)` without one.
+
+**New level** (`editor_new_level`, field `kind` of `level`; the same as the dialog "New level" in the menu File):
+`{"kind": "empty", "size": 128, "base_texture": 5, "height": 100.0, "water_level": 0.0}` makes a square map of `size`
+tiles (64, 128 or 256; tiles of 128 units) with the ground texture `base_texture` (`TEX_GUID` of the project file
+`Data\Projects\nml-wiese.prj`, the project of every shipped level; `ground_textures` lists them) on every tile, every
+grid point at `height` and the water at `water_level`. It has no players and no objects; the check names what is
+missing for playing (`no_players`). Everything else comes from a typical original level, `[2players]-battlebeach`
+(`docs/formats/wld.md`, "Defaults of a new level"): `[TERRAIN]` light, water textures, depth, alpha, tiling and
+steepness limit, `[LIGHT]`, `[SHADOW]`, `[FOG]`, no `[CAMERA]`; in the `.lvl` the project file, starting resources of
+1000 each and summer by day. Wrong values are an error that names the value (`size does not take the value 100
+(allowed: 64, 128, 256)`, `texture 99 is not in the project file`, not a finite number). The new level has no name
+(`origin` `{"new": true}`, `name` `new`, `lvl_path` `userlevels:/new/new.lvl` in the memory layer) and no unsaved
+changes until its first command; `editor_save` needs a `name`, after that it is an own level like any other.
+
+`{"kind": "random_map", "seed": "Islands", "size": 128, "terrain": 3, "landscape": 4, "daytime": 0, "players": 4}`
+makes the map of the game's random map generator a new level ("From random map" in the dialog): `seed` is the seed
+text of the game's menu (1 to 30 characters; the same text gives the same map), `size` 64, 128 or 256 tiles,
+`terrain` (map type), `landscape` and `daytime` are indexes into the lists of `randommaptypes.ini`, which the query
+`random_map_choices` names (shipped: continental, flatland, Highland, Islands, Lakes, Rivers; Caribbean, prairie,
+desert, winter, meadow; day, night), `players` 2 to the size's highest count (2, 4, 8 for 64, 128, 256 tiles; the
+game type of the generator is "normal"). The file set holds the heights and ground textures of the generator (a
+tile whose texture the project file lacks keeps the texture number the generator leaves there, as the game does),
+`[TERRAIN]` of the map script (light of the time of day, water of the landscape, steepness limit), `[LIGHT]` and
+`[SHADOW]` of the time of day from the map script, `[FOG]` black without a range (random maps have no fog), every
+generated object in placement order on the ground (as `place_object` puts it), one player per slot 0 to
+`players - 1` with the defaults of "add player" (named "Player n", nation `WID`, human, empty `[CONFIGDATA]` and
+`[UPGRADES]`, so the defaults apply as on a random map) and its start position where the generator put the start
+object of the slot (the center of its player area if that failed). Deposits get the amount and the level the starting
+resources of the first stage of `resourcenconfig.ini` (the amounts of a random map with the setting "resources" at
+"from the map"); the season is always "Sommer Tag", as on the game's random maps. Wrong values are
+an error that names the value (`seed`, `size`, `players`, `terrain`, `landscape`, `daytime`); the same values on
+the same installation give the same file set, byte for byte.
 
 **Test play.** The file set of the working state goes into the memory layer of a copy of the VFS under the path of the
 level, and the match starts from there the same way as a match from a file (level loader, rules, setup, match): the
@@ -2553,7 +2588,7 @@ is human, AI opponents of the level (`kind` 1) are computers, every other slot i
 scenario (level script with victory or defeat) plays like a campaign level (game type -1) with its level script and the
 AI; the player's slot is human, the others keep the type of the `.lvl`. Seed 0, game speed 10 at the start. The match
 runs embedded in the editor window with the game UI (bar, minimap, info windows); `screenshot` shows it. While a test
-play runs, `editor_open`, `editor_command`, `editor_undo` and `editor_redo` are refused (`a test play is running: end
+play runs, `editor_open`, `editor_new_level`, `editor_command`, `editor_undo` and `editor_redo` are refused (`a test play is running: end
 it first (editor_test_end)`).
 
 The report: `level`, `kind` (`map`/`scenario`), `slot`, `paused`, `speed`, `fog_off`, `steps`, `checksum` (16 hex
@@ -2563,7 +2598,8 @@ digits, the checksum of the last step), `script` (`{"level", "dialog"}`: level s
 "paused"}` or `null`).
 
 **Document** (result of `editor_open`, `editor_command`, `editor_undo`, `editor_redo`, `editor_save` and of
-`editor_query` `document`): `name` (base name), `origin` (`{"original": <path>}` or `{"own": <name>}`), `lvl_path` (path
+`editor_query` `document`): `name` (base name), `origin` (`{"original": <path>}`, `{"own": <name>}` or `{"new": true}`
+for a new level not saved yet), `lvl_path` (path
 in the VFS), `modified`, `undo` and `redo` (the next command in its JSON form or `null`), `objects` and `players`
 (counts), `files` (`{"name", "size"}` per file of the file set), `user_levels_dir`.
 
@@ -2571,7 +2607,7 @@ in the VFS), `modified`, `undo` and `redo` (the next command in its JSON form or
 
 | `kind` | Parameters | Answer |
 |---|---|---|
-| `editor` | - | `title`, `level` (base name or `null`), `dialog` (`open`, `save_as`, `unsaved` or `null`), `status` (status line), `selection` (object ids), `free_camera`, `camera_target` (`[x, y, z]`, the point the game camera looks at, world coordinates; `null` without a map), `test_play` (`{"slot", "steps", "paused"}` of a running test play or `null`), `active_owner` (owner of the objects placed from the toolbar: slot 0-7 of a player or 8 neutral; `null` without a level), `placing` (`{"guid", "name", "rotation"}` while a type chosen in the place menu waits for its click on the map, rotation in degrees; `null` otherwise) |
+| `editor` | - | `title`, `level` (base name or `null`), `dialog` (`open`, `new_level`, `save_as`, `unsaved` or `null`), `status` (status line), `selection` (object ids), `free_camera`, `camera_target` (`[x, y, z]`, the point the game camera looks at, world coordinates; `null` without a map), `test_play` (`{"slot", "steps", "paused"}` of a running test play or `null`), `active_owner` (owner of the objects placed from the toolbar: slot 0-7 of a player or 8 neutral; `null` without a level), `placing` (`{"guid", "name", "rotation"}` while a type chosen in the place menu waits for its click on the map, rotation in degrees; `null` otherwise), `mode` (editor mode `objects` or `terrain`), `tool` (tool of the editor mode terrain: `raise_lower`, `smooth`, `flatten`, `texture` or `tint`), `brush` (`{"radius", "strength", "falloff"}` of the left panel, as in `brush_stroke`), `texture` (`TEX_GUID` of the ground texture chosen for the texture brush in the palette or with the pipette; `null` before one is chosen), `tint` (`COLOR_GUID` of the tint chosen for the tint brush in the palette or with the pipette; `null` = no tint, the tint brush then removes tints; `null` at the start), `pipette` (`true` while a click on the map takes the ground texture of a tile or the tint of the nearest grid point instead of painting), `stroke` (`{"tool", "points"}` of a brush stroke being dragged on the map: its `brush_stroke` tool and number of points; `null` otherwise), `walkability_overlay` (the overlay "walkability" is switched on, `editor_overlay`), `level_size` (`{"tiles": [x, z], "world": [x, z]}`: tiles of the map and its size in world units; `null` without a level) |
 | `document` | - | the document (above) |
 | `objects` | `ids`, `guid`, `area` (`[x0, z0, x1, z1]`, world coordinates, inclusive), `limit` - all optional | `{"total", "objects"}`: the objects found in file order (`total` before `limit`), per object `id`, `guid`, `type_name`, `position` `[x, y, z]`, `rotation_y` (radians), `owner` (slot 0-7, 8 neutral, `null`), `script_name` |
 | `players` | - | the players of the level in file order: `slot`, `name` (as stored, a text ID is not resolved), `nation`, `kind` (0 human, 1 AI, 2 passive AI), `resources` (`{"wood", "food", "gold"}`, `null` = no own entry), `start_position` (`[x, y, z]` or `null`) |
@@ -2580,15 +2616,29 @@ in the VFS), `modified`, `undo` and `redo` (the next command in its JSON form or
 | `catalog` | `guid` (object type) | the property catalog of the type: `guid`, `config_file`, `properties` with `guid`, `label`, `kind` (`{"type": "slider", "min", "max"}` or `{"type": "dropdown", "options"}`) and `default` |
 | `properties` | `id` (object) | the properties of the object: per property `guid`, `label`, `kind` (`null` for an entry the catalog does not know), `default`, `value` (`null` = the default applies) |
 | `check` | - | the check of the working state (below), run anew: `errors`, `warnings` (counts) and `findings`, errors first, per finding `severity` (`error`/`warning`), `kind`, `text_id`, `args` (the values in the text), `object` (id or `null`), `slot` (or `null`) and `message` (the text in the language of the editor) |
+| `terrain_at` | `x`, `z` (world position on the map, `0 <= x < width`, `0 <= z < depth`) | `height` (terrain height there, linear on the triangles of the tile), `tile` (`[x, z]`, the last tile on the far edge), `texture` (`TEX_GUID` of the tile in the `.tlm`), `texture_name` (its name in the project file or `null`), `walkability` (of the tile, as `walkability`), `grid_point` (`[x, z]`, the nearest grid point), `tint` (`COLOR_GUID` of its tint in the `.hlm`, `null` without one); error off the map |
+| `terrain_raster` | `rect` (`[x0, z0, x1, z1]`: tiles, inclusive, `0..DIM_X` x `0..DIM_Z`; at most 4096 tiles) | `rect`, `textures` (`TEX_GUID` per tile `x0..=x1`, `z0..=z1`), `heights` and `tints` (per grid point `x0..=x1 + 1`, `z0..=z1 + 1`: the height and the `COLOR_GUID` or `null` of the `.hlm`); rows along z from `z0`, columns along x from `x0`; the values the saved files hold. An invalid rect and a rect of more than 4096 tiles (`too large`) are errors |
+| `walkability` | `rect` (tiles as in `terrain_raster`; at most 16384 tiles) | `rect`, `rows` (one string per row along z, one letter per tile along x), `legend` (`.` `walkable`, `^` `steep`, `~` `shallow_water`, `=` `deep_water`, `x` `not_buildable`) and `counts` per class. The classes come from the classification of the tiles the simulation makes when it loads the level (highest corner against the water level, the steepness limit, `TEX_BITS`), in this order: deep water (below the depth land units wade in), shallow water (under the water level), steep (the mean normal points up by at most the steepness limit), not buildable (texture bit 4, or bit 2 "impassable"), walkable. An invalid rect and a rect of more than 16384 tiles are errors |
+| `water` | - | the water values in the fields of `set_water` (`level`, `max_depth`, `min_alpha`, `max_alpha`, `use_texture`, `base_texture`, `refraction_texture`, `texture_tiling`) and `steepness_limit` (as `set_steepness_limit`) |
+| `ground_textures` | - | the ground textures of the project file for `set_texture_rect` and the texture brush, first those of the palette of the editor in its order (by name), then the others by name: `textures` with `guid` (`TEX_GUID`), `name`, `group` (`TEX_GROUP_ID`: the textures of a group blend into each other, 0 = none), `bits` (`TEX_BITS`, e.g. 4 = not buildable) and `palette` (the palette shows it: every texture with a minimap color of its own; the grids, the grey area and the Caribbean water surfaces have the grey 128, 128, 128 and stay out, they can still be painted) (protocol 54) |
+| `tint_colors` | - | the colors of the project file for `set_tint_rect` and the tint brush, in the order of the palette of the editor (by GUID): `colors` with `guid` (`COLOR_GUID`), `name` and `rgb` (`COLOR_DIFFUSE` as `[r, g, b]`; the lit color of a tinted grid point is multiplied by it) (protocol 54) |
+| `random_map_choices` | - | what `editor_new_level` with `random_map` takes on this installation, without an open level (protocol 54): `terrains` (names of the map types, the file stems of their map scripts), `landscapes` and `daytimes` (the words of `randommaptypes.ini`, e.g. `MEADOW`, `NIGHT`), each in index order, and `sizes` (`[{"size", "max_players"}]`) |
 
 **Check.** Errors are what the game would reject: the file set goes through the memory layer into the level loader,
-the rules and the start of the match a test play starts (`level_rejected`, `match_rejected`, with the cause), a slot
-taken by several players (`duplicate_slot`) and a slot without start position (`no_start_position`; a level with a
+the rules and the start of the match a test play starts (`level_rejected`, `match_rejected`, with the cause), a level
+without any player (`no_players`, as a new level starts), a slot taken by several players (`duplicate_slot`) and a slot without start position (`no_start_position`; a level with a
 level script and no start position at all needs none: it starts its players through placed objects and the script,
 as the campaign missions do). Warnings: an object outside the map (`outside_map`, the game does not create it), a type
 the game does not create (`unknown_type`, no entry in `property.ini`), the name of a deleted object that a script of
-the level uses (`deleted_script_name`, deleted since the level was opened) and an object owned by a slot without
-player (`owner_without_player`). Errors block the test play (`editor_test_start` answers with the error `the check of
+the level uses (`deleted_script_name`, deleted since the level was opened), an object owned by a slot without
+player (`owner_without_player`), and terrain that gets players or objects into trouble, which the game loads all the
+same: a start position whose terrain lies under the water level (`start_position_under_water`) or on a steep tile
+(`start_position_steep`, both with `slot` and `object`), an object under the water level whose type neither stands
+on the water (`OBJ_ONWATER` of the project or the stand flag `ONWATER`) nor swims (walk layer water or the swimming
+module) and is no nature object (`object_under_water`), a building on a steep tile (`building_on_steep_tile`) and an
+object more than 1000 units above or below the terrain (`far_from_terrain`; the game puts it at the water level when
+it loads the level). "Under the water level" is the terrain under the object, where the game sets it; "steep" is the
+classification of `walkability`. Errors block the test play (`editor_test_start` answers with the error `the check of
 the level reports N error(s): ...`), not saving. The surface shows the same check in the panel "Check" (F7), a click
 on a finding selects its object or opens its slot.
 
@@ -2599,7 +2649,7 @@ the open document (`objects`): numbered in file order when the level is opened, 
 
 | `op` | Fields | Effect |
 |---|---|---|
-| `move_objects` | `objects`: `[{"id", "x", "z"}]` | moves the objects to the ground positions; the height follows the terrain (types standing on the water: not below the water level) |
+| `move_objects` | `objects`: `[{"id", "x", "z"}]` | moves the objects to the ground positions; the height follows the terrain (types standing on the water - `OBJ_ONWATER` of the project or the stand flag `ONWATER` of the game, as in the check: not below the water level) |
 | `rotate_objects` | `objects`: `[{"id", "rotation_y", "position"?}]` | sets the rotation about the vertical axis (radians); rotation about X and Z and the scale stay; an object with `position` (`[x, z]`) also moves there, the height follows the terrain (a group turned about its center, one step) |
 | `delete_objects` | `objects`: `[id, ...]` | deletes the objects |
 | `duplicate_objects` | `objects`: `[id, ...]` (no start position), `dx`, `dz` | copies the objects, each moved by `dx`, `dz` on the ground (the height follows the terrain); a copy keeps type, owner, all rotations, scale and properties, not the script name; `changed` names the originals, then the copies with their new ids in the order of `objects` (the surface: Ctrl+D, menu "Edit"; each copy 48 units to the right of the view and 48 toward the camera, diagonally below its original on the screen; the copies become the selection) |
@@ -2614,9 +2664,16 @@ the open document (`objects`): numbered in file order when the level is opened, 
 | `set_start_resource` | `slot`, `resource` (`wood`, `food`, `gold`), `amount` | starting resource of the player |
 | `set_level_resource` | `resource`, `amount` | default starting resource of the level |
 | `set_season` | `season` (`summer_day`, `summer_night`, `winter_day`, `winter_night`) | season and time of day |
+| `set_water` | one or more of `level` (water level, `WATER_LEVEL`), `max_depth` (1-100000, `WATER_MAXDEPTH`), `min_alpha`, `max_alpha` (0-255, `WATER_MINALPHA`, `WATER_MAXALPHA`), `use_texture` (`WATER_USETEXTURE`), `base_texture`, `refraction_texture` (`TEX_GUID` of the project file, `WATER_BASE_TEXTUREGUID`, `WATER_REFRACTION_TEXTUREGUID`), `texture_tiling` (1-1000, `WATER_TEXTURETILING`) | sets the given water values of `[TERRAIN]` in one step (protocol 54); objects of types standing on the water that stood on the water (within 0.5 units) go along with the water level, not below the terrain; all other objects stay; `use_texture` needs both textures in the project file (the game draws no water without them); values the level has already change nothing (error); the window rebuilds the water at once |
+| `set_steepness_limit` | `limit` (0-1, `PATH_NORMAL`) | sets the steepness limit: a tile whose mean normal points up by at most `limit` is steep (protocol 54) |
+| `set_height_rect` | `rect` (`[x0, z0, x1, z1]`, grid points, inclusive: x 0 to `TERRAIN_DIM_X`, z 0 to `TERRAIN_DIM_Z`), `height` | sets the height of every grid point of the rectangle (protocol 54); objects that stood on the terrain (within 0.5 units) follow it, types standing on the water not below the water level, all other objects stay; the `.hlm` gets the normals of the game's formula for the changed grid points and their neighbours, every other record keeps its bytes; a rectangle that already has this height changes nothing (error); the window rebuilds the terrain and the water at once |
+| `set_texture_rect` | `rect` (`[x0, z0, x1, z1]`, tiles, inclusive: x 0 to `TERRAIN_DIM_X` - 1, z 0 to `TERRAIN_DIM_Z` - 1), `guid` (`TEX_GUID` of the project file, see `ground_textures`) | sets the ground texture of every tile of the rectangle in the `.tlm` (protocol 54); a texture not in the project file and a rectangle that already has it change nothing (error); the window rebuilds the base textures, alpha maps and tile lists of the blocks whose transitions reach the tiles at once, so the transitions look as in the game |
+| `set_tint_rect` | `rect` (`[x0, z0, x1, z1]`, grid points, inclusive: x 0 to `TERRAIN_DIM_X`, z 0 to `TERRAIN_DIM_Z`), `color` (`COLOR_GUID` of the project file, see `tint_colors`, or `null` = no tint) | sets the tint of every grid point of the rectangle in the `.hlm` (protocol 54): only the color GUIDs of the records change (`null` writes `0xFFFFFFFF`, which removes the tint), positions and normals keep their bytes; a color not in the project file and a rectangle that already has the tint change nothing (error); the window shows the new lit colors of the grid points at once |
+| `brush_stroke` | `tool` (`{"kind": "raise"}`, `{"kind": "lower"}`, `{"kind": "smooth"}`, `{"kind": "flatten", "height"}`, `{"kind": "texture", "guid"}`, `{"kind": "tint", "color"}`), `brush` (`{"radius", "strength", "falloff"}`: radius in tiles, more than 0 and at most 32; strength more than 0 and at most 1; falloff 0 to 1, the outer part of the radius over which the effect falls smoothly to 0), `points` (`[[x, z], ...]`, world units) | one stroke of a height brush, like a drag with the mouse, one step of the history (protocol 54): stamped at the first point and then every quarter radius along the line through the points (a rest shorter than that at the end gets no stamp; stamp centers are measured along the stroke from its start and kept on a grid of 1/64 tile), so the density of the points does not matter; a stamp hits the grid points closer to its center than the radius, with weight 1 inside the falloff and falling to 0 across it; per stamp `raise`/`lower` move a grid point by 64 x strength x weight units, `smooth` moves it by strength x weight toward the mean of itself and its neighbours, `flatten` moves a grid point toward `height` by strength x weight (at full strength and weight it lands on `height`); objects, `.hlm` and window as with `set_height_rect`; `texture` gives every tile whose center lies closer to a stamp's center than the radius the ground texture `guid` whole (strength and falloff do not matter; `.tlm` and window as with `set_texture_rect`, the heights stay); `tint` gives every grid point closer to a stamp's center than the radius the tint `color` (a `COLOR_GUID` or `null` for no tint) whole (strength and falloff do not matter; `.hlm` and window as with `set_tint_rect`); a stroke that hits no grid point or changes no height changes nothing (error), as does a stroke of more than 10,000 stamps |
 
 A command that names several objects is one step of the history. A command that fails (unknown id, an id named twice,
-a value that is not a finite number) changes nothing.
+a value that is not a finite number or outside its range, a rectangle outside the map, a brush value outside its range,
+a texture or color not in the project file) changes nothing.
 
 Example:
 
@@ -2653,12 +2710,15 @@ stdio server; manages at most one viewer. It finds the repo root through `NML_RE
 | `editor_start` | `level` or `own`, `args` (list, e.g. `--settings <file>`, `--language en`), `profile` | starts `target/<profile>/opennml-editor` `--control 127.0.0.1:0 --mute [--level <path> \| --own <name>] --window-mode windowed <args>` (no `--paused`: the editor has no clock) and connects; does not build (message with `cargo build --release -p opennml-editor`). End it with `viewer_stop`, its log with `viewer_log`; `viewer_state` answers with `editor_query` `editor` |
 | `editor_attach` | `port` | connects to a running editor (`--control`) |
 | `editor_open` | `level` or `own`, `discard` | `editor_open`; result: the document |
+| `editor_new_level` | `level` (object with `kind`: `empty` or `random_map`), `discard` | `editor_new_level`, `level` checked against the two kinds and their fields first (an error names a missing or wrong field); result: the document |
 | `editor_query` | `query` (object with `kind`) | `editor_query`; the kinds `objects` and `palette` get `limit: 200` unless the agent gives a limit; other kinds pass through unchanged |
 | `editor_command` | `command` (object with `op`) | `editor_command`, passed through unchanged |
 | `editor_undo` / `editor_redo` | - | `editor_undo` / `editor_redo` |
 | `editor_save` | `name` (optional) | `editor_save` |
 | `editor_screenshot` | `max_size` (default 1280, `0` = full size) | `screenshot` of the editor window as image content, plus size and checksum |
 | `editor_close` | `answer` (optional: `save`/`discard`/`cancel`) | without `answer` `editor_close`, with `answer` `editor_dialog` |
+| `editor_mode` | `mode` (`objects`/`terrain`/`scenario`) | `editor_mode` |
+| `editor_overlay` | `walkability` (`true`/`false`) | `editor_overlay` |
 | `editor_test_start` | `slot` (optional), `paused` (default `false`) | `editor_test_start` |
 | `editor_test_step` | `steps` | `editor_test_step` |
 | `editor_test_report` | - | `editor_test_report` |

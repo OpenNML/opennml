@@ -3,7 +3,8 @@
 //! surface, so a change by an agent is one step of the same history and shows in the window. `hello`, `screenshot`
 //! and `quit` need the window and are answered by the host (`app.rs`).
 
-use opennml_control::{Command, EditorAnswer};
+use opennml_control::{Command, EditorAnswer, NewLevelSpec};
+use opennml_document::new_level::{EmptyLevel, NewLevel, RandomMapLevel};
 use opennml_document::{Document, Origin};
 use serde_json::{Value, json};
 
@@ -17,6 +18,7 @@ pub const AVAILABLE: &[&str] = &[
     "screenshot",
     "quit",
     "editor_open",
+    "editor_new_level",
     "editor_query",
     "editor_command",
     "editor_undo",
@@ -24,6 +26,8 @@ pub const AVAILABLE: &[&str] = &[
     "editor_save",
     "editor_close",
     "editor_dialog",
+    "editor_mode",
+    "editor_overlay",
     "editor_test_start",
     "editor_test_step",
     "editor_test_report",
@@ -85,6 +89,21 @@ pub fn execute(editor: &mut Editor, command: Command) -> Result<Reply, String> {
             editor.unsaved = None;
             summary(editor, vec![Action::Reload])
         }
+        Command::EditorNewLevel { level, discard } => {
+            let level = document_level(level);
+            if editor.doc.as_ref().is_some_and(Document::is_modified) && !discard {
+                return Err(
+                    "the open level has unsaved changes: save first (editor_save) or create with discard: true"
+                        .into(),
+                );
+            }
+            editor.new_level(&level)?;
+            editor.open_dialog = None;
+            editor.new_level_dialog = None;
+            editor.save_as = None;
+            editor.unsaved = None;
+            summary(editor, vec![Action::Reload])
+        }
         Command::EditorCommand { command } => {
             let command: opennml_document::Command = serde_json::from_value(command)
                 .map_err(|e| format!("document command not readable: {e}"))?;
@@ -141,21 +160,60 @@ pub fn execute(editor: &mut Editor, command: Command) -> Result<Reply, String> {
                 return Ok(closing(editor, actions));
             }
             match answer {
-                EditorAnswer::Cancel
-                    if editor.open_dialog.is_some() || editor.save_as.is_some() =>
-                {
+                EditorAnswer::Cancel if editor.dialog_open() => {
                     editor.open_dialog = None;
+                    editor.new_level_dialog = None;
                     editor.save_as = None;
                     Ok(closing(editor, Vec::new()))
                 }
                 _ => Err("no warning about unsaved changes is open".into()),
             }
         }
+        Command::EditorMode { mode } => {
+            let actions = editor.set_mode(mode)?;
+            Ok(Reply::new(query::editor_state(editor), actions))
+        }
+        Command::EditorOverlay { walkability } => {
+            editor.show_walkability(walkability);
+            Ok(Reply::new(query::editor_state(editor), Vec::new()))
+        }
         other => Err(unavailable(&other)),
     }
 }
 
 /// Reply with the document summary.
+/// The document's new level of the `level` of `editor_new_level`.
+fn document_level(level: NewLevelSpec) -> NewLevel {
+    match level {
+        NewLevelSpec::Empty {
+            size,
+            base_texture,
+            height,
+            water_level,
+        } => NewLevel::Empty(EmptyLevel {
+            size,
+            base_texture,
+            height,
+            water_level,
+        }),
+        NewLevelSpec::RandomMap {
+            seed,
+            size,
+            terrain,
+            landscape,
+            daytime,
+            players,
+        } => NewLevel::RandomMap(RandomMapLevel {
+            seed,
+            size,
+            terrain,
+            landscape,
+            daytime,
+            players,
+        }),
+    }
+}
+
 fn summary(editor: &Editor, actions: Vec<Action>) -> Result<Reply, String> {
     let doc = editor.doc.as_ref().ok_or(NO_LEVEL)?;
     Ok(Reply::new(document_summary(editor, doc), actions))
@@ -293,6 +351,69 @@ mod tests {
         let quit = ok(&mut editor, json!({"id": 13, "cmd": "editor_close"}));
         assert_eq!(quit.value["quit"], true);
         assert_eq!(quit.actions, [Action::Quit]);
+    }
+
+    /// A height change by an agent or on the surface, its undo and its redo tell the host which part of the terrain
+    /// to rebuild before the objects (which may have moved with it) are shown anew.
+    #[test]
+    fn terrain_commands_undo_and_redo_rebuild_the_terrain_of_the_view() {
+        use opennml_world::terrain::{GridRect, TerrainChange};
+
+        let dir = tempfile::tempdir().unwrap();
+        let Some(mut editor) = editor(dir.path()) else {
+            return;
+        };
+        ok(
+            &mut editor,
+            json!({"id": 1, "cmd": "editor_open", "level": RIVER}),
+        );
+        let rebuild = |rect: GridRect| {
+            vec![
+                Action::TerrainChanged(TerrainChange {
+                    heights: Some(rect),
+                    ..TerrainChange::default()
+                }),
+                Action::ObjectsChanged,
+            ]
+        };
+        let set = ok(
+            &mut editor,
+            json!({"id": 2, "cmd": "editor_command",
+                   "command": {"op": "set_height_rect", "rect": [10, 20, 30, 40], "height": 777.5}}),
+        );
+        assert_eq!(set.actions, rebuild(GridRect::new(10, 20, 30, 40)));
+        assert_eq!(set.value["undo"]["op"], "set_height_rect");
+        assert_eq!(set.value["modified"], true);
+        let undone = ok(&mut editor, json!({"id": 3, "cmd": "editor_undo"}));
+        assert_eq!(undone.actions, rebuild(GridRect::new(10, 20, 30, 40)));
+        let redone = ok(&mut editor, json!({"id": 4, "cmd": "editor_redo"}));
+        assert_eq!(redone.actions, rebuild(GridRect::new(10, 20, 30, 40)));
+
+        // The surface goes the same way.
+        let command = opennml_document::Command::SetHeightRect {
+            rect: [0, 0, 2, 1],
+            height: -50.0,
+        };
+        assert_eq!(editor.execute(command), rebuild(GridRect::new(0, 0, 2, 1)));
+        assert_eq!(editor.undo(), rebuild(GridRect::new(0, 0, 2, 1)));
+        // Object commands leave the terrain.
+        let object = editor.doc.as_ref().unwrap().objects()[0].clone();
+        let moved = opennml_document::Command::move_objects([(
+            object.id,
+            object.position[0] + 64.0,
+            object.position[2],
+        )]);
+        assert_eq!(editor.execute(moved), [Action::ObjectsChanged]);
+
+        let wrong = err(
+            &mut editor,
+            json!({"id": 5, "cmd": "editor_command",
+                   "command": {"op": "set_height_rect", "rect": [0, 0, 1000, 1], "height": 1.0}}),
+        );
+        assert!(
+            wrong.contains("rect [0, 0, 1000, 1] is not within"),
+            "{wrong}"
+        );
     }
 
     #[test]
@@ -527,7 +648,7 @@ mod tests {
         );
     }
 
-    /// An agent reads the check: a map without findings, then the start position of a slot deleted (an error) and
+    /// An agent reads the check: a map without errors, then the start position of a slot deleted (an error) and
     /// an object placed for a slot without player (a warning); choosing a finding in the surface shows its object.
     #[test]
     fn an_agent_reads_the_check_of_the_working_state() {
@@ -541,11 +662,16 @@ mod tests {
         );
         let query = json!({"id": 2, "cmd": "editor_query", "query": {"kind": "check"}});
         let clean = ok(&mut editor, query.clone()).value;
-        assert_eq!(
-            clean,
-            json!({"errors": 0, "warnings": 0, "findings": []}),
-            "{clean}"
-        );
+        // No errors; the only warnings: five palms on the shore under the water level.
+        assert_eq!(clean["errors"], 0, "{clean}");
+        assert_eq!(clean["warnings"], 5, "{clean}");
+        let kinds: Vec<&Value> = clean["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|f| &f["kind"])
+            .collect();
+        assert_eq!(kinds, [&json!("object_under_water"); 5], "{clean}");
 
         // The second player loses its start position; an object goes to a slot without player.
         let players = ok(

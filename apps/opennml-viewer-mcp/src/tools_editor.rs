@@ -3,7 +3,7 @@
 //! Document commands and queries pass through as JSON, so commands and query kinds the editor learns later need no
 //! new tool.
 
-use opennml_control::{Command, EditorAnswer};
+use opennml_control::{Command, EditorAnswer, EditorMode};
 use schemars::JsonSchema;
 use serde::Deserialize;
 use serde_json::Value;
@@ -61,10 +61,33 @@ pub struct EditorOpenParams {
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
+pub struct EditorNewLevelParams {
+    /// How the level is made, an object with the field kind: {"kind": "empty", "size": 128, "base_texture": 5,
+    /// "height": 100.0, "water_level": 0.0} (size 64, 128 or 256 tiles; base_texture = TEX_GUID from editor_query
+    /// ground_textures on any level, the project of every level is the same; every grid point at height, the water
+    /// at water_level). Light, fog, shadow and the other values of [TERRAIN] come from a typical original level; no
+    /// players, no objects (editor_query check names what is missing for playing). Or the map of the game's random
+    /// map generator: {"kind": "random_map", "seed": "Islands", "size": 128, "terrain": 3, "landscape": 4, "daytime":
+    /// 0, "players": 4} (seed text 1-30 characters, the same values give the same level; terrain, landscape and
+    /// daytime = index into the names of editor_query random_map_choices; players 2 to 2/4/8 for 64/128/256 tiles)
+    /// with heights, ground textures, objects, one player and start position per slot, light and shadow of the time
+    /// of day.
+    pub level: Value,
+    /// Create even if the open level has unsaved changes (they are lost); default false = refuse
+    #[serde(default)]
+    pub discard: bool,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
 pub struct EditorQueryParams {
     /// Object with the field kind and the parameters of the kind: {"kind": "editor"} (title, open dialog, status
     /// line, selection, free_camera, camera_target = point the game camera looks at, active_owner = owner of placed
-    /// objects 0-7 or 8 neutral, placing = {guid, name, rotation} of the type waiting to be placed or null),
+    /// objects 0-7 or 8 neutral, placing = {guid, name, rotation} of the type waiting to be placed or null, mode =
+    /// editor mode objects/terrain, tool = raise_lower/smooth/flatten/texture/tint, brush = {radius, strength,
+    /// falloff}, texture = TEX_GUID chosen for the texture brush or null, tint = COLOR_GUID chosen for the tint
+    /// brush or null for no tint, pipette = true while a click takes a tile's texture or a grid point's tint,
+    /// stroke = {tool, points} of a brush stroke being dragged or null, walkability_overlay = the overlay is on,
+    /// level_size = {tiles, world}),
     /// {"kind": "document"} (origin,
     /// name, modified, next undo and redo, counts, files),
     /// {"kind": "objects", "ids": [..], "guid": 4200, "area": [x0, z0, x1, z1], "limit": 200} (objects in file order
@@ -74,24 +97,44 @@ pub struct EditorQueryParams {
     /// {"kind": "palette", "nation": "SPA", "category": "...", "name": "palme", "entry": "object", "limit": 200}
     /// (types to place; without limit at most 200), {"kind": "catalog", "guid": 1001} (properties of a type),
     /// {"kind": "properties", "id": 3} (properties of an object), {"kind": "check"} (the check of the working state:
-    /// errors, warnings, findings with severity, kind, args, object, slot and message; errors block the test play).
+    /// errors, warnings, findings with severity, kind, args, object, slot and message; errors block the test play),
+    /// {"kind": "terrain_at", "x": 1000.0, "z": 640.0} (height, tile [x, z] with texture = TEX_GUID, texture_name and
+    /// walkability, the nearest grid_point [x, z] with its tint = COLOR_GUID or null),
+    /// {"kind": "terrain_raster", "rect": [x0, z0, x1, z1]} (tiles inclusive, at most 4096: textures per tile, heights
+    /// and tints of the grid points x0..=x1+1, z0..=z1+1; rows along z), {"kind": "walkability", "rect": [x0, z0, x1,
+    /// z1]} (tiles inclusive, at most 16384: rows of one letter per tile, legend . walkable, ^ steep, ~ shallow
+    /// water, = deep water, x not buildable, counts per class), {"kind": "water"} (the set_water fields and
+    /// steepness_limit),
+    /// {"kind": "ground_textures"} (the ground textures of the project: guid, name, group, bits, palette; the palette
+    /// ones first, by name),
+    /// {"kind": "tint_colors"} (the colors of the project for tints: guid, name, rgb, by guid),
+    /// {"kind": "random_map_choices"} (no level needed: terrains, landscapes, daytimes = names in index order for
+    /// editor_new_level random_map, sizes = [{size, max_players}]).
     /// An unknown kind is an error that names all kinds the editor knows.
     pub query: Value,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
 pub struct EditorCommandParams {
-    /// Document command, one step of the history like a change in the surface (undo there with Ctrl+Z):
-    /// {"op": "move_objects", "objects": [{"id": 3, "x": 192.0, "z": 64.0}]} (ground position; the height follows
-    /// the terrain), {"op": "rotate_objects", "objects": [{"id": 3, "rotation_y": 1.57}]} (radians about the
-    /// vertical axis; an optional "position": [x, z] moves the object along), {"op": "delete_objects",
-    /// "objects": [3, 4]}, {"op": "duplicate_objects", "objects": [3, 4], "dx": 48.0, "dz": 48.0} (copies on the
-    /// ground, without script names; no start positions; changed names the copies after the originals),
-    /// {"op": "place_object", "guid": 3636, "x": ..,
-    /// "z": .., "rotation_y": 0.0, "owner": 8}, {"op": "set_start_position", "slot": 0, "x": .., "z": ..},
-    /// {"op": "set_object_property", "objects": [3], "property": 14, "value": "500"}, reset_object_property,
-    /// set_owner, add_player, remove_player, set_player, set_start_resource, set_level_resource, set_season
-    /// (docs/viewer-control.md). An unknown op is an error that names all commands the editor knows.
+    /// Document command, one step of the history like a change in the surface (undo there with Ctrl+Z): {"op":
+    /// "move_objects", "objects": [{"id": 3, "x": 192.0, "z": 64.0}]} (ground position; the height follows the
+    /// terrain), {"op": "rotate_objects", "objects": [{"id": 3, "rotation_y": 1.57}]} (radians about the vertical axis;
+    /// an optional "position": [x, z] moves the object along), {"op": "delete_objects", "objects": [3, 4]}, {"op":
+    /// "duplicate_objects", "objects": [3, 4], "dx": 48.0, "dz": 48.0} (copies on the ground, without script names; no
+    /// start positions; changed names the copies after the originals), {"op": "place_object", "guid": 3636, "x": ..,
+    /// "z": .., "rotation_y": 0.0, "owner": 8}, {"op": "set_start_position", "slot": 0, "x": .., "z": ..}, {"op":
+    /// "set_object_property", "objects": [3], "property": 14, "value": "500"}, reset_object_property, set_owner,
+    /// add_player, remove_player, set_player, set_start_resource, set_level_resource, set_season, {"op": "set_water",
+    /// "level": -10.0} (any of level, max_depth, min_alpha, max_alpha, use_texture, base_texture, refraction_texture,
+    /// texture_tiling; ships on the water go along with the level), {"op": "set_steepness_limit", "limit": 0.7}, {"op":
+    /// "set_height_rect", "rect": [x0, z0, x1, z1], "height": 120.0} (grid points, inclusive; objects on the terrain
+    /// follow it), {"op": "set_texture_rect", "rect": [x0, z0, x1, z1], "guid": 12} (tiles, inclusive; guid from
+    /// editor_query ground_textures), {"op": "set_tint_rect", "rect": [x0, z0, x1, z1], "color": 21} (grid points,
+    /// inclusive; color from editor_query tint_colors, null removes the tint), {"op": "brush_stroke", "tool": {"kind":
+    /// "raise"}, "brush": {"radius": 3.0, "strength": 0.5, "falloff": 0.5}, "points": [[x, z], ...]} (tool kinds raise,
+    /// lower, smooth, flatten with "height", texture with "guid": paints every tile whose center the brush covers, tint
+    /// with "color" (or null): tints every grid point the brush covers; radius in tiles; stamped every quarter radius
+    /// along the points) (docs/viewer-control.md). An unknown op is an error that names all commands the editor knows.
     pub command: Value,
 }
 
@@ -124,6 +167,29 @@ pub struct EditorCloseParams {
     /// Without answer: request closing like the close button of the window (with unsaved changes the warning shows,
     /// result dialog "unsaved"). With answer: answer that warning.
     pub answer: Option<AnswerParam>,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum ModeParam {
+    /// Placing, selecting and moving objects
+    Objects,
+    /// Shaping the terrain with brushes (clicks hit no objects)
+    Terrain,
+    /// Locked: comes later (an error)
+    Scenario,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct EditorModeParams {
+    /// The editor mode to switch to
+    pub mode: ModeParam,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+pub struct EditorOverlayParams {
+    /// Show the overlay walkability (tiles colored as walkable, steep, shallow water, deep water, not buildable)
+    pub walkability: bool,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -172,6 +238,15 @@ pub fn open_command(p: &EditorOpenParams) -> Command {
     }
 }
 
+/// The control command of `editor_new_level`; an error if `level` is no new level of the protocol.
+pub fn new_level_command(p: &EditorNewLevelParams) -> Result<Command, String> {
+    let level = serde_json::from_value(p.level.clone()).map_err(|e| format!("level: {e}"))?;
+    Ok(Command::EditorNewLevel {
+        level,
+        discard: p.discard,
+    })
+}
+
 /// The control command of `editor_query`; the kinds `objects` and `palette` get [`OBJECTS_LIMIT`] if they have no
 /// limit.
 pub fn query_command(p: &EditorQueryParams) -> Command {
@@ -198,6 +273,16 @@ pub fn close_command(p: &EditorCloseParams) -> Command {
             },
         },
     }
+}
+
+/// The control command of `editor_mode`.
+pub fn mode_command(p: &EditorModeParams) -> Command {
+    let mode = match p.mode {
+        ModeParam::Objects => EditorMode::Objects,
+        ModeParam::Terrain => EditorMode::Terrain,
+        ModeParam::Scenario => EditorMode::Scenario,
+    };
+    Command::EditorMode { mode }
 }
 
 /// Starts `opennml-editor` with a control channel (no `--paused`: the editor has no clock to stop).
@@ -262,6 +347,24 @@ mod tests {
                 discard: false
             }
         );
+        let level = json!({"kind": "empty", "size": 64, "base_texture": 5, "height": 0.0, "water_level": 0.0});
+        let new: EditorNewLevelParams =
+            serde_json::from_value(json!({"level": level.clone()})).unwrap();
+        assert_eq!(
+            new_level_command(&new),
+            Ok(Command::EditorNewLevel {
+                level: opennml_control::NewLevelSpec::Empty {
+                    size: 64,
+                    base_texture: 5,
+                    height: 0.0,
+                    water_level: 0.0
+                },
+                discard: false
+            })
+        );
+        let unknown: EditorNewLevelParams =
+            serde_json::from_value(json!({"level": {"kind": "flat", "size": 64}})).unwrap();
+        assert!(new_level_command(&unknown).unwrap_err().contains("flat"));
         // Objects get a limit unless the agent gives one; other kinds pass through unchanged.
         let objects: EditorQueryParams =
             serde_json::from_value(json!({"query": {"kind": "objects", "guid": 4200}})).unwrap();
@@ -293,6 +396,13 @@ mod tests {
             query_command(&catalog),
             Command::EditorQuery {
                 query: json!({"kind": "catalog", "guid": 1001})
+            }
+        );
+        let mode: EditorModeParams = serde_json::from_value(json!({"mode": "scenario"})).unwrap();
+        assert_eq!(
+            mode_command(&mode),
+            Command::EditorMode {
+                mode: EditorMode::Scenario
             }
         );
         let close: EditorCloseParams = serde_json::from_value(json!({})).unwrap();
