@@ -61,7 +61,7 @@ the main thread. Request lines are at most 1 MiB long.
 | `wheel` | `up` | `null` |
 | `pause` / `resume` | - | `null` |
 | `step` | `frames` (1-10,000), `frame_ms` (0 < x <= 100) | state snapshot |
-| `screenshot` | `overlay` (default `false`), `max_size` (optional), `pointer` (default `false`, only `opennml-game`) | `{"width", "height", "rgba_hash", "png_width", "png_height", "png_base64"}` |
+| `screenshot` | `overlay` (default `false`), `max_size` (optional, `0` = full size), `pointer` (default `false`, only `opennml-game`) | `{"width", "height", "rgba_hash", "png_width", "png_height", "png_base64"}` |
 | `state` | - | state snapshot |
 | `window` | `mode`: `windowed`/`borderless`/`exclusive`, `monitor` (both optional) | `null` |
 | `hud` | `on` | `null`: game UI of the viewer on/off like `--hud` (see "Game UI"; not available in `opennml-game`) |
@@ -2509,7 +2509,8 @@ run over the control channel does not move it. The viewer has no free mouse (own
 The viewer renders the current frame anew at the clock time (surface format like F12), optionally with the overlay of
 the last frame (on the map including debug window, selection marks and frames of the last frame); with a minimized
 window in the last size other than 0. `rgba_hash` is FNV-1a (64 bit) over the RGBA pixels of the full image: equal
-checksum = pixel-identical. `max_size` shrinks only the PNG (longest side).
+checksum = pixel-identical. `max_size` shrinks only the PNG (longest side); `0` is the full size, the same as leaving it
+out (the MCP tools take `0` for the full size too; left out, they shrink to 1280).
 
 ## Editor (`editor_*`)
 

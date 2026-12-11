@@ -305,7 +305,7 @@ pub enum Command {
         frame_ms: f64,
     },
     /// Current frame as PNG (Base64), optionally with overlay; with `max_size` the PNG is
-    /// scaled down (longest side at most `max_size`), the checksum applies to the full image.
+    /// scaled down (longest side at most `max_size`, 0 = full size), the checksum applies to the full image.
     Screenshot {
         #[serde(default)]
         overlay: bool,
@@ -930,9 +930,6 @@ impl Command {
                 }
                 Ok(())
             }
-            Self::Screenshot {
-                max_size: Some(0), ..
-            } => Err("max_size = 0 invalid: at least 1 pixel".into()),
             Self::UiClick { .. }
             | Self::UiKey { .. }
             | Self::UiOpen { .. }
@@ -2080,7 +2077,8 @@ mod tests {
             max_size,
             pointer: false,
         };
-        assert!(shot(Some(0)).validate().unwrap_err().contains("max_size"));
+        // 0 = full size (as `max_size` of the viewer MCP).
+        assert_eq!(shot(Some(0)).validate(), Ok(()));
         assert_eq!(shot(Some(1)).validate(), Ok(()));
         assert_eq!(shot(None).validate(), Ok(()));
         let quality = |shadow, particles, terrain| Command::SetQuality {
