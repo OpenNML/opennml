@@ -267,7 +267,7 @@ impl Editor {
                 Err(_) => Vec::new(),
             },
             Pending::New(level) => match self.new_level(&level) {
-                Ok(()) => vec![Action::Reload],
+                Ok(()) => self.new_level_actions(),
                 Err(_) => Vec::new(),
             },
         }
@@ -912,16 +912,24 @@ impl Editor {
         actions
     }
 
+    /// Text ID of the camera the status line names: the free or the game camera of the map while a level is edited,
+    /// none without a level or during a test play (the match has its own camera).
+    pub fn status_camera(&self) -> Option<i32> {
+        if self.doc.is_none() || self.test.is_some() {
+            return None;
+        }
+        Some(if self.free_camera {
+            texts::FREE_CAMERA
+        } else {
+            texts::GAME_CAMERA
+        })
+    }
+
     fn status_line(&mut self, ui: &mut egui::Ui) {
         let t = self.texts;
         egui::Panel::bottom("status").show(ui, |ui| {
             ui.horizontal(|ui| {
-                if self.doc.is_some() {
-                    let camera = if self.free_camera {
-                        texts::FREE_CAMERA
-                    } else {
-                        texts::GAME_CAMERA
-                    };
+                if let Some(camera) = self.status_camera() {
                     ui.label(t.get(camera));
                     ui.separator();
                 }
@@ -956,6 +964,8 @@ impl Editor {
         egui::Panel::left("level")
             .default_size(300.0)
             .show(ui, |ui| {
+                // The swatches of the tint palette wrap before the bar of the panel.
+                scroll_bar_beside_content(ui);
                 egui::ScrollArea::vertical().show(ui, |ui| {
                     ui.heading(t.get(texts::LEVEL));
                     egui::Grid::new("level_info").num_columns(2).show(ui, |ui| {
@@ -1189,6 +1199,14 @@ impl Editor {
     }
 }
 
+/// The scroll areas in `ui` give their bar room of its own while it shows: egui's floating bar lies over the content
+/// by default, so wrapped rows (the swatches of the tint palette) would run under it. The bar keeps its floating look.
+fn scroll_bar_beside_content(ui: &mut egui::Ui) {
+    let scroll = &mut ui.spacing_mut().scroll;
+    scroll.floating_allocated_width =
+        scroll.bar_inner_margin + scroll.bar_width + scroll.bar_outer_margin;
+}
+
 /// Window title: program, marked as preview (the release ships the editor as one), then the base name of the open
 /// level and `*` for unsaved changes. `level` is the base name and whether it is modified.
 fn window_title(level: Option<(&str, bool)>) -> String {
@@ -1242,6 +1260,100 @@ mod title_tests {
             window_title(Some(("My_Map", true))),
             "OpenNML Editor (preview) - My_Map *"
         );
+    }
+}
+
+#[cfg(test)]
+mod scroll_bar_tests {
+    /// Right edge and width of the content of a vertical scroll area of `rows` rows in a window 300 x 200 points
+    /// after three passes, and the right edge of the window; `beside` gives the bar room of its own.
+    fn content(rows: usize, beside: bool) -> (f32, f32, f32) {
+        let ctx = egui::Context::default();
+        let mut measured = (0.0, 0.0, 0.0);
+        for _ in 0..3 {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(300.0, 200.0),
+                )),
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| {
+                if beside {
+                    super::scroll_bar_beside_content(ui);
+                }
+                let outer = ui.max_rect().right();
+                egui::ScrollArea::vertical().show(ui, |ui| {
+                    let width = ui.available_width();
+                    measured = (ui.max_rect().left() + width, width, outer);
+                    for _ in 0..rows {
+                        ui.label("row");
+                    }
+                });
+            });
+            output.textures_delta.clear();
+        }
+        measured
+    }
+
+    /// With the bar beside the content, content that scrolls ends left of the bar (rows of swatches wrap before it);
+    /// content that does not scroll keeps the whole width.
+    #[test]
+    fn content_that_scrolls_ends_left_of_the_bar() {
+        let scroll = egui::style::ScrollStyle::default();
+        let (right, _, outer) = content(50, true);
+        let bar_left = outer - scroll.bar_outer_margin - scroll.bar_width;
+        assert!(right <= bar_left, "content to {right}, bar from {bar_left}");
+
+        // Without the setting the content runs under the floating bar.
+        let (right, _, _) = content(50, false);
+        assert!(right > bar_left, "{right}");
+
+        let (_, short, _) = content(2, true);
+        let (_, without, _) = content(2, false);
+        assert_eq!(short, without);
+    }
+}
+
+#[cfg(test)]
+mod status_line_tests {
+    use crate::test_play::TestStatus;
+    use crate::testkit::river;
+    use crate::texts;
+
+    /// A running test play as the host mirrors it.
+    fn running() -> TestStatus {
+        TestStatus {
+            slot: 0,
+            kind: opennml_document::TestPlayKind::Map,
+            paused: false,
+            speed: 10,
+            fog_off: false,
+            steps: 0,
+            checksum: 0,
+            slots: Vec::new(),
+            texture: egui::TextureId::Managed(0),
+        }
+    }
+
+    /// While editing the status line names the camera of the map; a test play has its own camera, so the line names
+    /// none, and after the test play the camera of the map shows again.
+    #[test]
+    fn the_status_line_names_the_camera_of_the_map_only_while_editing() {
+        let dir = tempfile::tempdir().unwrap();
+        let Some(mut editor) = river(dir.path()) else {
+            return;
+        };
+        editor.free_camera = true;
+        assert_eq!(editor.status_camera(), Some(texts::FREE_CAMERA));
+        editor.test = Some(running());
+        assert_eq!(editor.status_camera(), None);
+        editor.test = None;
+        assert_eq!(editor.status_camera(), Some(texts::FREE_CAMERA));
+        editor.free_camera = false;
+        assert_eq!(editor.status_camera(), Some(texts::GAME_CAMERA));
+        editor.doc = None;
+        assert_eq!(editor.status_camera(), None);
     }
 }
 
