@@ -263,7 +263,11 @@ impl App {
                     self.quit_requested = true;
                 }
                 self.apply(event_loop, reply.actions);
-                Ok(Response::ok(id, reply.value))
+                let value = match reply.state_after {
+                    true => crate::query::editor_state(&self.editor),
+                    false => reply.value,
+                };
+                Ok(Response::ok(id, value))
             }
         }
     }

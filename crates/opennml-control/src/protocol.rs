@@ -866,6 +866,10 @@ pub enum Command {
     EditorOverlay {
         walkability: bool,
     },
+    /// Level editor only: set the camera of the map view ([`crate::EditorCamera`]: target as ground point or tile,
+    /// distance, yaw, pitch, free camera); the fields left out stay. An error without a level and during a test play
+    /// (the match has its own camera). Response: the editor `state` (`camera`, `camera_target`, `free_camera`).
+    EditorCamera(crate::EditorCamera),
     /// Level editor only: start a test play of the working state, without saving; `slot` is the player's slot
     /// (default: the first human player of the level); with `paused` the match waits at step 0 (for
     /// `editor_test_step`: the window runs a running match on in real time). Response: the report of
@@ -1224,7 +1228,8 @@ impl Command {
             | Self::EditorSave { .. }
             | Self::EditorTestStart { .. }
             | Self::EditorTestStep { .. }
-            | Self::EditorTestSet { .. } => crate::editor::validate(self),
+            | Self::EditorTestSet { .. }
+            | Self::EditorCamera(_) => crate::editor::validate(self),
             Self::ScriptState {
                 log: Some(log), ..
             } if *log > MAX_SCRIPT_LOG_STEPS => Err(format!(

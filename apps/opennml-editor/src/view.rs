@@ -864,17 +864,6 @@ impl MapPane {
         self.map.free.is_some()
     }
 
-    /// Direction the active camera looks along on the ground (unit vector `[x, z]`); `None` looking straight down.
-    pub fn ground_forward(&self) -> Option<[f32; 2]> {
-        let direction = match &self.map.free {
-            Some(free) => free.direction(),
-            None => self.map.camera.target - self.map.camera.eye,
-        };
-        Vec2::new(direction.x, direction.z)
-            .try_normalize()
-            .map(|d| d.to_array())
-    }
-
     pub fn toggle_free_camera(&mut self) {
         toggle_free_camera(&mut self.map.free, &self.map.camera);
     }
@@ -888,6 +877,12 @@ impl MapPane {
             map.free = None;
             toggle_free_camera(&mut map.free, &map.camera);
         }
+    }
+
+    /// Sets the cameras of the map to `pose` (`editor_camera`, [`crate::camera::set`]).
+    pub fn set_camera(&mut self, pose: &crate::camera::CameraPose) {
+        let map = &mut self.map;
+        crate::camera::set(&mut map.camera, &mut map.free, &map.scene.terrain, pose);
     }
 
     /// Camera inputs of a frame from egui: keys ([`camera_keys`]) only if no text field has the focus and Ctrl is not

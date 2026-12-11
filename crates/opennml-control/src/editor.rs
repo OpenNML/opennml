@@ -57,6 +57,89 @@ pub enum NewLevelSpec {
     },
 }
 
+/// Tiles along the edge of the largest map (`editor_new_level` makes 64, 128 or 256).
+pub const MAX_MAP_TILES: u32 = 256;
+
+/// Pose of the camera of the map view (`editor_camera`); every field left out stays as it is. The editor checks the
+/// target against the open level and distance and pitch against the limits of the game camera.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct EditorCamera {
+    /// Ground point `[x, z]` (world units) the game camera looks at.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<[f32; 2]>,
+    /// Tile `[x, z]` whose center the game camera looks at (instead of `target`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tile: Option<[u32; 2]>,
+    /// Distance between eye and target (world units).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub distance: Option<f32>,
+    /// Direction from the target to the eye in top view, `atan2(x, z)` in degrees (as `yaw_deg` of the camera in
+    /// the editor `state`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub yaw_deg: Option<f32>,
+    /// Pitch in degrees (angle of the eye above the target's ground plane).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pitch_deg: Option<f32>,
+    /// Free camera on (it starts at the eye of the game camera) or off (the game camera shows the map).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub free: Option<bool>,
+}
+
+impl EditorCamera {
+    fn validate(&self) -> Result<(), String> {
+        let Self {
+            target,
+            tile,
+            distance,
+            yaw_deg,
+            pitch_deg,
+            free,
+        } = self;
+        if target.is_none()
+            && tile.is_none()
+            && distance.is_none()
+            && yaw_deg.is_none()
+            && pitch_deg.is_none()
+            && free.is_none()
+        {
+            return Err(
+                "nothing to set: give target, tile, distance, yaw_deg, pitch_deg or free".into(),
+            );
+        }
+        if target.is_some() && tile.is_some() {
+            return Err("target and tile are mutually exclusive".into());
+        }
+        if let Some(target) = target {
+            if target.iter().any(|v| !v.is_finite()) {
+                return Err(format!(
+                    "target = {target:?} invalid: finite numbers expected"
+                ));
+            }
+            if target.iter().any(|&v| v < 0.0) {
+                return Err(format!(
+                    "target = {target:?} outside the map: coordinates start at 0"
+                ));
+            }
+        }
+        if let Some(tile) = tile.filter(|t| t.iter().any(|&v| v >= MAX_MAP_TILES)) {
+            return Err(format!(
+                "tile = {tile:?} outside the map: no map has more than {MAX_MAP_TILES} tiles along an edge"
+            ));
+        }
+        if let Some(d) = distance.filter(|d| !(d.is_finite() && *d > 0.0)) {
+            return Err(format!(
+                "distance = {d} invalid: allowed a finite number > 0"
+            ));
+        }
+        for (name, value) in [("yaw_deg", yaw_deg), ("pitch_deg", pitch_deg)] {
+            if let Some(v) = value.filter(|v| !v.is_finite()) {
+                return Err(format!("{name} = {v} invalid: finite number expected"));
+            }
+        }
+        Ok(())
+    }
+}
+
 /// Most steps one `editor_test_step` runs (1,000 game seconds).
 pub const MAX_TEST_STEPS: u32 = 20_000;
 /// Highest game speed of a test play (the keys of the game reach 0-19, `GameEngine_ChangeGameSpeed` `0x0042F050`).
@@ -116,6 +199,7 @@ pub(crate) fn validate(command: &Command) -> Result<(), String> {
                  \"objects\": [{\"id\": 3, \"x\": 192.0, \"z\": 64.0}]}"
                 .into()),
         },
+        Command::EditorCamera(camera) => camera.validate(),
         Command::EditorSave { name: Some(name) } if name.trim().is_empty() => {
             Err("empty name (leave it out to save an own level under its name)".into())
         }
@@ -442,6 +526,113 @@ mod tests {
         round_trip(
             json!({"id": 7, "cmd": "editor_test_end"}),
             Command::EditorTestEnd,
+        );
+    }
+
+    /// `editor_camera`: target as a ground point or a tile, distance, turn, pitch and the free camera, each optional.
+    #[test]
+    fn camera_command_round_trips() {
+        round_trip(
+            json!({"id": 7, "cmd": "editor_camera", "target": [1000.0, 2500.5], "distance": 18000.0,
+                   "yaw_deg": -135.0, "pitch_deg": 40.0, "free": false}),
+            Command::EditorCamera(EditorCamera {
+                target: Some([1000.0, 2500.5]),
+                tile: None,
+                distance: Some(18000.0),
+                yaw_deg: Some(-135.0),
+                pitch_deg: Some(40.0),
+                free: Some(false),
+            }),
+        );
+        round_trip(
+            json!({"id": 7, "cmd": "editor_camera", "tile": [12, 40]}),
+            Command::EditorCamera(EditorCamera {
+                tile: Some([12, 40]),
+                ..EditorCamera::default()
+            }),
+        );
+        // A tile is a pair of whole numbers from 0.
+        for tile in [json!([-1, 3]), json!([1.5, 3]), json!([3])] {
+            let line = json!({"id": 7, "cmd": "editor_camera", "tile": tile});
+            assert!(serde_json::from_value::<Request>(line).is_err(), "{tile}");
+        }
+    }
+
+    #[test]
+    fn camera_command_is_checked_before_it_reaches_the_editor() {
+        let camera = |c: EditorCamera| Command::EditorCamera(c);
+        for ok in [
+            EditorCamera {
+                target: Some([0.0, 0.0]),
+                ..EditorCamera::default()
+            },
+            EditorCamera {
+                tile: Some([MAX_MAP_TILES - 1, 0]),
+                ..EditorCamera::default()
+            },
+            EditorCamera {
+                free: Some(true),
+                ..EditorCamera::default()
+            },
+            EditorCamera {
+                distance: Some(12000.0),
+                yaw_deg: Some(400.0),
+                pitch_deg: Some(-10.0),
+                ..EditorCamera::default()
+            },
+        ] {
+            assert_eq!(camera(ok.clone()).validate(), Ok(()), "{ok:?}");
+        }
+        let error = |c: EditorCamera| camera(c).validate().unwrap_err();
+        assert!(error(EditorCamera::default()).contains("nothing to set"));
+        assert!(
+            error(EditorCamera {
+                target: Some([10.0, 10.0]),
+                tile: Some([1, 1]),
+                ..EditorCamera::default()
+            })
+            .contains("mutually exclusive")
+        );
+        // Outside every map: below 0, or a tile past the largest map.
+        let outside = error(EditorCamera {
+            target: Some([-1.0, 500.0]),
+            ..EditorCamera::default()
+        });
+        assert!(outside.contains("outside the map"), "{outside}");
+        let outside = error(EditorCamera {
+            tile: Some([3, MAX_MAP_TILES]),
+            ..EditorCamera::default()
+        });
+        assert!(outside.contains("outside the map"), "{outside}");
+        assert!(
+            error(EditorCamera {
+                target: Some([f32::NAN, 0.0]),
+                ..EditorCamera::default()
+            })
+            .contains("target")
+        );
+        for distance in [0.0, -5.0, f32::INFINITY] {
+            assert!(
+                error(EditorCamera {
+                    distance: Some(distance),
+                    ..EditorCamera::default()
+                })
+                .contains("distance")
+            );
+        }
+        assert!(
+            error(EditorCamera {
+                yaw_deg: Some(f32::NAN),
+                ..EditorCamera::default()
+            })
+            .contains("yaw_deg")
+        );
+        assert!(
+            error(EditorCamera {
+                pitch_deg: Some(f32::INFINITY),
+                ..EditorCamera::default()
+            })
+            .contains("pitch_deg")
         );
     }
 

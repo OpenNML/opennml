@@ -2546,6 +2546,7 @@ impl App {
             | Command::EditorDialog { .. }
             | Command::EditorMode { .. }
             | Command::EditorOverlay { .. }
+            | Command::EditorCamera(_)
             | Command::EditorTestStart { .. }
             | Command::EditorTestStep { .. }
             | Command::EditorTestReport
