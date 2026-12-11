@@ -8044,9 +8044,7 @@ TEXT 17000
             eprintln!("Original installation not found - corpus test skipped");
             return None;
         };
-        let Ok((device, queue, _)) =
-            opennml_render::headless_device(opennml_render::BackendChoice::Auto)
-        else {
+        let Some((device, queue)) = opennml_render::testutil::shared_device() else {
             eprintln!("no GPU, test skipped");
             return None;
         };

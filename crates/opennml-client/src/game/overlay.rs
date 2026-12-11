@@ -754,8 +754,8 @@ FontName Garamond
     /// Smoke test without window: shadow (black, y + 2) under the text (x + 2) in the image.
     #[test]
     fn overlay_draws_shadow_and_text_offscreen() {
-        use opennml_render::{BackendChoice, CAPTURE_FORMAT, headless_device, render_to_image};
-        let Ok((device, queue, _)) = headless_device(BackendChoice::Auto) else {
+        use opennml_render::{CAPTURE_FORMAT, render_to_image};
+        let Some((device, queue)) = opennml_render::testutil::shared_device() else {
             eprintln!("no GPU, test skipped");
             return;
         };

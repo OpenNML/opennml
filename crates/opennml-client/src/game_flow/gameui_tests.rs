@@ -37,9 +37,7 @@ pub(super) struct Match {
 impl Match {
     pub(super) fn start() -> Option<Match> {
         let dir = opennml_rda::testutil::corpus_game_dir()?;
-        let Ok((device, queue, _)) =
-            opennml_render::headless_device(opennml_render::BackendChoice::Auto)
-        else {
+        let Some((device, queue)) = opennml_render::testutil::shared_device() else {
             eprintln!("no GPU, test skipped");
             return None;
         };

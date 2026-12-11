@@ -1096,9 +1096,7 @@ fn net_start_plays_the_nation_music_of_the_own_slot() {
     let Some(mut run) = Run::corpus() else {
         return;
     };
-    let Ok((device, queue, _)) =
-        opennml_render::headless_device(opennml_render::BackendChoice::Auto)
-    else {
+    let Some((device, queue)) = opennml_render::testutil::shared_device() else {
         eprintln!("no GPU, test skipped");
         return;
     };
