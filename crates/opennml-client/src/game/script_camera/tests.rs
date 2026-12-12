@@ -508,9 +508,7 @@ fn camera_rests_in_pause() {
         eprintln!("Original installation not found - corpus test skipped");
         return;
     };
-    let Ok((device, queue, _)) =
-        opennml_render::headless_device(opennml_render::BackendChoice::Auto)
-    else {
+    let Some((device, queue)) = opennml_render::testutil::shared_device() else {
         eprintln!("no GPU, test skipped");
         return;
     };
@@ -579,9 +577,7 @@ fn held_time_turns_the_script_camera_at_once() {
         eprintln!("Original installation not found - corpus test skipped");
         return;
     };
-    let Ok((device, queue, _)) =
-        opennml_render::headless_device(opennml_render::BackendChoice::Auto)
-    else {
+    let Some((device, queue)) = opennml_render::testutil::shared_device() else {
         eprintln!("no GPU, test skipped");
         return;
     };

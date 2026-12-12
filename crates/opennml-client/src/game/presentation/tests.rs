@@ -9,7 +9,6 @@ use crate::game::testworld::abl;
 use crate::game_save::{CameraSave, HostPart};
 use crate::game_session::{GameSession, SessionGpu};
 use opennml_audio::music::MusicStatus;
-use opennml_render::BackendChoice;
 use opennml_sim::command::CommandKind;
 use opennml_sim::rules::Rules;
 use opennml_sim::setup::MatchSetup;
@@ -545,7 +544,7 @@ fn corpus_gpu() -> Option<(Vfs, wgpu::Device, wgpu::Queue)> {
         eprintln!("Original installation not found - corpus test skipped");
         return None;
     };
-    let Ok((device, queue, _)) = opennml_render::headless_device(BackendChoice::Auto) else {
+    let Some((device, queue)) = opennml_render::testutil::shared_device() else {
         eprintln!("no GPU, test skipped");
         return None;
     };

@@ -897,9 +897,7 @@ fn save_then_load_restores_checksum() {
     let Some(dir) = opennml_rda::testutil::corpus_game_dir() else {
         return;
     };
-    let Ok((device, queue, _)) =
-        opennml_render::headless_device(opennml_render::BackendChoice::Auto)
-    else {
+    let Some((device, queue)) = opennml_render::testutil::shared_device() else {
         eprintln!("no GPU, test skipped");
         return;
     };
@@ -2580,9 +2578,7 @@ fn escape_with_an_open_build_cursor_opens_the_menu_and_keeps_the_cursor() {
     let Some(dir) = opennml_rda::testutil::corpus_game_dir() else {
         return;
     };
-    let Ok((device, queue, _)) =
-        opennml_render::headless_device(opennml_render::BackendChoice::Auto)
-    else {
+    let Some((device, queue)) = opennml_render::testutil::shared_device() else {
         eprintln!("no GPU, test skipped");
         return;
     };

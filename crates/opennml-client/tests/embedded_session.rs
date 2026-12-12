@@ -9,7 +9,7 @@ use opennml_client::keys::{InputEvent, KeyCode};
 use opennml_client::ui_layer::{UiLayer, screen_of};
 use opennml_rda::Vfs;
 use opennml_rda::testutil::corpus_game_dir;
-use opennml_render::{BackendChoice, CAPTURE_FORMAT, UiRenderer, headless_device, render_to_image};
+use opennml_render::{CAPTURE_FORMAT, UiRenderer, render_to_image};
 use opennml_sim::setup::MatchSetup;
 
 /// Small multiplayer map with two slots.
@@ -24,7 +24,7 @@ fn open() -> Option<(Vfs, wgpu::Device, wgpu::Queue)> {
         eprintln!("Original installation not found - test skipped");
         return None;
     };
-    let Ok((device, queue, _)) = headless_device(BackendChoice::Auto) else {
+    let Some((device, queue)) = opennml_render::testutil::shared_device() else {
         eprintln!("no GPU, test skipped");
         return None;
     };

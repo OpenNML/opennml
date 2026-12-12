@@ -16,6 +16,8 @@ pub mod scene;
 pub mod shadows;
 pub mod shared;
 pub mod terrain;
+#[doc(hidden)]
+pub mod testutil;
 pub mod texture;
 pub mod ui;
 pub mod water;
