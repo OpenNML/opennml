@@ -70,8 +70,9 @@ settings file (like the destructor of the original).
 - **Single player:** profile selection (`profiles.ini` next to the settings file), "Custom game" on multiplayer maps
   or random maps with game modes including Domination and King of the Hill, computer opponents, loading screen,
   command bar, portrait, minimap, diplomacy. ESC opens the game menu and pauses the match; saving, loading, quicksave
-  F1 and quickload F4 work as in the original. Savegames are in `savegame/` next to the settings file
-  (`<name>.<GUID>`, own container format).
+  F1 and quickload F4 work as in the original. Pause or Ctrl+P pauses and resumes the match. When the window loses
+  the focus, the match pauses too; it stays paused until the player resumes it with one of these keys. Savegames are in
+  `savegame/` next to the settings file (`<name>.<GUID>`, own container format).
 - **End of a match and campaign:** a match ends by the rules of its game type or by giving up, with a victory or
   defeat screen and the accounting (technology, military, economy, game time). The four campaigns run with level
   scripts, AI, cutscenes and mission objectives; results are booked in `profiles.ini`.

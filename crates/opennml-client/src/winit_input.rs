@@ -3,16 +3,25 @@
 //! menu host take only the own types; an embedding program with another window toolkit converts its events itself.
 
 use winit::event::MouseScrollDelta;
-use winit::keyboard::{KeyCode as WinitKey, PhysicalKey};
+use winit::keyboard::{KeyCode as WinitKey, NativeKeyCode, PhysicalKey};
 
 use crate::keys::KeyCode;
+
+/// The Pause key without a scancode (Windows on-screen keyboard) as `winit` reports it: `winit` then asks Windows for
+/// the scancode of `VK_PAUSE` and gets only the prefix of the pause sequence `E1 1D 45`, which its table does not know.
+const PAUSE_WITHOUT_SCANCODE: PhysicalKey =
+    PhysicalKey::Unidentified(NativeKeyCode::Windows(0xE11D));
 
 /// Declares [`key_code`] from the names that `winit` and [`KeyCode`] share.
 macro_rules! same_names {
     ($($name:ident),* $(,)?) => {
         /// The client's key code of a physical key of `winit`: the key of the same name, [`KeyCode::Other`] for a
-        /// key the original has no VK for; `None` for a key `winit` cannot identify.
+        /// key the original has no VK for; `None` for a key `winit` cannot identify, except the Pause key without a
+        /// scancode.
         pub fn key_code(key: PhysicalKey) -> Option<KeyCode> {
+            if key == PAUSE_WITHOUT_SCANCODE {
+                return Some(KeyCode::Pause);
+            }
             let PhysicalKey::Code(code) = key else {
                 return None;
             };
@@ -197,6 +206,17 @@ mod tests {
             )),
             None
         );
+    }
+
+    /// The Pause key of the Windows on-screen keyboard acts like the real one; every other unidentified key stays
+    /// unknown.
+    #[test]
+    fn pause_without_a_scancode_is_the_pause_key() {
+        let windows = |code| key_code(PhysicalKey::Unidentified(NativeKeyCode::Windows(code)));
+        assert_eq!(windows(0xE11D), Some(KeyCode::Pause));
+        assert_eq!(windows(0xE01D), None);
+        assert_eq!(windows(0x001D), None);
+        assert_eq!(windows(0), None);
     }
 
     /// The scancode table of the layout keys ([`crate::vk::layout_scancode`]) agrees with that of `winit`.
